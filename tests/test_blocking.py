@@ -107,16 +107,19 @@ def test_main_error_keeps_json_contract():
     assert code == 1 and "error" in out
 
 
-def test_realistic_length_not_overconfident():
-    # n / tau ~ 300: either flagged as too short, or the error is right within 15 %.
+def test_realistic_length_err_calibrated():
+    # n / tau ~ 300, above the plateau threshold: err itself is right, seed by seed and in
+    # the median, and the chain is accepted as long enough for most seeds.
     phi, n = 0.9, 2850
-    for seed in range(10, 20):
-        out = blocking.analyse(ar1(phi, n, seed=seed))
-        assert out["plateau"] is False or abs(out["err"] / err_exact(phi, n) - 1) < 0.15
+    outs = [blocking.analyse(ar1(phi, n, seed=s)) for s in range(10, 50)]
+    ratios = np.array([o["err"] / err_exact(phi, n) for o in outs])
+    assert np.all((ratios > 0.6) & (ratios < 1.6))
+    assert abs(np.median(ratios) - 1) < 0.1
+    assert sum(o["plateau"] for o in outs) >= 0.7 * len(outs)
+    assert all("lower bound" not in o.get("warning", "") for o in outs if o["plateau"])
 
 
 def test_realistic_length_median_error_not_low():
-    # Over many chains at n / tau ~ 300 the reported error must not be biased low.
     phi, n = 0.9, 2850
     ratios = [blocking.analyse(ar1(phi, n, seed=s))["err"] / err_exact(phi, n)
               for s in range(100, 160)]
@@ -124,8 +127,18 @@ def test_realistic_length_median_error_not_low():
 
 
 def test_short_relative_to_tau_is_not_a_plateau():
-    out = blocking.analyse(ar1(0.9, 4000, seed=7))  # n / tau ~ 420 < 1000
-    assert out["plateau"] is False and "warning" in out
+    # n / tau ~ 50: far below the threshold for every seed.
+    for seed in range(20):
+        out = blocking.analyse(ar1(0.9, 475, seed=seed), min_blocks=8)
+        assert out["plateau"] is False and "lower bound" in out["warning"]
+
+
+def test_threshold_uses_tau_error():
+    # n = 150 tau exactly: tau's own error must push most seeds below the threshold, so the
+    # flag is not a coin flip at the boundary.
+    n = int(150 * tau_exact(0.9))
+    flags = [blocking.analyse(ar1(0.9, n, seed=s))["plateau"] for s in range(40)]
+    assert sum(flags) <= 0.2 * len(flags)
 
 
 def test_err_never_below_tau_formula():

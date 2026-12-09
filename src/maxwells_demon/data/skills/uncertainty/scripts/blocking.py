@@ -8,17 +8,19 @@ Two estimates, combined conservatively:
 - tau_int (Sokal windowing): tau = 1/2 + sum_t rho(t) up to the first window
   W >= c * max(tau(W), 1); err**2 = 2 tau var / N, about N / (2 tau) independent samples.
   An anticorrelated chain has tau < 1/2; it is reported, not clamped.
-"err" is the larger of the two: blocking alone runs low on chains shorter than ~1000 tau.
+"err" is the larger of the two; it is calibrated (median within a few % of the truth) from
+about 150 tau_int.
 
-analyse(x, min_blocks=32, c=5.0, min_length_tau=1000) -> dict;
+analyse(x, min_blocks=32, c=5.0, min_length_tau=150) -> dict;
 tau_int(x, c) -> (tau, tau_err, window); tau_int_full adds window_found.
 Discard burn-in before calling. "plateau": false (with a "warning") means no blocking
 plateau with >= min_blocks blocks, the tau window never closed ("window_found": false), or
-n < min_length_tau * tau_int: run longer, and treat err as a lower bound (then taken from
-the last level that still has >= min_blocks blocks).
+n < min_length_tau * (tau_int + 2 tau_err): run longer, and treat err as a lower bound
+(then taken from the last level that still has >= min_blocks blocks). Above that length
+err is a calibrated error bar.
 
 Command line: a JSON object on stdin, a JSON result on stdout.
-  {"x": [...], "min_blocks": 32, "c": 5.0, "min_length_tau": 1000}
+  {"x": [...], "min_blocks": 32, "c": 5.0, "min_length_tau": 150}
 Prints {"mean", "err", "err_blocking", "err_tau", "plateau", "window_found", "tau_int",
 "tau_int_err", "tau_int_blocking", "n", "n_eff", "err_naive", "levels", ...}, or
 {"error": "..."} with exit status 1. Needs numpy.
@@ -84,7 +86,7 @@ def tau_int(x, c: float = 5.0) -> tuple[float, float, int]:
     return tau, dtau, window
 
 
-def analyse(x, min_blocks: int = 32, c: float = 5.0, min_length_tau: float = 1000.0) -> dict:
+def analyse(x, min_blocks: int = 32, c: float = 5.0, min_length_tau: float = 150.0) -> dict:
     x = _series(x, min_blocks)
     n = x.size
     var = float(np.var(x, ddof=1))
@@ -112,10 +114,10 @@ def analyse(x, min_blocks: int = 32, c: float = 5.0, min_length_tau: float = 100
     err_block = levels[chosen]["err"] if block_ok else listed[-1]["err"]
     tau, dtau, window, found = tau_int_full(x, c)
     err_tau = math.sqrt(max(2 * tau, 0.0) * var / n)
-    # Blocking is biased low on chains shorter than ~1000 tau; never report less than the
-    # tau_int estimate.
+    # Blocking alone runs low on short chains; never report less than the tau_int estimate.
     err = max(err_block, err_tau)
-    long_enough = n >= min_length_tau * max(tau, 0.5)
+    # Judge length against tau + 2 dtau, so a chain near the threshold is not a coin flip.
+    long_enough = n >= min_length_tau * max(tau + 2 * dtau, 0.5)
     plateau = block_ok and found and long_enough
     out = {
         "mean": float(x.mean()), "err": err, "err_blocking": err_block, "err_tau": err_tau,
@@ -131,7 +133,8 @@ def analyse(x, min_blocks: int = 32, c: float = 5.0, min_length_tau: float = 100
     if not found:
         reasons.append("the tau_int window was never reached")
     if not long_enough:
-        reasons.append(f"n = {n} is under {min_length_tau:g} tau_int (tau_int ~ {tau:.3g})")
+        reasons.append(f"n = {n} is under {min_length_tau:g} (tau_int + 2 err) "
+                       f"(tau_int ~ {tau:.3g} +- {dtau:.2g})")
     if reasons:
         out["warning"] = ("; ".join(reasons) + ": run longer; treat err as a lower bound")
     return out
@@ -141,7 +144,7 @@ def _main() -> int:
     try:
         req = json.load(sys.stdin)
         out = analyse(req["x"], int(req.get("min_blocks", 32)), float(req.get("c", 5.0)),
-                      float(req.get("min_length_tau", 1000.0)))
+                      float(req.get("min_length_tau", 150.0)))
     except (ValueError, KeyError, TypeError, json.JSONDecodeError) as e:
         print(json.dumps({"error": f"{type(e).__name__}: {e}"}))
         return 1

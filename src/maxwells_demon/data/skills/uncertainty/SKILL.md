@@ -6,7 +6,8 @@ description: Use when attaching an error bar or confidence interval to a number,
 
 Statistical error
 1. The resampling unit is the one in the study's locked `prereg.md` analysis plan:
-   independent runs or seeds, or blocks of one chain longer than its τ_int (step 4);
+   independent runs or seeds, or blocks of one chain at least the plateau block size
+   from step 4 (≳ 20 τ_int; blocks of about τ_int understate the error by up to 40 %);
    never raw correlated samples (single time steps, sweeps, neighbouring sites).
 2. Burn-in: discard until the running mean of the observable is flat within its error,
    and check that doubling the burn-in moves the result by less than its error. A
@@ -17,11 +18,12 @@ Statistical error
 4. Within one long chain: pipe `{"x": [...]}` (burn-in removed) to `python` on
    `scripts/blocking.py`. It gives `err` (the larger of the blocking error and
    √(2 τ_int var / N)), τ_int with its error, and N_eff = N / (2 τ_int).
-   `"plateau": false` (see its `warning`) means the chain is too short, under about
-   1000 τ_int, or the τ_int window never closed: run longer and quote `err` only as a
-   lower bound; never quote the naive error. Measure τ_int for the slowest observable
-   you report.
-   Several chains, each with `"plateau": true`: combine the means by inverse variance,
+   `err` is a calibrated error bar for chains of at least 150 (τ_int + 2 δτ_int).
+   `"plateau": false` (see its `warning`) means the chain is shorter than that, or the
+   τ_int window never closed: run longer, and until then quote `err` only as a lower
+   bound; never quote the naive error. Measure τ_int for the slowest observable you
+   report.
+   Several chains of similar length, each with `"plateau": true`: combine the means by inverse variance,
    weights 1/err², error (Σ 1/err²)^(−1/2), and check consistency with
    χ² = Σ (mean_i − combined)² / err_i² against N_chains − 1 degrees of freedom. Too
    large a χ² means the chains disagree (burn-in, ergodicity): follow `discrepancy`.

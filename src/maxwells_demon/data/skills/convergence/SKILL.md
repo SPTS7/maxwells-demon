@@ -26,9 +26,12 @@ System size (finite-size extrapolation)
    ω, a and f∞ are strongly correlated, so the script scans ω and widens the error of f∞
    over every ω within Δχ² = 1; never quote f∞'s error at the best ω alone. Fix the form
    and the sizes in `prereg.md` (`fitting`'s rules).
-7. The script refits without the smallest size. The shift of f∞ is a systematic error;
-   a shift larger than the error of f∞, or ω pinned at the edge of the scan, means the
-   sizes are not asymptotic: add a larger L.
-8. Report f∞ ± stat ± syst, ω with its range, the sizes used and χ² per degree of freedom.
+7. The script refits without the smallest size and tests the shift of f∞ against its own
+   error (`"significant"`: |shift| > 2·√(err_drop² − err²)). A significant shift is a
+   systematic error, and means the sizes are not asymptotic: add a larger L. Otherwise
+   write "drop-smallest shift consistent with stat"; do not add it as syst. ω pinned at
+   the edge of the scan, or `chi2_p` < 0.01, also means the model or the sizes are wrong.
+8. Report f∞ ± stat (± syst when significant), ω with its range, the sizes used, χ² per
+   degree of freedom and its p-value.
 
 Stop if you would quote a value from one resolution or one size as converged.
