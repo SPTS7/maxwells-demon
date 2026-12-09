@@ -9,7 +9,10 @@ TIERS = {"strong": "opus", "standard": "sonnet", "fast": "haiku"}
 BUILTIN_CAPABILITIES = ("read", "edit", "shell", "web")
 # Appended by adapters to every role; never written in a role file.
 RETURN_CONTRACT = ("Write your full output to the file named above. Reply in at most "
-                   "10 lines: what you did, the file path, the verdict, blockers.")
+                   "10 lines: Done: what you did. File: the path. Verdict: if any. "
+                   "Numbers: the key ones as value ± u with units and run ID or [C-nnnn]. "
+                   "Blockers: what stops you. "
+                   "Ask: any question only the user can answer; never guess it.")
 
 
 def one_line(v: str, limit: int | None = None) -> str:

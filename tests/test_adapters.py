@@ -72,6 +72,16 @@ def test_footer_has_return_contract_and_role_trailer():
                       RETURN_CONTRACT, "Commit with the trailer `Demon-Role: reviewer`."]
 
 
+def test_return_contract_fields():
+    """One line; numbers come back with their provenance, user questions under `Ask:`."""
+    assert "\n" not in RETURN_CONTRACT
+    fields = ["Done:", "File:", "Verdict:", "Numbers:", "Blockers:", "Ask:"]
+    pos = [RETURN_CONTRACT.index(f) for f in fields]
+    assert pos == sorted(pos)
+    assert "[C-nnnn]" in RETURN_CONTRACT and "run ID" in RETURN_CONTRACT
+    assert "10 lines" in RETURN_CONTRACT
+
+
 def test_skill_scripts_copied():
     r = _render("claude-code", {}, {"s": _skill()})
     assert r.files[".claude/skills/s/scripts/run.py"] == "print(1)\n"
