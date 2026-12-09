@@ -88,8 +88,13 @@ def run_study(project: Project, study_id: str, command: list[str],
             raise RunError(f"{study_id} is an exploratory study; use --exploratory")
         if prereg_hash(sdir / "prereg.md") != study.lock_hash:
             raise RunError("prereg.md changed since lock — write an amendment")
-        if not gitutil.is_clean(root):
-            raise RunError("working tree is not clean; commit or stash before a confirmatory run")
+        status = gitutil.git(root, "status", "--porcelain")
+        if status:
+            lines = status.splitlines()
+            shown = "\n".join(f"  {ln}" for ln in lines[:10])
+            more = f"\n  ... and {len(lines) - 10} more" if len(lines) > 10 else ""
+            raise RunError("working tree is not clean; commit or stash before a "
+                           f"confirmatory run:\n{shown}{more}")
         lock_hash = study.lock_hash
         dirty = False
 

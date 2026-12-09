@@ -64,7 +64,6 @@ def test_refs_rules(project):
 
 def test_refs_review_target(project):
     d = new.new_study(project, "x", "Q-01")
-    gitutil.commit(project.root, [d], "study", {})
     r = new.new_review(project, "S-001", "L1")
     meta, body = read_md(r)
     meta["target"] = "S-099"

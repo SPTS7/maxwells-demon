@@ -41,8 +41,7 @@ def test_lock_records_hash_and_trailer(project, study):
     assert meta["status"] == "preregistered"
     assert meta["lock_hash"] == prereg_hash(study / "prereg.md")
     assert gitutil.commits_with_trailer(project.root, "Demon-Lock", "S-001") == [h]
-    for f in ("prereg.md", "study.yaml"):
-        assert gitutil.git(project.root, "status", "--porcelain", "--", str(study / f)) == ""
+    assert gitutil.is_clean(project.root)
 
 
 def test_lock_refuses_dirty_outside_study(project, study):
@@ -193,3 +192,14 @@ def test_lock_commits_only_prereg_and_study_yaml(project, study):
     assert set(changed) <= {f"{rel}/prereg.md", f"{rel}/study.yaml"}
     assert f"{rel}/study.yaml" in changed
     assert "??" in gitutil.git(project.root, "status", "--porcelain", "--", str(data))
+
+
+def test_new_lock_run_with_no_manual_commit(project):
+    import sys
+    from maxwells_demon.runs import run_study
+    sdir = new_study(project, "flow", "Q-01")
+    assert gitutil.is_clean(project.root)  # the scaffold commits itself
+    _fill(sdir)
+    lock_study(project, "S-001")
+    meta = run_study(project, "S-001", [sys.executable, "-c", "pass"])
+    assert meta.mode == "confirmatory" and meta.exit_code == 0

@@ -54,7 +54,7 @@ def test_new_claim_keeps_index_current(project):
 
 def test_new_review_for_study(project):
     d = new_study(project, "x", "Q-01")
-    gitutil.commit(project.root, [d], "study", {})
+    assert gitutil.is_clean(project.root)  # new study commits its own scaffold
     p = new_review(project, "S-001", "L1")
     assert p.parent == d / "reviews" and p.name == "RV-001-S-001.md"
     assert read_md(p)[0]["reviewed_commit"] == gitutil.head(project.root)
@@ -108,7 +108,7 @@ def test_cli_new_bad_inputs_clean_errors(project, monkeypatch):
     assert r.exit_code == 1 and "error:" in r.output and "C-0042" in r.output
     new_study(project, "x", "Q-01")
     gitutil.git(project.root, "add", "-A")
-    gitutil.git(project.root, "commit", "-q", "-m", "s")
+    gitutil.git(project.root, "commit", "-q", "--allow-empty", "-m", "s")
     r = _cli(project, monkeypatch, "new", "review", "S-001", "--level", "L3")
     assert r.exit_code == 1 and "error:" in r.output and "level" in r.output
     assert not list((project.root / "studies").glob("*/reviews/RV-*"))
@@ -165,3 +165,18 @@ def test_git_errors_are_clean_in_new_review_and_lock(project, monkeypatch):
     assert r.exit_code == 1 and "error:" in r.output and "simulated" in r.output
     r = _cli(project, monkeypatch, "lock", "S-001")
     assert r.exit_code == 1 and "error:" in r.output and "simulated" in r.output
+
+
+def test_new_study_commit_failure_leaves_nothing(project, monkeypatch):
+    import pytest
+    from maxwells_demon import new as new_mod
+    from maxwells_demon.new import NewError
+
+    def failing(*a, **k):
+        raise gitutil.GitError("simulated")
+
+    monkeypatch.setattr(new_mod.gitutil, "commit", failing)
+    with pytest.raises(NewError, match="simulated"):
+        new_study(project, "x", "Q-01")
+    assert list(project.studies_dir.glob("S-001-*")) == []
+    assert gitutil.is_clean(project.root)

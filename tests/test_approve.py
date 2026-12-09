@@ -17,7 +17,7 @@ class Tty:
 
 def _commit_all(project):
     gitutil.git(project.root, "add", "-A")
-    gitutil.git(project.root, "commit", "-q", "-m", "wip")
+    gitutil.git(project.root, "commit", "-q", "--allow-empty", "-m", "wip")
 
 
 def _pass_review(project, target, level="L1"):

@@ -1,5 +1,6 @@
 import datetime
 import re
+import shutil
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -56,6 +57,16 @@ def new_study(project: Project, slug: str, question: str) -> Path:
     for sub in ("amendments", "runs", "analysis", "reviews", "notes"):
         (d / sub).mkdir()
         (d / sub / ".gitkeep").write_text("", encoding="utf-8")
+    try:
+        # Only the folder just generated: nothing for the hook to judge yet.
+        gitutil.commit(project.root, [d], f"new: study {sid}-{slug}", {}, verify=False)
+    except gitutil.GitError as e:
+        try:
+            gitutil.git(project.root, "reset", "-q", "--", str(d))
+        except gitutil.GitError:
+            pass
+        shutil.rmtree(d, ignore_errors=True)
+        raise NewError(f"could not commit the new study, nothing was created: {e}") from e
     return d
 
 

@@ -331,3 +331,13 @@ def test_run_outputs_bytes_are_exact_in_git(project, locked, counter):
     assert gitutil.show_bytes(project.root, "HEAD", rel.as_posix()) == b"a\r\nb\r\n"
     assert "studies/*/runs/** -text" in (project.root / ".gitattributes").read_text()
     assert _run_outputs(project) == []
+
+
+def test_dirty_tree_error_lists_paths(project, locked, counter):
+    for i in range(12):
+        (project.root / f"stray{i:02d}.txt").write_text("x")
+    with pytest.raises(RunError) as exc:
+        run_study(project, "S-001", CMD)
+    msg = str(exc.value)
+    assert "stray00.txt" in msg and "stray09.txt" in msg
+    assert "stray10.txt" not in msg and "2 more" in msg
