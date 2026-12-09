@@ -227,3 +227,15 @@ def test_porcelain_paths_keeps_non_utf8_names(messy):
         f.write(b"x")
     paths = gitutil.porcelain_paths(messy.root)
     assert paths == [os.fsdecode(b"bad\xff.txt")]
+
+
+def test_summary_lists_top_level_files(messy):
+    items = inv.inventory(messy.root, messy.base)
+    lines = inv.summary(items).splitlines()
+    for name in ("LEDGER.md", "RESEARCH_PLAN.md", "HISTORY.md", "CLAUDE.md", "README.md"):
+        size = next(i.size for i in items if i.path == name)
+        assert f"{name}  {size} bytes" in lines, name
+    assert not any(line.startswith("src/toymodel/sim.py") for line in lines)
+    many = [Item(f"f{n:03d}.md", "100644", 10, "0" * 40) for n in range(300)]
+    t = inv.summary(many).splitlines()
+    assert len(t) <= 81 and any("more top-level files" in line for line in t)

@@ -49,7 +49,8 @@ def inventory(root: Path, commit: str) -> list[Item]:
 
 
 def summary(items: list[Item], depth: int = 2, limit: int = 80) -> str:
-    """A short map of the repository: totals, large and special files, then folders."""
+    """A short map of the repository: totals, large and special files, top-level files,
+    then folders."""
     head = f"{len(items)} files, {sum(i.size for i in items)} bytes"
     flagged: list[str] = []
     dirs: dict[str, list[int]] = defaultdict(lambda: [0, 0])
@@ -64,7 +65,13 @@ def summary(items: list[Item], depth: int = 2, limit: int = 80) -> str:
             d[0] += 1
             d[1] += it.size
     ordered = sorted(dirs.items(), key=lambda kv: (-kv[1][1], kv[0]))
-    lines = [head, *flagged, *(f"{d}/  {c} files  {b}" for d, (c, b) in ordered)]
+    # Top-level files (monoliths live here), largest first, at most half the limit.
+    top = sorted((i for i in items if "/" not in i.path), key=lambda i: (-i.size, i.path))
+    cap = max(limit // 2, 1)
+    files = [f"{i.path}  {i.size} bytes" for i in top[:cap]]
+    if len(top) > cap:
+        files.append(f"… {len(top) - cap} more top-level files; list them with git ls-files")
+    lines = [head, *flagged, *files, *(f"{d}/  {c} files  {b}" for d, (c, b) in ordered)]
     if len(lines) > limit:
         k = len(lines) - limit
         lines = [*lines[:limit],
