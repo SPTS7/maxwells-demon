@@ -1,0 +1,102 @@
+import pytest
+from typer.testing import CliRunner
+
+from maxwells_demon import mcp
+from maxwells_demon.checks import run_checks
+from maxwells_demon.cli import app
+from maxwells_demon.model.mcp import McpServer, load_mcp
+
+
+def _srv(name="lit", cap="literature-search"):
+    return McpServer(name=name, command=["uvx", "x"], capabilities={cap: ["search"]})
+
+
+def _skill(project, name, cap, fallback):
+    d = project.root / ".demon" / "skills" / name
+    d.mkdir(parents=True)
+    fb = "null" if fallback is None else repr(fallback)
+    (d / "SKILL.md").write_text(
+        f"---\nname: {name}\ndescription: Use when testing.\nneeds:\n  {cap}: {fb}\n---\nBody.\n",
+        encoding="utf-8")
+
+
+def _warns(project):
+    return [f for f in run_checks(project) if f.rule == "mcp-capabilities"]
+
+
+def test_presets_parse_and_have_capabilities():
+    p = mcp.presets()
+    assert p
+    for s in p.values():
+        assert s.capabilities
+        assert set(s.capabilities) <= {"literature-search", "paper-fulltext"}
+
+
+def test_add_custom_server_roundtrip(project):
+    mcp.add_server(project, _srv())
+    assert load_mcp(project).servers == [_srv()]
+
+
+def test_add_duplicate_name_refused(project):
+    mcp.add_server(project, _srv())
+    with pytest.raises(mcp.McpError):
+        mcp.add_server(project, _srv())
+
+
+def test_env_value_refused_cli(project, monkeypatch):
+    monkeypatch.chdir(project.root)
+    r = CliRunner().invoke(app, ["mcp", "add", "x", "--command", "uvx x",
+                                 "--capability", "literature-search", "--env", "KEY=abc"])
+    assert r.exit_code == 1
+    assert "never a value" in r.output
+    assert not (project.root / ".demon" / "mcp.yaml").exists()
+
+
+def test_cli_add_custom_and_list(project, monkeypatch):
+    monkeypatch.chdir(project.root)
+    r = CliRunner().invoke(app, ["mcp", "add", "x", "--command", "uvx x",
+                                 "--capability", "literature-search:a,b", "--env", "KEY"])
+    assert r.exit_code == 0, r.output
+    assert "added x; run demon sync" in r.output
+    assert load_mcp(project).servers[0].capabilities == {"literature-search": ["a", "b"]}
+    r = CliRunner().invoke(app, ["mcp", "list"])
+    assert "x" in r.output and "literature-search" in r.output
+
+
+def test_cli_add_preset(project, monkeypatch):
+    monkeypatch.chdir(project.root)
+    name = next(iter(mcp.presets()))
+    r = CliRunner().invoke(app, ["mcp", "add", name])
+    assert r.exit_code == 0, r.output
+    assert [s.name for s in load_mcp(project).servers] == [name]
+
+
+def test_parse_capability_with_and_without_tools():
+    assert mcp.parse_capability("literature-search:search,get") == ("literature-search",
+                                                                    ["search", "get"])
+    assert mcp.parse_capability("paper-fulltext") == ("paper-fulltext", [])
+
+
+def test_unknown_preset_lists_names(project):
+    with pytest.raises(mcp.McpError) as e:
+        mcp.add_preset(project, "nope")
+    for n in mcp.presets():
+        assert n in str(e.value)
+
+
+def test_needs_without_server_or_fallback_warns(project):
+    _skill(project, "lit", "literature-search", None)
+    w = _warns(project)
+    assert len(w) == 1 and w[0].level == "warning"
+    assert "skill lit needs a literature-search server and has no fallback; demon mcp add" in w[0].message
+
+
+def test_needs_with_fallback_is_silent(project):
+    _skill(project, "lit", "literature-search", "search the web")
+    assert _warns(project) == []
+
+
+def test_needs_with_server_is_silent(project):
+    _skill(project, "lit", "literature-search", None)
+    mcp.add_server(project, _srv())
+    assert _warns(project) == []

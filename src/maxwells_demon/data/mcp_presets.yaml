@@ -1,0 +1,18 @@
+# Verified against each server's own README. Env entries are variable NAMES only.
+# Dropped (unverified or not widely used): Semantic Scholar servers (only small
+# third-party projects, e.g. smaniches/semantic-scholar-mcp with ~30 stars).
+servers:
+  # Source: https://github.com/blazickjp/arxiv-mcp-server (README: `uvx arxiv-mcp-server`)
+  - name: arxiv
+    command: [uvx, arxiv-mcp-server]
+    capabilities:
+      literature-search: [search_papers, get_abstract]
+      paper-fulltext: [download_paper, read_paper]
+  # Sources: https://github.com/54yyyu/zotero-mcp (README: command `zotero-mcp`,
+  # env ZOTERO_LOCAL=true) and its docs/tools.md (tool names).
+  - name: zotero
+    command: [zotero-mcp]
+    env: [ZOTERO_LOCAL]
+    capabilities:
+      literature-search: [zotero_search_items, zotero_advanced_search]
+      paper-fulltext: [zotero_get_item_fulltext]
