@@ -4,17 +4,20 @@ import typer
 
 from maxwells_demon import new as creators
 from maxwells_demon.gitutil import GitError
+from maxwells_demon.literature import summaries
+from maxwells_demon.literature.store import RefsError
 from maxwells_demon.project import Project
 
 
 def register(app: typer.Typer) -> None:
-    sub = typer.Typer(help="Create a study, claim, decision or review.", no_args_is_help=True)
+    sub = typer.Typer(help="Create a study, claim, decision, review or summary.",
+                     no_args_is_help=True)
     app.add_typer(sub, name="new")
 
     def _out(project: Project, make) -> None:
         try:
             path = make()
-        except (creators.NewError, GitError) as e:
+        except (creators.NewError, GitError, summaries.SummaryError, RefsError) as e:
             typer.echo(f"error: {e}", err=True)
             raise typer.Exit(1)
         typer.echo(f"created {path.relative_to(project.root).as_posix()}")
@@ -38,3 +41,9 @@ def register(app: typer.Typer) -> None:
     def review(target: str, level: str = typer.Option(..., "--level")) -> None:
         proj = Project.find(Path.cwd())
         _out(proj, lambda: creators.new_review(proj, target, level))
+
+    @sub.command("summary")
+    def summary(key: str, type: str = typer.Option(..., "--type"),
+                abstract_only: bool = typer.Option(False, "--abstract-only")) -> None:
+        proj = Project.find(Path.cwd())
+        _out(proj, lambda: summaries.new_summary(proj, key, type, abstract_only))

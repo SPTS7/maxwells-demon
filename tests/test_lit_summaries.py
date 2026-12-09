@@ -1,0 +1,143 @@
+from datetime import date
+
+import pytest
+from typer.testing import CliRunner
+
+from maxwells_demon.cli import app
+from maxwells_demon.frontmatter import read_md
+from maxwells_demon.literature import store, summaries
+from maxwells_demon.literature.summaries import SummaryError
+
+TITLE = "Tracer dispersion in a self-organized critical system"
+DOI = "10.1103/physrevlett.77.107"
+
+
+def _add(project, **kw):
+    args = dict(title=TITLE, authors=["Christensen, Kim", "Corral, Álvaro"],
+                year=1996, why="background", doi=DOI, venue="Phys. Rev. Lett.")
+    args.update(kw)
+    return store.add_ref(project, **args)
+
+
+def _fill(path, heading, text):
+    body = path.read_text(encoding="utf-8")
+    path.write_text(body.replace(f"{heading}\n\n", f"{heading}\n\n{text}\n\n", 1),
+                    encoding="utf-8", newline="\n")
+
+
+def test_new_summary_prefills_front_matter_and_headings(project):
+    key = _add(project)
+    path = summaries.new_summary(project, key, "empirical")
+    assert path == project.literature_dir / "summaries" / f"{key}.md"
+    meta, body = read_md(path)
+    assert meta["key"] == key
+    assert dict(meta["ids"]) == {"doi": DOI}
+    assert meta["type"] == "empirical" and meta["read"] == "full-text"
+    assert meta["summarized"] == date.today()
+    assert (f"Christensen, Kim; Corral, Álvaro (1996). {TITLE}. Phys. Rev. Lett.. "
+            f"https://doi.org/{DOI}") in body
+    pos = [body.index(h) for h in summaries.HEADINGS]
+    assert pos == sorted(pos) and len(summaries.HEADINGS) == 10
+    assert all(f"{h}\n\n" in body for h in summaries.HEADINGS)
+
+
+def test_bibliographic_line_falls_back_to_arxiv_then_url(project):
+    k = _add(project, doi=None, arxiv="1234.56789", venue=None)
+    _, body = read_md(summaries.new_summary(project, k, "preprint", True))
+    assert "https://arxiv.org/abs/1234.56789" in body
+    k2 = _add(project, doi=None, url="https://example.org/x", title="Other thing")
+    _, body = read_md(summaries.new_summary(project, k2, "theory"))
+    assert "https://example.org/x" in body
+
+
+def test_new_summary_refuses_existing(project):
+    key = _add(project)
+    path = summaries.new_summary(project, key, "empirical")
+    before = path.read_bytes()
+    with pytest.raises(SummaryError) as e:
+        summaries.new_summary(project, key, "review")
+    assert f"literature/summaries/{key}.md" in str(e.value)
+    assert "update it in place" in str(e.value)
+    assert path.read_bytes() == before
+
+
+def test_existing_abstract_only_message_says_upgrade(project):
+    key = _add(project)
+    summaries.new_summary(project, key, "empirical", abstract_only=True)
+    with pytest.raises(SummaryError) as e:
+        summaries.new_summary(project, key, "empirical")
+    assert "read: abstract-only" in str(e.value)
+    assert "set read: full-text once the full text is read" in str(e.value)
+
+
+def test_unknown_key_refused(project):
+    with pytest.raises(SummaryError, match="unknown reference nobody1999x; add it first"):
+        summaries.new_summary(project, "nobody1999x", "empirical")
+
+
+def test_missing_sections_full_text_vs_abstract_only(project):
+    k1 = _add(project)
+    k2 = _add(project, doi=None, arxiv="1234.56789", title="Second paper")
+    summaries.new_summary(project, k1, "empirical")
+    p2 = summaries.new_summary(project, k2, "empirical", abstract_only=True)
+    recs = summaries.load_summaries(project)
+    assert summaries.missing_sections(recs[k1]) == list(summaries.HEADINGS)
+    assert summaries.missing_sections(recs[k2]) == list(summaries.ABSTRACT_ONLY_REQUIRED)
+    _fill(p2, "## TL;DR", "Short.")
+    _fill(p2, "## Relevance to this project", "Useful.")
+    recs = summaries.load_summaries(project)
+    assert summaries.missing_sections(recs[k2]) == []
+    assert len(summaries.missing_sections(recs[k1])) == 10
+
+
+def test_malformed_summary_is_record_error_not_exception(project):
+    d = project.literature_dir / "summaries"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "plain1999x.md").write_text("no front matter\n", encoding="utf-8")
+    (d / "essay1999x.md").write_text(
+        "---\nkey: essay1999x\nids: {}\ntype: essay\nread: full-text\n"
+        "summarized: 2026-01-01\n---\n## TL;DR\n\nx\n", encoding="utf-8")
+    recs = summaries.load_summaries(project)
+    assert set(recs) == {"plain1999x", "essay1999x"}
+    assert all(r.model is None and r.error for r in recs.values())
+    assert recs["essay1999x"].rel == "literature/summaries/essay1999x.md"
+
+
+def test_index_row_and_tldr_cut(project):
+    key = _add(project, title="A | B tracer")
+    path = summaries.new_summary(project, key, "empirical")
+    _fill(path, "## TL;DR", "x" * 400)
+    (project.literature_dir / "summaries" / "INDEX.md").write_text(
+        summaries.INDEX_HEADER + "\n", encoding="utf-8")
+    text = summaries.render_summaries_index(project, store.load_refs(project))
+    lines = text.splitlines()
+    assert lines[0] == "<!-- generated by demon refs; do not edit -->"
+    assert lines[2] == "| key | read | type | title | TL;DR |"
+    rows = [ln for ln in lines[4:]]
+    assert len(rows) == 1 and rows[0].startswith(f"| {key} | full-text | empirical |")
+    assert "A \\| B tracer" in rows[0]
+    assert "x" * 200 + "…" in rows[0] and "x" * 201 not in rows[0]
+
+
+def test_index_skips_summary_without_ref(project):
+    k1 = _add(project)
+    k2 = _add(project, doi=None, arxiv="1234.56789", title="Second paper")
+    summaries.new_summary(project, k1, "empirical")
+    summaries.new_summary(project, k2, "empirical")
+    refs = store.load_refs(project)
+    del refs[k2]
+    text = summaries.render_summaries_index(project, refs)
+    assert k1 in text and k2 not in text
+
+
+def test_cli_new_summary(project, monkeypatch):
+    key = _add(project)
+    monkeypatch.chdir(project.root)
+    r = CliRunner().invoke(app, ["new", "summary", key, "--type", "review",
+                                 "--abstract-only"])
+    assert r.exit_code == 0, r.output
+    assert f"created literature/summaries/{key}.md" in r.output
+    r = CliRunner().invoke(app, ["new", "summary", key, "--type", "review"])
+    assert r.exit_code == 1 and "error:" in r.output
+    r = CliRunner().invoke(app, ["new", "summary", "nobody1999x", "--type", "review"])
+    assert r.exit_code == 1 and "unknown reference" in r.output
