@@ -15,6 +15,7 @@ from maxwells_demon.model.decision import Decision
 from maxwells_demon.model.paper import PaperMeta
 from maxwells_demon.model.review import Review
 from maxwells_demon.model.study import StudyMeta
+from maxwells_demon.papers import PaperError, get_paper
 from maxwells_demon.project import Project
 
 
@@ -122,6 +123,11 @@ def new_decision(project: Project, slug: str) -> Path:
     return path
 
 
+def _is_record_target(target: str) -> bool:
+    """A claim (`C-…`) or study (`S-…`) ID; anything else names a paper by its slug."""
+    return target.startswith(("C-", "S-"))
+
+
 def _owning_study_dir(project: Project, target: str) -> Path:
     study_id = target
     if target.startswith("C-"):
@@ -140,19 +146,44 @@ def _owning_study_dir(project: Project, target: str) -> Path:
     raise NewError(f"no study folder for {study_id}")
 
 
-def new_review(project: Project, target: str, level: str) -> Path:
-    sdir = _owning_study_dir(project, target)
-    tfile = (project.claims_dir / f"{target}.md" if target.startswith("C-")
-             else sdir / "study.yaml")
-    if gitutil.git(project.root, "status", "--porcelain", "--", str(tfile)):
-        # reviewed_commit is HEAD: an uncommitted target would be reviewed unseen.
-        raise NewError(f"commit {tfile.relative_to(project.root).as_posix()} first; "
+def _paper_review_dir(project: Project, slug: str) -> Path:
+    """`papers/<slug>/reviews`, after checking every paper path is committed."""
+    # checks.claims -> lock -> new: imported here to break the cycle
+    from maxwells_demon.checks.paper_review import dirty_paths
+
+    if not SLUG.match(slug) or not (project.root / "papers" / slug).is_dir():
+        raise NewError(f"unknown target {slug}: expected a claim (C-nnnn), a study (S-nnn) "
+                       "or a paper slug")
+    try:
+        rec = get_paper(project, slug)
+    except PaperError as e:
+        raise NewError(str(e)) from e
+    dirty = dirty_paths(project, rec)
+    if dirty:
+        # reviewed_commit is HEAD: an uncommitted change would be reviewed unseen.
+        more = f" (and {len(dirty) - 5} more)" if len(dirty) > 5 else ""
+        raise NewError(f"commit {', '.join(dirty[:5])}{more} first; "
                        "a review covers the committed version")
+    return rec.dir / "reviews"
+
+
+def new_review(project: Project, target: str, level: str) -> Path:
+    if _is_record_target(target):
+        sdir = _owning_study_dir(project, target)
+        tfile = (project.claims_dir / f"{target}.md" if target.startswith("C-")
+                 else sdir / "study.yaml")
+        if gitutil.git(project.root, "status", "--porcelain", "--", str(tfile)):
+            # reviewed_commit is HEAD: an uncommitted target would be reviewed unseen.
+            raise NewError(f"commit {tfile.relative_to(project.root).as_posix()} first; "
+                           "a review covers the committed version")
+        rdir = sdir / "reviews"
+    else:
+        rdir = _paper_review_dir(project, target)
     rid = next_id(project, "review")
     reviewer = gitutil.user_name(project.root)
     review = _build(Review, id=rid, target=target, level=level, reviewer=reviewer,
                     reviewed_commit=gitutil.head(project.root), result="blocked")
-    (sdir / "reviews").mkdir(exist_ok=True)
-    path = sdir / "reviews" / f"{rid}-{target}.md"
+    rdir.mkdir(exist_ok=True)
+    path = rdir / f"{rid}-{target}.md"
     write_md(path, review.model_dump(mode="json"), "\n## Findings\n")
     return path

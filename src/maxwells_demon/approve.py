@@ -335,6 +335,10 @@ def latest_approval(project: Project, target_id: str) -> str | None:
 def approve(project: Project, target_id: str, *, stdin=sys.stdin, input_fn=input) -> str:
     if not stdin.isatty():
         raise ApproveError("demon approve must be run by a person in an interactive terminal")
+    if not target_id.startswith(("C-", "S-")) and (project.root / "papers" / target_id).is_dir():
+        level = project.config.review.external_level
+        raise ApproveError(f"papers are not approved; {target_id} needs an {level} review, "
+                           "then demon export")
     summary = approval_summary(project, target_id)
     all_reviews = _reviews_for(project, target_id)
     level = project.config.review.promotion_level

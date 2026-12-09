@@ -98,3 +98,13 @@ def make_paper(project, slug: str = "paper-a", *, studies=(), claims=(),
         p.write_text(text, encoding="utf-8", newline="")
     commit_all(project, f"paper: {slug}")
     return get_paper(project, slug)
+
+
+def l2_review(project, slug: str, result: str = "passed") -> str:
+    """`new_review` of paper `slug` at L2, `result` set, committed; returns the review ID."""
+    p = new_review(project, slug, "L2")
+    meta, body = read_md(p)
+    meta["result"] = result
+    write_md(p, meta, body)
+    commit_all(project, f"review: {slug} {result}")
+    return meta["id"]

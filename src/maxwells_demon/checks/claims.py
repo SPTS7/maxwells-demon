@@ -38,12 +38,13 @@ def committed_review_records(project, target_id: str | None = None) -> list:
     if not recs:
         return []
     root = project.root
-    where = rel(project, project.studies_dir)
+    # study reviews live in studies/*/reviews/, paper reviews in papers/*/reviews/
+    where = [rel(project, project.studies_dir), "papers"]
     try:
-        tracked = set(gitutil.git(root, "ls-files", "-z", "--", where).split("\0"))
+        tracked = set(gitutil.git(root, "ls-files", "-z", "--", *where).split("\0"))
         # staged or unstaged, against the last commit
         changed = set(gitutil.git(root, "diff", "--name-only", "-z", "--no-renames",
-                                  "HEAD", "--", where).split("\0"))
+                                  "HEAD", "--", *where).split("\0"))
     except gitutil.GitError:
         return []
     return [r for r in recs if r.rel in tracked and r.rel not in changed]

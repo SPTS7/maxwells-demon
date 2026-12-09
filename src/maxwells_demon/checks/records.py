@@ -67,6 +67,12 @@ def load_records(project: Project) -> list[Record]:
                 rm = re.match(r"^(RV-\d+)-", rp.name)
                 if rm:
                     out.append(_record(project, "review", rp, rm.group(1), _md_meta, Review))
+    papers = project.root / "papers"
+    if papers.is_dir():
+        for rp in sorted(papers.glob("*/reviews/RV-*.md")):
+            rm = re.match(r"^(RV-\d+)-", rp.name)
+            if rm:
+                out.append(_record(project, "review", rp, rm.group(1), _md_meta, Review))
     if project.claims_dir.is_dir():
         for p in sorted(project.claims_dir.glob("C-*.md")):
             out.append(_record(project, "claim", p, p.stem, _md_meta, Claim))
@@ -100,7 +106,8 @@ _CONTAINER = {"S": "studies", "C": "claims", "D": "decisions", "RV": "reviews"}
 
 def iter_ids(project: Project):
     """Yield (ID, path) for every record in its canonical location: studies/S-nnn-*/,
-    claims/C-n.md, decisions/D-n*.md, studies/*/reviews/RV-n-*.md, and the same shapes
+    claims/C-n.md, decisions/D-n*.md, studies/*/reviews/RV-n-*.md,
+    papers/*/reviews/RV-n-*.md, and the same shapes
     anywhere under archive/ (or directly in it). Other files that merely look like an
     ID (`analysis/C-14-decay.png`) are ignored."""
     live = [p for p in (project.studies_dir, project.claims_dir, project.decisions_dir)
@@ -110,11 +117,12 @@ def iter_ids(project: Project):
             rid = _id_of(p)
             if rid and base.name == _CONTAINER[rid.split("-")[0]]:
                 yield rid, p
-    if project.studies_dir.is_dir():
-        for p in sorted(project.studies_dir.glob("*/reviews/RV-*.md")):
-            rid = _id_of(p)
-            if rid:
-                yield rid, p
+    for base in (project.studies_dir, project.root / "papers"):
+        if base.is_dir():
+            for p in sorted(base.glob("*/reviews/RV-*.md")):
+                rid = _id_of(p)
+                if rid:
+                    yield rid, p
     archive = project.root / "archive"
     if archive.is_dir():
         for p in sorted(archive.rglob("*")):
@@ -184,7 +192,7 @@ _SKIP_TOP = {"claims", "log", "archive"}
 
 def markdown_files(project: Project) -> list[Path]:
     """`*.md` files where claims are quoted: everything except claims/, log/, archive/,
-    studies/*/reviews/, .demon/, .venv/, .git/ and the generated .claude/, .agents/, .github/."""
+    studies/*/reviews/, papers/*/reviews/, .demon/, .venv/, .git/ and the generated .claude/, .agents/, .github/."""
     found: list[Path] = []
     for dirpath, dirnames, filenames in os.walk(project.root):
         d = Path(dirpath)
@@ -193,7 +201,7 @@ def markdown_files(project: Project) -> list[Path]:
         for name in sorted(dirnames):
             if name in _SKIP_DIRS or (not parts and name in _SKIP_TOP):
                 continue
-            if len(parts) == 2 and parts[0] == "studies" and name == "reviews":
+            if len(parts) == 2 and parts[0] in ("studies", "papers") and name == "reviews":
                 continue
             keep.append(name)
         dirnames[:] = keep
