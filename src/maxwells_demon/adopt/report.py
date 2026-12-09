@@ -85,8 +85,12 @@ def _todo(project: Project) -> list[str]:
         for p in sorted(papers.iterdir()):
             if not p.is_dir():
                 continue
-            meta = read_yaml(p / "paper.yaml") if (p / "paper.yaml").is_file() else {}
-            if not (meta or {}).get("title"):
+            try:
+                meta = read_yaml(p / "paper.yaml") if (p / "paper.yaml").is_file() else {}
+            except Exception:  # malformed YAML is a to-do, never a crash
+                meta = {}
+            title = meta.get("title") if isinstance(meta, dict) else None
+            if not (isinstance(title, str) and title.strip()):
                 todo.append(f"papers/{p.name}/: fill in paper.yaml (title, studies, claims, "
                             f"figures)")
     agents = root / "AGENTS.md"
