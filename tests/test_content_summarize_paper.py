@@ -53,7 +53,7 @@ def test_required_mentions():
 
 
 def test_never_invent_line():
-    line = next(x for x in _skill().body.splitlines() if x.startswith("**Stop if**"))
+    line = next(x for x in _skill().body.splitlines() if x.startswith("Stop if"))
     assert "never" in line
 
 

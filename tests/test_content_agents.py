@@ -69,4 +69,4 @@ def test_librarian_never_downloads():
 def test_claim_skill_mentions_source_ref():
     from maxwells_demon.resources import load_skills
     body = load_skills()["claim"].body
-    assert "source: {ref:" in body and "cite-check" in body
+    assert "ref: <key>" in body and "cite-check" in body
