@@ -318,6 +318,29 @@ def test_reply_paper_with_its_own_entry_matches(proj):
     assert res.renamed == [("r.pdf", "christensen1997reply", "title")]
 
 
+@pytest.mark.parametrize("framing", ["Comment:", "Comments on", "Reply:", "Replies to",
+                                     "Reply by the authors to"])
+def test_framing_word_without_preposition_not_renamed(proj, framing):
+    _drop(proj, "c.pdf")
+    text = f"{framing} {TRACER}\nA. Critic\nSome words."
+    res = intake(proj, REFS, extract=_texts({"c.pdf": text}))
+    assert res.renamed == []
+    assert res.unmatched == [("c.pdf", FRAMED)]
+
+
+def test_reply_with_own_entry_citing_original_doi_left_alone(proj):
+    # Fail-safe: the cited original's DOI is the only known ID and its title is
+    # framed, so the reply is listed rather than renamed (to either key).
+    reply = "Reply to the comment on " + TRACER
+    refs = {**REFS, "christensen1997reply": _ref(reply, doi="10.1103/x.2", year=1997)}
+    _drop(proj, "r.pdf")
+    text = reply + "\nK. Christensen\n[1] doi:10.1103/PhysRevLett.77.107"
+    res = intake(proj, refs, extract=_texts({"r.pdf": text}))
+    assert res.renamed == []
+    assert res.unmatched == [("r.pdf", FRAMED)]
+    assert _names(proj) == ["r.pdf"]
+
+
 def test_title_beyond_first_80_words_does_not_match():
     assert not pdfs.title_in(TRACER, f"{' '.join(['word'] * 80)} {TRACER}")
     assert pdfs.title_in(TRACER, f"{' '.join(['word'] * 60)} {TRACER}")

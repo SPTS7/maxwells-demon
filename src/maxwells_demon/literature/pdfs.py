@@ -23,8 +23,8 @@ _TITLE_WORDS = 80
 _MIN_TITLE_WORDS = 4
 _RATIO = 0.9
 _FRAME_WORDS = 6
-_FRAMING = ("comment on", "reply to", "response to", "erratum", "corrigendum",
-            "addendum")
+_FRAMING = frozenset({"comment", "comments", "reply", "replies", "response",
+                      "erratum", "errata", "corrigendum", "addendum"})
 _DOI_TAIL = "]}':"
 
 NO_TOOL = "pdftotext not installed (poppler-utils); rename it to <key>.pdf by hand"
@@ -101,8 +101,7 @@ def _title_scan(title: str, text: str) -> str | None:
             matcher.set_seq1(" ".join(run))
             if matcher.ratio() < _RATIO:
                 continue
-        before = f" {' '.join(words[max(i - _FRAME_WORDS, 0):i])} "
-        if any(f" {f} " in before for f in _FRAMING):
+        if _FRAMING.intersection(words[max(i - _FRAME_WORDS, 0):i]):
             return "framed"
         found = "match"
     return found
