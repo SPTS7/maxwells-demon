@@ -651,3 +651,39 @@ def test_starter_files_never_removed(project, tmp_path):
     plan = export_paper(project, rec.slug, out)
     assert "README.md" not in plan.remove
     assert (out / "README.md").read_bytes() == b"project readme\n"
+
+
+# ---------------------------------------------------------------- review round 2
+
+def test_reexport_with_included_readme_updates_it(project, tmp_path):
+    rec, *_ = _paper(project)
+    _write(project, "README.md", "v1\n")
+    commit_all(project, "readme v1")
+    out = tmp_path / "o"
+    export_paper(project, rec.slug, out, include=["README.md"])
+    _write(project, "README.md", "v2\n")
+    commit_all(project, "readme v2")
+    export_paper(project, rec.slug, out, include=["README.md"])
+    assert (out / "README.md").read_bytes() == b"v2\n"
+
+
+@pytest.mark.parametrize("name, ok", [
+    ("README", True), ("readme.MD", True), ("README.txt", True), ("README.rst", True),
+    ("LICENSE", True), ("License.md", True), ("LICENSE.txt", True), ("COPYING", True),
+    (".gitignore", True), (".git", True), (".GIT/HEAD", True),
+    ("README-draft.md", False), ("LICENCE", False), ("readme/x.md", False),
+    ("notes.md", False)])
+def test_starter_allowlist(name, ok):
+    from maxwells_demon.export import _starter
+    assert _starter(name) is ok
+
+
+def test_starter_collision_error_names_it(project, tmp_path):
+    rec, *_ = _paper(project)
+    _write(project, "COPYING", "project\n")
+    commit_all(project, "copying")
+    out = tmp_path / "o"
+    out.mkdir()
+    (out / "COPYING").write_bytes(b"mine\n")
+    with pytest.raises(ExportError, match="starter file"):
+        export_paper(project, rec.slug, out, include=["COPYING"])
