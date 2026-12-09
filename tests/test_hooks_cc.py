@@ -146,9 +146,15 @@ APPROVE = [
     "demon --no-color \\\n approve C-0001",
     "python -m maxwells_demon 'approve' C-0001",
 ]
+FORGED = [
+    'git commit --allow-empty -m "approve: S-001" --trailer "Demon-Approved: S-001"',
+    "git commit -m x -m 'demon-approver: me'",
+    "git log --grep=Demon-Approved",  # blocked too: the rule matches text, not intent
+    "printf 'DEMON-APPROVED: C-0001' > msg",
+]
 ALLOWED = [
     "demon status",
-    "git log --grep=Demon-Approved",
+    "git log --grep='^approve: '",
     "grep -r approve src",
     "demon check --fast",
     "uv run pytest tests/test_approve.py",
@@ -162,6 +168,13 @@ def test_approve_variants_blocked(project, command):
     assert code == 2 and out == ""
     assert "demon approve is for the user only" in err
     assert "their own terminal" in err
+
+
+@pytest.mark.parametrize("command", FORGED)
+def test_approval_trailer_text_blocked(project, command):
+    code, out, err = _bash(project, command)
+    assert code == 2 and out == ""
+    assert "Demon-Approved" in err and "demon approve" in err
 
 
 @pytest.mark.parametrize("command", ALLOWED)

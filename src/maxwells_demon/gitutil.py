@@ -76,6 +76,18 @@ def commits_with_trailer(root: Path, key: str, value: str) -> list[str]:
     return found
 
 
+def changes_no_tree(root: Path, commit_: str) -> bool:
+    """True if `commit_` has a first parent and the same tree as it (an empty commit)."""
+    out = git(root, "rev-parse", f"{commit_}^{{tree}}")
+    proc = _run(root, "rev-parse", "--verify", "-q", f"{commit_}^1^{{tree}}")
+    return proc.returncode == 0 and proc.stdout.strip() == out
+
+
+def signature_ok(root: Path, commit_: str) -> bool:
+    """True if git reports a good signature (%G? is G, or U: good, unknown validity)."""
+    return git(root, "log", "-1", "--format=%G?", commit_) in ("G", "U")
+
+
 def commit(
     root: Path,
     paths: list[Path],

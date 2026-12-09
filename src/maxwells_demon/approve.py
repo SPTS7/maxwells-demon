@@ -7,8 +7,8 @@ import sys
 from pathlib import Path
 
 from maxwells_demon import cache, gitutil
-from maxwells_demon.checks.claims import (committed_review_records, review_qualifies,
-                                          target_path, verdict_problems)
+from maxwells_demon.checks.claims import (approval_commits, committed_review_records,
+                                          review_qualifies, target_path, verdict_problems)
 from maxwells_demon.checks.prereg import lock_provenance, prereg_integrity
 from maxwells_demon.checks.records import RunRecord, load_runs
 from maxwells_demon.frontmatter import read_md, read_yaml
@@ -328,7 +328,7 @@ def approval_summary(project: Project, target_id: str) -> str:
 
 
 def latest_approval(project: Project, target_id: str) -> str | None:
-    commits = gitutil.commits_with_trailer(project.root, "Demon-Approved", target_id)
+    commits = approval_commits(project, target_id)
     return commits[0] if commits else None
 
 

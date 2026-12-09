@@ -31,7 +31,12 @@ APPROVE_RE = re.compile(
 APPROVE_MSG = ("demon approve is for the user only. Tell the user to run it in their own terminal. "
                "(This check matches the text of the command, so it also stops a command that only "
                "mentions it, such as an echo; rephrase that one.)")
-STOP_HEAD = "demon check --fast fails; fix before stopping:"
+TRAILER_RE = re.compile(r"demon-approve[dr]", re.IGNORECASE)
+TRAILER_MSG = ("Demon-Approved / Demon-Approver trailers are written only by demon approve, "
+               "which is for the user only. Tell the user to run it in their own terminal. "
+               "(This check matches the text of the command; to list approvals use "
+               "git log --grep='^approve: '.)")
+STOP_HEAD ="demon check --fast fails; fix before stopping:"
 STOP_LINES = 20
 # Case-insensitive: on Windows `a-01-….md` is the same file as the locked `A-01-….md`.
 _AMENDMENT_NAME_I = re.compile(_AMENDMENT_NAME.pattern, re.IGNORECASE)
@@ -101,6 +106,8 @@ def pre_tool_use(payload: dict, project: Project | None = None) -> tuple[int, st
         cmd = tin.get("command")
         if isinstance(cmd, str) and APPROVE_RE.search(cmd):
             return 2, "", APPROVE_MSG + "\n"
+        if isinstance(cmd, str) and TRAILER_RE.search(cmd):
+            return 2, "", TRAILER_MSG + "\n"
         return 0, "", ""
     if tool in EDIT_TOOLS:
         raw = tin.get("file_path")

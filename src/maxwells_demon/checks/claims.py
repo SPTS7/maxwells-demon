@@ -179,6 +179,16 @@ def review_qualifies(project, target_id: str, path: Path | None = None,
         return False
 
 
+def approval_commits(project, target_id: str) -> list[str]:
+    """Commits that count as an approval of `target_id`, newest first: they carry
+    `Demon-Approved: <id>` and change no file (as `demon approve` makes them), and with
+    `require_signed_approvals` they carry a good signature (%G? G or U)."""
+    signed = project.config.require_signed_approvals
+    return [c for c in gitutil.commits_with_trailer(project.root, "Demon-Approved", target_id)
+            if gitutil.changes_no_tree(project.root, c)
+            and (not signed or gitutil.signature_ok(project.root, c))]
+
+
 def _approved(project, target_id: str, path: Path | None, reviews=None) -> bool:
     """Qualifying review, and an approval after the literal last change of the target
     and of a study's verdict.md (so a status-only step such as `closed` still needs a
@@ -189,7 +199,7 @@ def _approved(project, target_id: str, path: Path | None, reviews=None) -> bool:
         last = _last_change(project, path)
         return last is not None and any(
             _after(project.root, last, c) and _still_current(project, path, c, False)
-            for c in gitutil.commits_with_trailer(project.root, "Demon-Approved", target_id))
+            for c in approval_commits(project, target_id))
     except gitutil.GitError:
         return False
 
