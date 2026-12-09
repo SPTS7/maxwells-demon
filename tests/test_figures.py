@@ -143,11 +143,30 @@ def test_failing_script_keeps_previous_figure(project):
     assert (out.read_bytes(), side.read_bytes()) == before
 
 
+NOISY = ("import sys\nfor i in range(30):\n    print(f'line {i}', flush=True)\n"
+         "print('boom: no matplotlib', file=sys.stderr, flush=True)\nsys.exit(3)\n")
+
+
+def test_failing_script_output_captured_last_20_lines(project, capfd):
+    rec, _, _ = _setup(project)
+    _good_then(project, rec, NOISY)
+    capfd.readouterr()
+    with pytest.raises(FigureError) as e:
+        make_figure(project, "paper-a", "fig1")
+    assert capfd.readouterr() == ("", "")  # nothing reaches the terminal directly
+    msg = str(e.value)
+    assert "status 3" in msg and "boom: no matplotlib" in msg
+    tail = msg.splitlines()[-20:]
+    assert tail[0] == "  line 11" and tail[-1] == "  boom: no matplotlib"
+    assert "line 10" not in msg
+
+
 def test_script_that_writes_nothing_is_error(project):
     rec, _, _ = _setup(project)
     out, side, before = _good_then(project, rec, NOTHING)
-    with pytest.raises(FigureError, match="DEMON_FIGURE_OUT"):
+    with pytest.raises(FigureError, match="DEMON_FIGURE_OUT") as e:
         make_figure(project, "paper-a", "fig1")
+    assert "  no figure today" in str(e.value)
     assert (out.read_bytes(), side.read_bytes()) == before
 
 

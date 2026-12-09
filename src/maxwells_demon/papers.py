@@ -79,7 +79,8 @@ def get_paper(project: Project, slug: str) -> PaperRecord:
 
 
 def manuscript_files(rec: PaperRecord) -> list[ManuscriptFile]:
-    """`manuscript/**/*.md`, sorted; undecodable files are skipped. Other files (PDF,
+    """`manuscript/**/*.md`, sorted; undecodable files are skipped (paper-schema reports
+    them, export refuses them). Other files (PDF,
     images, `.tex`) are never parsed."""
     root = rec.dir.parent.parent
     mdir = rec.dir / "manuscript"
@@ -95,6 +96,32 @@ def manuscript_files(rec: PaperRecord) -> list[ManuscriptFile]:
             continue
         out.append(ManuscriptFile(p, p.relative_to(root).as_posix(), text))
     return out
+
+
+def manuscript_problems(rec: PaperRecord) -> tuple[list[str], list[str]]:
+    """(Markdown files that are not UTF-8, other files that hold a claim tag), as posix
+    paths relative to the project root. Never raises."""
+    root = rec.dir.parent.parent
+    mdir = rec.dir / "manuscript"
+    bad, foreign = [], []
+    if not mdir.is_dir():
+        return bad, foreign
+    for p in sorted(mdir.rglob("*")):
+        if not p.is_file():
+            continue
+        try:
+            data = p.read_bytes()
+        except OSError:
+            continue
+        r = p.relative_to(root).as_posix()
+        if p.suffix.lower() == ".md":
+            try:
+                data.decode("utf-8")
+            except UnicodeDecodeError:
+                bad.append(r)
+        elif TAG.search(data.decode("latin-1")):
+            foreign.append(r)
+    return bad, foreign
 
 
 def _line(text: str, pos: int) -> int:

@@ -15,6 +15,7 @@ The user speaks plainly; you pick the skill and run it. Load the named skill and
 | papers, sources, the literature | `find-papers`, `literature-review`, `summarize-paper` |
 | "I dropped PDFs in" | `demon refs`, then `demon refs --commit` |
 | "write it up", a draft | `new-paper`, then `paper-writing` |
+| make a plot/figure | `figure-style` |
 | send, submit, publish | `export-paper` |
 | "this number and that one disagree" | `discrepancy` |
 | "can we trust the code?" | `validate-code` |

@@ -364,13 +364,23 @@ def test_numbers_ignore_dates_ranges_thousands(project):
 
     assert num_errors("on 2026-12-09 [C-0001]\n") == []
     assert num_errors("between 0.7-0.8 [C-0001]\n") == []
-    assert num_errors("about 1,234 [C-0001]\n") == []
+    f = num_errors("about 1,234 [C-0001]\n")  # read whole, never as `234`
+    assert len(f) == 1 and "1,234 [C-0001]" in f[0].message
     assert num_errors("ratio 3/4 [C-0001] at 12:30 [C-0001]\n") == []
     assert num_errors("n = -1.25 [C-0001], (-1.2 [C-0001]) and -1 [C-0001]\n") == []
     f = num_errors("n = -1.4 [C-0001]\n")
     assert len(f) == 1 and "-1.4" in f[0].message
     assert num_errors("n is 1.25 [C-0001]\n")  # sign matters
     assert num_errors("x is 0.73 [C-10000]\n")  # 5-digit IDs are checked too
+
+
+def test_thousands_separator_one_finding_or_none(project):
+    _claim(project, "open", values={"n": 1234.0})
+    assert _num_findings(project, "total 1,234.0 [C-0001]\n") == []
+    assert _num_findings(project, "total 1,234,567.5 [C-0001] and 1234.0 [C-0001]\n")[0]\
+        .message.startswith("line 1: 1,234,567.5 [C-0001] does not match")
+    assert len(_num_findings(project, "total 1,235.0 [C-0001]\n")) == 1
+    assert quoted_matches("1,234.0", [1234.0])
 
 
 def _lock_amended(project):

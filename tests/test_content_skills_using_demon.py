@@ -26,6 +26,7 @@ ROWS = {  # intent keyword -> what its row must name
     "derivation": ["derive"],
     "reconfigure": ["setup"],
     "harness": ["demon sync"],
+    "plot": ["figure-style"],
 }
 
 

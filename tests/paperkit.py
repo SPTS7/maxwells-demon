@@ -44,8 +44,10 @@ def _approve(project, target: str) -> None:
 
 
 def closed_study(project, slug: str = "toy",
-                 outputs: dict[str, str] | None = None) -> tuple[str, str]:
-    """A confirmatory study with one run, closed (supported) and approved."""
+                 outputs: dict[str, str] | None = None,
+                 command: list[str] | None = None) -> tuple[str, str]:
+    """A confirmatory study with one run, closed (supported) and approved. `command`
+    replaces the inline script that writes `outputs` (it must write its own)."""
     outputs = {"x.txt": "1.234"} if outputs is None else outputs
     sdir = new_study(project, slug, "Q-01")
     sid = re.match(r"^(S-\d+)-", sdir.name).group(1)
@@ -57,7 +59,7 @@ def closed_study(project, slug: str = "toy",
               "    p=pathlib.Path(os.environ['DEMON_RUN_DIR'],k)\n"
               "    p.parent.mkdir(parents=True,exist_ok=True)\n"
               "    p.write_text(v,encoding='utf-8')\n")
-    meta = run_study(project, sid, [sys.executable, "-c", script], False, False)
+    meta = run_study(project, sid, command or [sys.executable, "-c", script], False, False)
     (sdir / "verdict.md").write_text("# Verdict\n\nSupported: x = 1.234 as predicted.\n",
                                      encoding="utf-8", newline="\n")
     commit_all(project, f"study: {sid} verdict")

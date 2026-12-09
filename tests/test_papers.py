@@ -10,7 +10,7 @@ from maxwells_demon.checks.claims import claim_approved, study_approved
 from maxwells_demon.cli import app
 from maxwells_demon.frontmatter import read_yaml, write_yaml
 from maxwells_demon.model.paper import Figure, PaperMeta
-from maxwells_demon.new import NewError, new_paper
+from maxwells_demon.new import NewError, new_paper, new_study
 from maxwells_demon.papers import (
     ManuscriptFile, PaperError, cite_keys, figure_refs, get_paper, load_papers,
     manuscript_files, tagged_claims,
@@ -27,6 +27,7 @@ def _mf(rel: str, text: str) -> ManuscriptFile:
 
 
 def test_new_paper_scaffold_and_commit(project):
+    new_study(project, "s", "Q-01")
     before = gitutil.head(project.root)
     d = new_paper(project, "paper-a", title="A paper", studies=["S-001"])
     assert d == project.root / "papers" / "paper-a"
@@ -64,11 +65,14 @@ def test_bad_slug_refused(project, slug):
 
 
 def test_new_paper_cli(project, monkeypatch):
+    new_study(project, "s", "Q-01")
+    new_study(project, "t", "Q-01")
     monkeypatch.chdir(project.root)
     r = CliRunner().invoke(app, ["new", "paper", "paper-a", "--title", "T",
                                  "--study", "S-001", "--study", "S-002"])
     assert r.exit_code == 0, r.output
     assert "created papers/paper-a" in r.output
+    assert "warning: S-001 is draft" in r.output
     meta = PaperMeta.model_validate(read_yaml(project.root / "papers/paper-a/paper.yaml"))
     assert meta.studies == ["S-001", "S-002"] and meta.title == "T"
     assert (project.root / "papers/paper-a/manuscript/main.md").read_text() == "# T\n"
@@ -284,6 +288,8 @@ def test_manuscript_suffix_case_insensitive(project):
 
 
 def test_new_paper_accepts_tuple_studies(project):
+    new_study(project, "s", "Q-01")
+    new_study(project, "t", "Q-01")
     d = new_paper(project, "paper-a", studies=("S-001", "S-002"))
     assert read_yaml(d / "paper.yaml")["studies"] == ["S-001", "S-002"]
 
@@ -310,3 +316,46 @@ def test_dropped_paper_skipped_by_schema(project):
     c["cache_exclude"] = [p for p in c["cache_exclude"] if p != "papers/**"]
     write_yaml(cfg, c)
     assert _schema(Project.find(project.root)) == []
+
+
+def test_new_paper_unknown_study_refused(project):
+    head = gitutil.head(project.root)
+    with pytest.raises(NewError, match="unknown study S-009"):
+        new_paper(project, "paper-a", studies=["S-009"])
+    assert gitutil.head(project.root) == head
+    assert not (project.root / "papers" / "paper-a").exists()
+
+
+def test_new_paper_warns_on_unclosed_study_but_commits(project):
+    new_study(project, "s", "Q-01")
+    warned = []
+    d = new_paper(project, "paper-a", studies=["S-001"], warn=warned.append)
+    assert warned == ["S-001 is draft; a paper draws only on closed studies "
+                      "(demon check reports it until it is closed)"]
+    assert d.is_dir() and gitutil.is_clean(project.root)
+
+
+def test_undecodable_manuscript_is_schema_error(project):
+    make_paper(project, files={"manuscript/main.md": "# T\n"})
+    m = project.root / "papers" / "paper-a" / "manuscript" / "sub"
+    m.mkdir()
+    (m / "x.md").write_bytes(b"caf\xe9 [C-0001]\n")
+    found = [f for f in _schema(project) if f.level == "error"]
+    assert [(f.path, f.message) for f in found] == [
+        ("papers/paper-a/manuscript/sub/x.md",
+         "papers/paper-a/manuscript/sub/x.md is not UTF-8; re-save it as UTF-8")]
+
+
+def test_tags_in_non_markdown_manuscript_warn(project):
+    make_paper(project, files={"manuscript/main.md": "# T\n",
+                               "manuscript/notes.tex": "x = 0.5 [C-0001]\n",
+                               "manuscript/plain.txt": "no tags here\n"})
+    (project.root / "papers/paper-a/manuscript/fig.pdf").write_bytes(b"\xff[C-0002]")
+    msgs = [(f.level, f.path, f.message) for f in _schema(project)]
+    assert ("warning", "papers/paper-a/manuscript/notes.tex",
+            "tags in papers/paper-a/manuscript/notes.tex are not checked (Markdown only)"
+            ) in msgs
+    assert not any("plain.txt" in m[1] for m in msgs)
+    assert ("warning", "papers/paper-a/manuscript/fig.pdf",
+            "tags in papers/paper-a/manuscript/fig.pdf are not checked (Markdown only)"
+            ) in msgs

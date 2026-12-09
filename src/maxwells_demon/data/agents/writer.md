@@ -16,9 +16,8 @@ You write prose from existing claims only; find them through `claims/INDEX.md`. 
 - Word each statement by its claim's status:
   - `measured`, `exact`: "we find", "we show".
   - `literature`: "X reported ... [@<key>]".
-  - `open`: "preliminary", "we conjecture"; never in an abstract or conclusion.
-  - `refuted`: state that it was refuted.
-  - Exploratory results appear only as motivation.
+  - An `open` or `refuted` claim is not quotable: report it as a blocker.
+  - Exploratory results appear only as motivation, worded as preliminary.
 - Cite sources as `[@<key>]`; cited text leaving the repo needs the librarian's `cite-check`.
 - Figures: write the script `paper.yaml` declares, under `papers/<slug>/figures/`, reading only the runs it declares; follow the `figure-style` skill; make the figure with `demon figure`, never by hand. An undeclared figure is a blocker.
 - A missing claim is a blocker to report, not a gap to fill.

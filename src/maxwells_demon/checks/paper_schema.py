@@ -21,6 +21,13 @@ def paper_schema(project) -> list[Finding]:
         if r.model.slug != r.slug:
             out.append(Finding("error", "paper-schema", r.rel,
                                f"slug {r.model.slug} does not match folder name {r.slug}"))
+        bad, foreign = papers.manuscript_problems(r)
+        for f in bad:
+            out.append(Finding("error", "paper-schema", f,
+                               f"{f} is not UTF-8; re-save it as UTF-8"))
+        for f in foreign:
+            out.append(Finding("warning", "paper-schema", f,
+                               f"tags in {f} are not checked (Markdown only)"))
         for v in r.model.untagged_ok:
             if parse_ok(v) is None:
                 out.append(Finding("warning", "paper-schema", r.rel,

@@ -179,6 +179,19 @@ def _kill_tree(proc: subprocess.Popen) -> None:
     proc.wait()
 
 
+_TAIL = 20
+
+
+def _tail(log: Path) -> str:
+    """The last _TAIL lines the script printed, indented, after a newline; or ''."""
+    try:
+        text = log.read_bytes().decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+    lines = text.splitlines()[-_TAIL:]
+    return "".join(f"\n  {line}" for line in lines)
+
+
 def make_figure(project: Project, slug: str, name: str) -> Path:
     rec = get_paper(project, slug)
     fig = _figure(rec, name)
@@ -207,8 +220,12 @@ def make_figure(project: Project, slug: str, name: str) -> Path:
                    DEMON_FIGURE_OUT=str(out))
         cmd = [*rec.model.figure_command, str(script)]
         timeout = rec.model.figure_timeout
+        log = tmp / "output.log"  # stdout and stderr; shown only on failure
         try:
-            proc = subprocess.Popen(cmd, cwd=project.root, env=env, **_GROUP)
+            with log.open("wb") as sink:
+                proc = subprocess.Popen(cmd, cwd=project.root, env=env, stdout=sink,
+                                        stderr=subprocess.STDOUT,
+                                        stdin=subprocess.DEVNULL, **_GROUP)
         except OSError as e:
             raise FigureError(f"figure {name}: cannot execute {cmd[0]!r}: "
                               f"{e.strerror or e}") from e
@@ -218,16 +235,16 @@ def make_figure(project: Project, slug: str, name: str) -> Path:
             _kill_tree(proc)
             raise FigureError(f"figure {name}: script timed out after {timeout} s "
                               f"(figure_timeout in paper.yaml); {fig.output} left "
-                              "unchanged") from e
+                              f"unchanged{_tail(log)}") from e
         except BaseException:  # Ctrl-C: the script runs in its own group, stop it too
             _kill_tree(proc)
             raise
         if code != 0:
             raise FigureError(f"figure {name}: script exited with status {code}; "
-                              f"{fig.output} left unchanged")
+                              f"{fig.output} left unchanged{_tail(log)}")
         if not out.is_file():
             raise FigureError(f"figure {name}: script wrote nothing to DEMON_FIGURE_OUT; "
-                              f"{fig.output} left unchanged")
+                              f"{fig.output} left unchanged{_tail(log)}")
         dest.parent.mkdir(parents=True, exist_ok=True)
         part = dest.with_name(f".{dest.name}.part")
         shutil.move(out, part)

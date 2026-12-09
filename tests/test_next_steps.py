@@ -27,9 +27,28 @@ def _steps(project):
     return next_steps(project, errors=0)
 
 
+def _setup_done(project):
+    cfg = project.root / ".demon" / "config.yaml"
+    data = read_yaml(cfg)
+    data["setup"] = "done"
+    write_yaml(cfg, data)
+    commit_all(project, "setup done")
+    project.config.setup = "done"
+
+
 def test_empty_project_has_no_steps(project):
     assert next_steps(project) == []
+    _setup_done(project)
     assert "Next:\n- nothing due" in status_text(project)
+
+
+def test_setup_pending_is_first_next_line_in_status(project):
+    out = status_text(project)
+    tail = out[out.index("Next:"):].splitlines()
+    assert tail[1] == "- setup pending → `setup-project` (you run it with the user; never delegate)"
+    _study(project)
+    tail = (out := status_text(project))[out.index("Next:"):].splitlines()
+    assert tail[1].startswith("- setup pending") and tail[2].startswith("- S-001 draft")
 
 
 def test_draft_confirmatory(project):
@@ -111,11 +130,21 @@ def test_approved_claim_not_in_paper(project):
 
 def test_reviewed_paper_export(project):
     make_paper(project, "paper-a")
-    assert not any("export" in s for s in _steps(project))
+    assert "paper-a draft, not reviewed → L2 review (`export-paper`)" in _steps(project)
+    assert not any("demon export" in s for s in _steps(project))
     l2_review(project, "paper-a")
-    assert ("paper-a L2-reviewed → `demon export paper-a --out <folder>`"
-            in next_steps(project, errors=0))
+    steps = next_steps(project, errors=0)
+    assert ("paper-a L2-reviewed → `demon export` (if not done), then set status: "
+            "submitted once sent") in steps
+    assert not any("not reviewed" in s for s in steps)
     assert not any("export" in s for s in next_steps(project, errors=2))
+
+
+def test_closed_approved_study_without_claim(project):
+    sid, run = closed_study(project)
+    assert f"{sid} closed, no claim yet → `claim` (researcher)" in _steps(project)
+    approved_claim(project, sid, run)
+    assert not any("no claim yet" in s for s in _steps(project))
 
 
 def test_check_errors_first(project):

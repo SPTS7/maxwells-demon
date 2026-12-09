@@ -92,6 +92,24 @@ def test_writer_rules(needle):
     assert needle in AGENTS["writer"].body
 
 
+def test_writer_open_or_refuted_claim_is_a_blocker():
+    flat = " ".join(AGENTS["writer"].body.split())
+    assert "`open` or `refuted` claim is not quotable" in flat and "blocker" in flat
+
+
+def test_run_code_lives_in_repo_and_is_exported():
+    for name in ("run-experiment", "export-paper"):
+        flat = " ".join(SKILLS[name].body.split())
+        assert "`library/`" in flat and "study folder" in flat, name
+        assert "exported automatically" in flat, name
+
+
+def test_block_keeps_new_hypothesis_and_full_text_rule():
+    flat = " ".join(render_block([], None).split())
+    assert "with a new hypothesis" in flat
+    assert "full text only for what it lacks" in flat
+
+
 def test_writer_owns_figures():
     assert "papers/*/figures/**" in AGENTS["writer"].may_edit
 

@@ -599,6 +599,75 @@ def test_provenance_truncated_to_40_lines(project, tmp_path):
         "a module loaded dynamically is not included.\n")
 
 
+RUN_CODE = ("import os, pathlib\n"
+            "pathlib.Path(os.environ['DEMON_RUN_DIR'], 'x.txt').write_text('1.234')\n")
+
+
+def test_run_code_exported_from_command(project, tmp_path):
+    """Code named on a run's command line (a script path or `-m` module) is exported,
+    with the library modules it imports; untracked run code is a warning."""
+    _write(project, "scripts/sim.py", RUN_CODE)
+    _write(project, "library/__init__.py", "")
+    _write(project, "library/helper.py", '"""Helper."""\n')
+    _write(project, "library/sim.py", "import library.helper\n" + RUN_CODE)
+    _write(project, "scripts/conf.ini", "[x]\n")
+    commit_all(project, "run code")
+    s1, r1 = closed_study(project, "one",
+                          command=[sys.executable, "scripts/sim.py", "scripts/conf.ini"])
+    s2, r2 = closed_study(project, "two", command=[sys.executable, "-m", "library.sim"])
+    c1, c2 = approved_claim(project, s1, r1), approved_claim(project, s2, r2)
+    rec = make_paper(project, studies=[s1, s2], claims=[c1, c2], files={
+        "manuscript/main.md": f"# t\n\nx = 1.234 [{c1}] and 1.234 [{c2}].\n"})
+    l2_review(project, rec.slug)
+    plan = build_export(project, rec.slug, tmp_path / "o")
+    for rel in ("scripts/sim.py", "scripts/conf.ini", "library/sim.py",
+                "library/helper.py", "library/__init__.py"):
+        assert rel in plan.manifest["files"], rel
+    assert {"library/helper.py", "library/sim.py"} <= set(plan.manifest["library"])
+    assert plan.warnings == []
+
+
+def test_untracked_run_code_warns(project, tmp_path):
+    _write(project, "scripts/sim.py", RUN_CODE)
+    commit_all(project, "run code")
+    sid, rid = closed_study(project, command=[sys.executable, "scripts/sim.py"])
+    cid = approved_claim(project, sid, rid)
+    gitutil.git(project.root, "rm", "-q", "--cached", "scripts/sim.py")
+    _write(project, ".gitignore", "scripts/\n")
+    commit_all(project, "untrack the script")
+    rec = make_paper(project, studies=[sid], claims=[cid], files={
+        "manuscript/main.md": f"# t\n\nx = 1.234 [{cid}].\n"})
+    l2_review(project, rec.slug)
+    plan = build_export(project, rec.slug, tmp_path / "o")
+    assert "scripts/sim.py" not in plan.manifest["files"]
+    assert plan.warnings == [f"run code not exported (not a tracked file): "
+                             f"scripts/sim.py ({sid}/{rid})"]
+
+
+def test_absolute_figure_command_warns(project, tmp_path, monkeypatch):
+    rec, *_ = _paper(project)  # figure_command is [sys.executable], an absolute path
+    plan = build_export(project, rec.slug, tmp_path / "o")
+    assert plan.warnings == [f"figure_command {sys.executable} is absolute: the absolute "
+                             "interpreter path will be published in PROVENANCE.md"]
+    monkeypatch.chdir(project.root)
+    r = CliRunner().invoke(app, ["export", rec.slug, "--out", str(tmp_path / "p")])
+    assert r.exit_code == 0 and "warning: figure_command" in r.output
+
+
+def test_non_utf8_manuscript_refused(project, tmp_path):
+    rec, *_ = _paper(project)
+    (rec.dir / "manuscript" / "x.md").write_bytes(b"caf\xe9\n")
+    commit_all(project, "latin-1")
+    with pytest.raises(ExportError, match="not UTF-8"):
+        build_export(project, rec.slug, tmp_path / "o")
+
+
+def test_claims_md_without_bare_tags_has_no_bare_section(project, tmp_path):
+    rec, *_ = _paper(project)
+    text = build_export(project, rec.slug, tmp_path / "o").texts["CLAIMS.md"]
+    assert "without a number" not in text
+
+
 def test_bare_tags_listed_in_claims_md(project, tmp_path):
     sid, rid = closed_study(project)
     cid = approved_claim(project, sid, rid)
@@ -608,7 +677,8 @@ def test_bare_tags_listed_in_claims_md(project, tmp_path):
     l2_review(project, rec.slug)
     plan = build_export(project, rec.slug, tmp_path / "o")
     text = plan.texts["CLAIMS.md"]
-    assert "tags without a number" in text
+    assert text.count("without a number") == 1
+    assert "Claim tags without a number (removed on export):" in text
     tail = text.split("tags without a number", 1)[1]
     assert f"| manuscript/main.md | 5 | {cid} |" in tail
     assert "| 3 |" not in tail

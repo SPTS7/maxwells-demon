@@ -1,7 +1,7 @@
 import datetime
 import re
 import shutil
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -75,12 +75,25 @@ def new_study(project: Project, slug: str, question: str) -> Path:
 
 
 def new_paper(project: Project, slug: str, title: str = "",
-              studies: Sequence[str] = ()) -> Path:
+              studies: Sequence[str] = (),
+              warn: Callable[[str], None] | None = None) -> Path:
+    """Unknown studies are refused; a listed study that is not closed only warns (the
+    paper may be started early; `demon check` reports it until the study closes)."""
     _check_slug(slug)
     d = project.root / "papers" / slug
     if d.exists():
         raise NewError(f"papers/{slug} already exists")
     meta = _build(PaperMeta, slug=slug, title=title, studies=list(studies))
+    from maxwells_demon.checks.records import load_records
+    known = {r.expected_id: r for r in load_records(project) if r.kind == "study"}
+    for sid in dict.fromkeys(studies):
+        r = known.get(sid)
+        if r is None:
+            listed = ", ".join(sorted(known)) or "none"
+            raise NewError(f"unknown study {sid} (studies: {listed})")
+        if warn is not None and not r.error and r.model.status != "closed":
+            warn(f"{sid} is {r.model.status}; a paper draws only on closed studies "
+                 "(demon check reports it until it is closed)")
     try:
         (d / "manuscript").mkdir(parents=True)
         write_yaml(d / "paper.yaml", meta.model_dump(mode="json"))
