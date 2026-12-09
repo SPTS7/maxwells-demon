@@ -101,3 +101,35 @@ def test_cli_lock(project, study, monkeypatch):
     assert r.exit_code == 0, r.output
     r = CliRunner().invoke(app, ["lock", "S-001"])
     assert r.exit_code == 1
+
+def _failing_hook(project):
+    hook = project.root / ".git" / "hooks" / "pre-commit"
+    hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    hook.chmod(0o755)
+    return hook
+
+
+def test_lock_study_commit_failure_restores_state(project, study):
+    before = (study / "study.yaml").read_bytes()
+    _failing_hook(project)
+    with pytest.raises(LockError):
+        lock_study(project, "S-001")
+    assert (study / "study.yaml").read_bytes() == before
+    assert gitutil.git(project.root, "diff", "--cached", "--name-only") == ""
+    assert lock_commit(project, "S-001") is None
+    (project.root / ".git" / "hooks" / "pre-commit").unlink()
+    assert lock_study(project, "S-001")
+
+
+def test_lock_amendment_commit_failure_restores_state(project, study):
+    lock_study(project, "S-001")
+    f = _amend(study)
+    before = (study / "study.yaml").read_bytes()
+    hook = _failing_hook(project)
+    with pytest.raises(LockError):
+        lock_amendment(project, "S-001", f, results_seen=True)
+    assert (study / "study.yaml").read_bytes() == before
+    assert gitutil.git(project.root, "diff", "--cached", "--name-only") == ""
+    assert f.exists()
+    hook.unlink()
+    assert lock_amendment(project, "S-001", f, results_seen=True)
