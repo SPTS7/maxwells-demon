@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/lockup/maxwells-demon-lockup-on-dark.svg">
+    <img src="assets/logo/lockup/maxwells-demon-lockup.svg" alt="maxwells-demon" width="480">
+  </picture>
+</p>
+
 # maxwells-demon
 
 A toolkit (`demon`) that enforces the scientific method in physics research: predictions are
@@ -39,3 +46,8 @@ uv tool install .    # or: pip install .
 | `demon index` | Regenerate `claims/INDEX.md` |
 | `demon status` | Active studies, pending approvals, open decisions |
 | `demon save` | Rewrite `STATE.md`, append to the monthly log |
+
+## Logo
+
+The mark and its variants (light/dark, monochrome, favicon, avatar, PNG sizes) are in
+[`assets/logo/`](assets/logo/); [`assets/logo/README.md`](assets/logo/README.md) says which file to use at which size.
