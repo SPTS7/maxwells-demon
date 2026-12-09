@@ -7,13 +7,12 @@ import re
 import string
 from dataclasses import dataclass, field
 
-from maxwells_demon.checks.numbers import TAG
-from maxwells_demon.checks.paper_numbers import strip_tags
+from maxwells_demon.checks.paper_numbers import TAG_STRIP, strip_tags
 from maxwells_demon.latex.common import Problem
 from maxwells_demon.latex.text import check_math, escape_code, escape_text, escape_url
-from maxwells_demon.literature.citations import _KEY
+from maxwells_demon.literature.citations import _KEY, KEY_GRAMMAR
 
-_K = _KEY.pattern.split("@(", 1)[1][:-1]  # the citation key grammar, without its group
+_K = KEY_GRAMMAR
 _CITES = re.compile(rf"@{_K}(?:\s*;\s*@{_K})*")
 _KEY_IN = re.compile(rf"@({_K})")
 _LOCATOR = re.compile(rf"@({_K})\s*,\s*(\S.*)", re.S)
@@ -22,9 +21,10 @@ _XREF = re.compile(r"(?<![A-Za-z0-9_.])@(eq|fig|tab):([a-z0-9][a-z0-9_-]*)")
 _XREF_OUT = {"eq": "\\eqref{{{}}}", "fig": "Figure~\\ref{{{}}}", "tab": "Table~\\ref{{{}}}"}
 _AUTOLINK = re.compile(r"<([A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*)>")
 _HTML = re.compile(r"</?[A-Za-z][A-Za-z0-9-]*(\s[^<>]*)?/?>")
-_TAG = re.compile(r"[ \t]*" + TAG.pattern)  # what `strip_tags` removes
 _PUNCT = frozenset(string.punctuation)
-_MASK = ""
+_MASK = "\ue000"
+_BREAK = "\ue001"  # a hard break, resolved once the whole paragraph is converted
+_BREAK_BEFORE = re.compile(_BREAK + r"(?=\n[ \t]*[\[*])")  # LaTeX would read \\[ or \\*
 _EMPHASIS = {1: ("\\emph{", "}"), 2: ("\\textbf{", "}"), 3: ("\\textbf{\\emph{", "}}")}
 
 
@@ -39,7 +39,8 @@ class Refs:
 def convert_inline(text: str, file: str, line: int, problems: list[Problem], refs: Refs) -> str:
     """Convert inline Markdown to LaTeX. `line` is the line of `text`'s first character."""
     c = _Converter(text, file, line, problems, refs)
-    return c.convert(0, len(text))
+    out = _BREAK_BEFORE.sub(lambda _: "\\\\{}", c.convert(0, len(text)))
+    return out.replace(_BREAK, "\\\\")
 
 
 class _Converter:
@@ -47,6 +48,7 @@ class _Converter:
         self.text, self.file, self.line = text, file, line
         self.problems, self.refs = problems, refs
         self.spans: dict[int, tuple[int, str]] = {}  # start -> (end, output)
+        self.tie = False  # inside a citation locator: blanks in plain text become ~
         self._find_code_and_maths()
         masked = list(text)
         for start, (end, _) in self.spans.items():
@@ -54,8 +56,14 @@ class _Converter:
                 if masked[k] != "\n":
                     masked[k] = _MASK
         self.masked = "".join(masked)
-        for m in _TAG.finditer(self.masked):
-            self.spans[m.start()] = (m.end(), "")
+        for m in TAG_STRIP.finditer(self.masked):
+            start = m.start() + len(m.group()) - len(m.group().lstrip(" \t"))
+            slashes = len(text[:start]) - len(text[:start].rstrip("\\"))
+            if slashes % 2:  # `\[C-0001]`: the escape would keep the tag in the text
+                self.problem(start, "a claim tag cannot be escaped")
+                self.spans[start - 1] = (m.end(), "")
+            else:
+                self.spans[m.start()] = (m.end(), "")
 
     # -- helpers ---------------------------------------------------------------------
 
@@ -117,7 +125,10 @@ class _Converter:
             self.problem(i, "display maths must be its own block ($$ on its own lines)")
             self.spans[i] = (end, self.newlines(i, end))
             return end
-        if i + 1 >= n or t[i + 1].isspace():
+        if i + 1 >= n:
+            self.problem(i, "unclosed $ at the end of the paragraph (write \\$ for a dollar sign)")
+            return i + 1
+        if t[i + 1].isspace():
             return i + 1  # a literal dollar
         j = _find_dollar(t, i + 1, "$")
         if j == -1:
@@ -142,8 +153,8 @@ class _Converter:
 
         def flush(upto: int) -> None:
             if plain < upto:
-                out.append(escape_text(t[plain:upto], self.file, self.line_at(plain),
-                                       self.problems))
+                piece = escape_text(t[plain:upto], self.file, self.line_at(plain), self.problems)
+                out.append(re.sub(r"\s+", "~", piece) if self.tie else piece)
 
         i = a
         while i < b:
@@ -167,8 +178,8 @@ class _Converter:
         c = m[i]
         nxt = m[i + 1] if i + 1 < b else ""
         if c == "\\":
-            if nxt == "\n":
-                return i + 1, "\\\\"
+            if nxt == "\n" and not self.tie:
+                return i + 1, _BREAK
             if nxt in _PUNCT and nxt:
                 return i + 2, escape_text(nxt, self.file, self.line_at(i), self.problems)
             return None
@@ -176,8 +187,8 @@ class _Converter:
             k = i
             while k < b and t[k] == " ":
                 k += 1
-            if k - i >= 2 and k < b and t[k] == "\n":
-                return k, "\\\\"
+            if k - i >= 2 and k < b and t[k] == "\n" and not self.tie:
+                return k, _BREAK
             return None
         if c == "<":
             return self._angle(i, b)
@@ -198,7 +209,10 @@ class _Converter:
 
     def _angle(self, i: int, b: int) -> tuple[int, str] | None:
         if a := _AUTOLINK.match(self.masked, i, b):
-            return a.end(), "\\url{" + escape_url(self.text[i + 1:a.end() - 1]) + "}"
+            url = self.text[i + 1:a.end() - 1]
+            if not self._url_ok(i, url):
+                return a.end(), ""
+            return a.end(), "\\url{" + escape_url(url) + "}"
         if h := _HTML.match(self.masked, i, b):
             self.problem(i, "inline HTML is not supported")
             return h.end(), self.newlines(i, h.end())
@@ -240,25 +254,48 @@ class _Converter:
                 if not url or re.search(r"\s", url):
                     self.problem(i, "a link URL must be one word: no spaces and no title")
                     return paren + 1, self.newlines(i, paren + 1)
+                if not self._url_ok(i, url):
+                    return paren + 1, self.newlines(i, paren + 1)
                 inner = self.convert(i + 1, close)
                 return paren + 1, "\\href{" + escape_url(url) + "}{" + inner + "}"
         return None  # literal bracket; its content is converted as usual
 
+    def _url_ok(self, i: int, url: str) -> bool:
+        depth = 0
+        for c in url:
+            depth += (c == "{") - (c == "}")
+            if depth < 0:
+                break
+        if depth or any(not " " < c < "\x7f" for c in url):
+            self.problem(i, "a URL must be printable ASCII with balanced { }")
+            return False
+        return True
+
     def _cite(self, i: int, start: int, content: str, end: int) -> tuple[int, str] | None:
-        tail = "%\n" * self.text.count("\n", i, end)
+        """A citation, with `%` line ends first for each source newline its output drops, so
+        lines still map and neither a paragraph break nor the following space is lost."""
+        def pad(cite: str) -> str:
+            return "%\n" * (self.text.count("\n", i, end) - cite.count("\n")) + cite
+
         if _CITES.fullmatch(content):
             keys = [(k.group(1), start + k.start()) for k in _KEY_IN.finditer(content)]
             for key, pos in keys:
                 self.refs.cites.append((key, self.file, self.line_at(pos)))
-            return end, "\\cite{" + ",".join(k for k, _ in keys) + "}" + tail
+            return end, pad("\\cite{" + ",".join(k for k, _ in keys) + "}")
         loc = _LOCATOR.fullmatch(content)
         if loc and not _KEY.search(loc.group(2)):
             a, z = start + loc.start(2), start + loc.end(2)
             while z > a and self.text[z - 1].isspace():
                 z -= 1
-            locator = re.sub(r"\s+", "~", self.convert(a, z))
+            self.tie, tie = True, self.tie
+            try:
+                locator = self.convert(a, z)
+            finally:
+                self.tie = tie
+            if "]" in locator:
+                locator = "{" + locator + "}"
             self.refs.cites.append((loc.group(1), self.file, self.line_at(start)))
-            return end, "\\cite[" + locator + "]{" + loc.group(1) + "}" + tail
+            return end, pad("\\cite[" + locator + "]{" + loc.group(1) + "}")
         if loc or _MULTI_LOCATOR.fullmatch(content):
             self.problem(i, "a locator takes one key: [@key, p. 3]")
         elif _KEY.search(content):
@@ -307,6 +344,12 @@ class _Converter:
                 j = self.spans[j][0]
             elif m[j] == "\\":
                 j += 2
+            elif m[j] == "<" and (a := _AUTOLINK.match(m, j, b)):
+                j = a.end()
+            elif m[j] == "[" and (close := self._close(j, b, "[", "]")) != -1:
+                j = close + 1  # a link, citation or bracket is one group
+                if j < b and m[j] == "(" and (paren := self._close(j, b, "(", ")")) != -1:
+                    j = paren + 1
             elif m[j] == ch:
                 e = j
                 while e < b and m[e] == ch:

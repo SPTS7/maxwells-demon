@@ -101,6 +101,7 @@ def test_image_with_text_or_two_images_is_an_error():
 @pytest.mark.parametrize("src", [
     "a [@smith2020;\n@doe2021] b\nc",
     "[@smith2020,\np. 3] and\n*em\nem* $x\n+ y$ `co\nde`",
+    "[@smith2020, eq. $a\nb$ and\n`c\nd`] z",
     "[li\nnk](https://e.org) x<b\nr> end",
     "plain\n\n  indented [C-0001]\nlast",
 ])
@@ -110,11 +111,59 @@ def test_output_lines_map_onto_input_lines(src):
 
 
 def test_multiline_cite_and_locator():
+    # The `%` padding goes before the command: the space after `]` survives and no
+    # blank line (paragraph break) appears.
     got, problems, refs = C("a [@smith2020;\n@doe2021] b")
-    assert problems == [] and got == "a \\cite{smith2020,doe2021}%\n b"
+    assert problems == [] and got == "a %\n\\cite{smith2020,doe2021} b"
     assert refs.cites == [("smith2020", "main.md", 1), ("doe2021", "main.md", 2)]
+    got, _, _ = C("x [@smith2020;\n@doe2021]\nnext")
+    assert got == "x %\n\\cite{smith2020,doe2021}\nnext"
     got, problems, _ = C("[@smith2020, pp.\n3-4]")
-    assert problems == [] and got == "\\cite[pp.~3-4]{smith2020}%\n"
+    assert problems == [] and got == "%\n\\cite[pp.~3-4]{smith2020}"
+
+
+def test_locator_keeps_maths_and_code_and_braces_a_bracket():
+    got, problems, _ = C("[@smith2020, eq. $a b$ and `c d`]")
+    assert problems == []
+    assert got == "\\cite[eq.~$a b$~and~\\texttt{c d}]{smith2020}"
+    got, problems, _ = C("[@smith2020, see [1]]")
+    assert problems == [] and got == "\\cite[{see~[1]}]{smith2020}"
+    got, _, _ = C("[@smith2020, eq. $a\nb$]")
+    assert got == "\\cite[eq.~$a\nb$]{smith2020}"
+
+
+def test_hard_break_before_bracket_or_star_is_shielded():
+    assert C("a  \n[sic] b")[0] == "a\\\\{}\n[sic] b"
+    assert C("a\\\n  \\* b")[0] == "a\\\\{}\n  * b"
+    assert C("a  \nb")[0] == "a\\\\\nb"
+
+
+def test_star_in_url_does_not_close_emphasis():
+    got, problems, _ = C("*see <https://e.org/a*b>*")
+    assert problems == [] and got == "\\emph{see \\url{https://e.org/a*b}}"
+    got, problems, _ = C("*see [x](https://e.org/a*b)*")
+    assert problems == [] and got == "\\emph{see \\href{https://e.org/a*b}{x}}"
+
+
+@pytest.mark.parametrize("src, needle", [
+    ("[t](https://e.org/a{b)", "URL"),
+    ("<https://e.org/a}b>", "URL"),
+    ("<https://e.org/caf\u00e9>", "URL"),
+    ("x = 1.2 \\[C-0001]", "escaped"),
+    ("costs 5 $", "unclosed $"),
+])
+def test_fix_round_errors(src, needle):
+    got, problems, _ = C(src)
+    assert len(problems) == 1 and needle.lower() in problems[0].message.lower(), problems
+    assert "C-0001" not in got
+
+
+def test_shared_grammars():
+    from maxwells_demon.checks.paper_numbers import TAG_STRIP
+    from maxwells_demon.literature.citations import _KEY, KEY_GRAMMAR
+    assert _KEY.pattern == r"(?<![A-Za-z0-9_])@([a-z][a-z0-9]*\d{4}[a-z0-9]*)"
+    assert KEY_GRAMMAR in _KEY.pattern
+    assert TAG_STRIP.pattern == r"[ \t]*\[C-\d{4,}\]"
 
 
 def test_nested_emphasis_and_link_text():

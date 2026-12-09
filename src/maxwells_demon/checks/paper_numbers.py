@@ -20,7 +20,7 @@ from maxwells_demon.literature.citations import mask_code
 from maxwells_demon.papers import ManuscriptFile
 
 _FRONT_MATTER = re.compile(r"\A---[ \t]*\r?\n.*?^---[ \t]*$", re.M | re.S)
-_STRIP = re.compile(r"[ \t]*\[C-\d{4,}\]")
+TAG_STRIP = re.compile(r"[ \t]*\[C-\d{4,}\]")  # a claim tag and the blanks before it
 _COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.S)
 _LINK_TARGET = re.compile(r"(?<=\])\([^)\n]*\)")
 _URL = re.compile(r"https?://\S+")
@@ -54,7 +54,7 @@ def _blank(m: re.Match) -> str:
 
 def strip_tags(text: str) -> str:
     """Remove every claim tag and the blanks before it; no other character changes."""
-    return _STRIP.sub("", text)
+    return TAG_STRIP.sub("", text)
 
 
 def quotes(f: ManuscriptFile) -> list[Quote]:

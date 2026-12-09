@@ -9,7 +9,8 @@ from maxwells_demon.project import Project
 _FENCE = re.compile(r"^[ \t]*(```|~~~).*?(?:^[ \t]*\1[^\n]*$|\Z)", re.M | re.S)
 _SPAN = re.compile(r"(`+)(?:(?!\1).)+?\1", re.S)
 _BRACKET = re.compile(r"\[([^\[\]]*)\]")
-_KEY = re.compile(r"(?<![A-Za-z0-9_])@([a-z][a-z0-9]*\d{4}[a-z0-9]*)")
+KEY_GRAMMAR = r"[a-z][a-z0-9]*\d{4}[a-z0-9]*"  # a citation key, as written after @
+_KEY = re.compile(rf"(?<![A-Za-z0-9_])@({KEY_GRAMMAR})")
 _GENERATED = {"literature/WANTED.md", "literature/summaries/INDEX.md"}
 
 
