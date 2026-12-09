@@ -1,9 +1,18 @@
 import subprocess
+import urllib.request
 
 import pytest
 
 from maxwells_demon.project import Project
 from maxwells_demon.scaffold import init_project
+
+
+@pytest.fixture(autouse=True)
+def _no_network(monkeypatch):
+    """No test reaches the network; a test file may patch urlopen again on top."""
+    def refuse(*a, **k):
+        raise AssertionError("network used in a test")
+    monkeypatch.setattr(urllib.request, "urlopen", refuse)
 
 
 @pytest.fixture

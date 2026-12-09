@@ -221,3 +221,10 @@ def test_add_ref_error_says_invalid_reference_without_file_prefix(project):
     with pytest.raises(RefsError) as e:
         _add(project, doi=None)
     assert str(e.value).startswith("invalid reference: ")
+
+
+
+def test_network_is_refused_in_every_test():
+    import urllib.request
+    with pytest.raises(AssertionError, match="network"):
+        urllib.request.urlopen("https://example.org/", timeout=1)
