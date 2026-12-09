@@ -99,7 +99,7 @@ def test_uncertainty_covers_autocorrelation_and_systematics(needle):
 
 def test_convergence_covers_finite_size():
     body = SKILLS["convergence"].body
-    assert "L^(−ω)" in body and "four sizes" in body
+    assert "L^(−ω)" in body and "five sizes" in body and "scripts/fss.py" in body
 
 
 def test_preregister_sizes_from_pilot():
