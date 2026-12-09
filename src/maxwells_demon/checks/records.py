@@ -60,6 +60,9 @@ def load_records(project: Project) -> list[Record]:
             sy = d / "study.yaml"
             if m and sy.is_file():
                 out.append(_record(project, "study", sy, m.group(1), read_yaml, StudyMeta))
+            elif m:
+                out.append(Record("study", sy, rel(project, sy), m.group(1),
+                                  error="study folder has no study.yaml (missing)"))
             for rp in sorted((d / "reviews").glob("RV-*.md")):
                 rm = re.match(r"^(RV-\d+)-", rp.name)
                 if rm:

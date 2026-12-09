@@ -112,3 +112,13 @@ def test_cli_check_exit_code(project, monkeypatch):
     assert r.exit_code == 1
     assert "ERROR refs studies/S-001-x/study.yaml: " in r.output
     assert "1 errors, 0 warnings" in r.output
+
+
+def test_study_folder_without_study_yaml_is_schema_error(project):
+    d = project.root / "studies" / "S-007-orphan"
+    d.mkdir(parents=True)
+    (d / "prereg.md").write_text("x\n", encoding="utf-8")
+    (project.root / "studies" / "notes").mkdir()  # not a study folder: ignored
+    f = _rules(run_checks(project, fast=True), "schema")
+    assert len(f) == 1 and f[0].level == "error"
+    assert f[0].path == "studies/S-007-orphan/study.yaml" and "missing" in f[0].message
