@@ -8,7 +8,7 @@ Ask one topic at a time, in this order; wait for each answer, and ask a follow-u
 2. Methods: simulation, analytic, data analysis; codes and languages already in use.
 3. Data sources: where inputs come from, sizes, access, licences.
 4. Conventions: units, sign conventions, notation the user insists on.
-5. What counts as a result: the precision, comparison or proof that would settle a question.
+5. What counts as a result: the precision, comparison or proof that would settle a question; and known results the methods must reproduce (exact solutions, standard benchmarks, published values).
 6. Collaborators and harnesses: who else works here, and which agent tools they use.
 
 Then draft, without committing yet:

@@ -12,5 +12,7 @@ You keep the project's records.
 1. Follow the `save-state` skill (it starts with `demon save`).
 2. Retire only files the task names, with `git mv` into `archive/`.
 3. `demon index`, then `demon check`; report failures in ≤ 10 lines.
+4. Fix only failures in files you may edit; list the rest with file and check name.
 
+Write the log and "Half-done work" only from what the task tells you; never guess.
 Never touch studies or claims.

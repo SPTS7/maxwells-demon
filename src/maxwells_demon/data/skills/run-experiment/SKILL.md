@@ -8,6 +8,7 @@ description: Use when running a simulation or analysis for a study.
 4. `demon run <sid> -- <cmd>`; for a look-around, `demon run <sid> --exploratory -- <cmd>` (never confirms anything).
 5. A reported cache hit is the result: do not rerun.
 6. Write `analysis/<run_id>.md` with the numbers that matter, units and uncertainties, so later sessions never open raw outputs.
-7. As needed: `sanity-check`, `convergence`, `uncertainty`, `fitting`.
+7. As needed: `sanity-check`, `convergence`, `uncertainty`, `fitting`; a disagreement: `discrepancy`. Before the first confirmatory run: `validate-code`.
+8. A crashed or killed run is not a result: fix the cause and rerun the same seeds; never drop a seed because of its value.
 
 Stop if a run would use more runs or samples than the stopping rules allow.
