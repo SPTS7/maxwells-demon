@@ -174,3 +174,26 @@ def test_status_survives_broken_refs_yaml(project):
     path.write_text("a: [\n", encoding="utf-8")
     text = status_text(project)
     assert text.splitlines()[-1] == "literature: refs.yaml is unreadable — run demon check"
+
+
+def test_save_state_lists_tracked_modified_first_path_whole(project):
+    plan = project.root / "PLAN.md"
+    plan.write_text(plan.read_text(encoding="utf-8") + "\n", encoding="utf-8", newline="\n")
+    text = save_state(project).read_text(encoding="utf-8")
+    assert "  - PLAN.md\n" in text
+
+
+def test_status_line_survives_os_error(project, monkeypatch):
+    from maxwells_demon.literature import refresh, store
+    store.add_ref(project, title="Avalanches in a sandpile model today", authors=["Bak, Per"],
+                  year=1987, why="origin", arxiv="2101.00001")
+
+    class Folder:
+        def is_dir(self):
+            return True
+
+        def iterdir(self):
+            raise PermissionError(13, "Permission denied")
+    monkeypatch.setattr(refresh, "pdf_dir", lambda p: Folder())
+    line = refresh.status_line(project)
+    assert line is not None and line.startswith("literature: ") and "\n" not in line

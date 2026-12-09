@@ -333,3 +333,54 @@ def test_fetch_downloads_then_refreshes(project, monkeypatch):
     assert calls == ["https://arxiv.org/pdf/2101.00001"]
     r = _cli(project, monkeypatch, "fetch", "nobody2000x")
     assert r.exit_code == 1 and "nobody2000x" in r.stderr
+
+
+def test_commit_includes_tracked_modified_generated_files(project, monkeypatch):
+    _add(project, monkeypatch)
+    assert _cli(project, monkeypatch, "--commit").exit_code == 0
+    r = _cli(project, monkeypatch, "add", "--title", "Avalanches in a sandpile model today",
+             "--author", "Bak, Per", "--year", "1987", "--why", "origin",
+             "--arxiv", "2101.00001")
+    assert r.exit_code == 0, r.output + r.stderr
+    r = _cli(project, monkeypatch, "--commit")
+    assert r.exit_code == 0, r.output + r.stderr
+    assert r.output.splitlines()[-1].startswith("committed ")
+    files = set(gitutil.git(project.root, "show", "--name-only", "--format=", "HEAD")
+                .splitlines())
+    assert files == {"literature/refs.yaml", "literature/WANTED.md",
+                     "literature/references.bib"}
+    assert "Demon-Refs: 2/0/0" in gitutil.git(project.root, "log", "-1", "--format=%B")
+    assert gitutil.git(project.root, "status", "--porcelain", "--", "literature") == ""
+
+
+def test_failed_generated_write_leaves_refs_yaml_and_no_tmp(project, monkeypatch):
+    from maxwells_demon.literature import refresh
+    _add(project, monkeypatch)
+    _drop(project, f"{KEY}.pdf")  # status would change to have
+    before = (project.root / "literature" / "refs.yaml").read_bytes()
+    real = refresh.os.replace
+
+    def fail(src, dst):
+        if str(dst).endswith("references.bib"):
+            raise OSError(28, "No space left on device")
+        return real(src, dst)
+    monkeypatch.setattr(refresh.os, "replace", fail)
+    r = _cli(project, monkeypatch)
+    assert r.exit_code == 1 and r.stderr.startswith("error: ")
+    assert "Traceback" not in r.output + r.stderr
+    assert (project.root / "literature" / "refs.yaml").read_bytes() == before
+    assert not list((project.root / "literature").rglob("*.tmp"))
+
+
+def test_show_and_fetch_turn_record_errors_into_one_line(project, monkeypatch):
+    from maxwells_demon.commands import refs as refs_cmd
+    _add(project, monkeypatch)
+
+    def broken(*a, **k):
+        raise ValueError("bad\nrecord")
+    monkeypatch.setattr(refs_cmd, "used_by", broken)
+    r = _cli(project, monkeypatch, "show", KEY)
+    assert r.exit_code == 1 and r.stderr == "error: bad record\n"
+    monkeypatch.setattr(refs_cmd, "fetch_open_access", broken)
+    r = _cli(project, monkeypatch, "fetch")
+    assert r.exit_code == 1 and r.stderr == "error: bad record\n"

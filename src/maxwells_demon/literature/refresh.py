@@ -52,9 +52,32 @@ def _write_if_changed(path: Path, text: str) -> bool:
         return False
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_bytes(data)
-    os.replace(tmp, path)
+    try:
+        tmp.write_bytes(data)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
     return True
+
+
+def porcelain_paths(root: Path, *args: str) -> list[str]:
+    """Paths `git status --porcelain -z -uall` reports. Parsed from unstripped NUL-separated
+    output: gitutil.git() strips stdout, which eats the leading space of " M <path>"."""
+    proc = gitutil._run(root, "status", "--porcelain", "-z", "-uall", *args)
+    if proc.returncode != 0:
+        raise gitutil.GitError(f"git status failed: {proc.stderr.strip()}")
+    fields = proc.stdout.split("\0")
+    out: list[str] = []
+    i = 0
+    while i < len(fields):
+        entry = fields[i]
+        i += 1
+        if len(entry) < 4:
+            continue
+        out.append(entry[3:])
+        if "R" in entry[:2] or "C" in entry[:2]:
+            i += 1  # a rename or copy is followed by its source path
+    return out
 
 
 def refresh(project: Project, extract: Callable[[Path], str] | None = None) -> RefsReport:
@@ -68,12 +91,14 @@ def refresh(project: Project, extract: Callable[[Path], str] | None = None) -> R
         if new != old:
             report.status_changes.append((key, old, new))
             refs[key] = refs[key].model_copy(update={"status": new})
-    if report.status_changes:
-        save_refs(project, refs)
     outputs = {GENERATED[0]: render_wanted(refs), GENERATED[1]: render_bib(refs),
                GENERATED[2]: render_summaries_index(project, refs)}
+    # Generated files first: if one cannot be written, refs.yaml keeps its old statuses
+    # and the next run settles them again.
     report.written = [rel for rel, text in outputs.items()
                       if _write_if_changed(project.root / rel, text)]
+    if report.status_changes:
+        save_refs(project, refs)
     report.counts = {s: sum(r.status == s for r in refs.values()) for s in STATUSES}
     report.wanted_high = sum(r.status == "wanted" and r.priority == "high"
                              for r in refs.values())
@@ -110,8 +135,7 @@ def commit(project: Project, report: RefsReport) -> str | None:
     rels = [rel for rel in (REFS, *GENERATED) if (root / rel).is_file()]
     if not rels:
         return None
-    out = gitutil.git(root, "status", "--porcelain", "-uall", "--", *rels)
-    changed = {line[3:] for line in out.splitlines() if line.strip()}
+    changed = set(porcelain_paths(root, "--", *rels))
     paths = [root / rel for rel in rels if rel in changed]
     if not paths:
         return None
@@ -125,11 +149,18 @@ def commit(project: Project, report: RefsReport) -> str | None:
 
 
 def status_line(project: Project) -> str | None:
-    """One cheap line for `demon status` (no PDF is read), or None when nothing is due."""
+    """One cheap line for `demon status` (no PDF is read), or None when nothing is due.
+    Never raises: it is part of `demon status` and the session-start context."""
     try:
-        refs = load_refs(project)
+        return _status_line(project)
     except RefsError:
         return "literature: refs.yaml is unreadable — run demon check"
+    except (OSError, ValueError) as e:
+        return f"literature: cannot read the literature folder ({' '.join(str(e).split())})"
+
+
+def _status_line(project: Project) -> str | None:
+    refs = load_refs(project)
     wanted = [r for r in refs.values() if r.status == "wanted"]
     high = sum(r.priority == "high" for r in wanted)
     if any(r.status == "have" for r in refs.values()):
