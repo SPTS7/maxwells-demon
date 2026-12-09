@@ -21,7 +21,8 @@ uv tool install .    # or: pip install .
 1. `demon init <name>` creates a project (git repo, pre-commit hook running `demon check --fast`).
 2. Add a question (`Q-01`) to `PLAN.md`.
 3. `demon new study <slug> --question Q-01`, then fill in `prereg.md` (hypothesis, predictions, falsification).
-4. `demon lock S-001` commits the preregistration; its hash is now the proof of precedence.
+4. Commit the study folder as usual, then `demon lock S-001`: it commits only `prereg.md` and
+   `study.yaml`; the prereg hash is now the proof of precedence.
 5. `demon run S-001 -- <cmd>` makes a confirmatory run (clean tree, cached, provenance recorded).
    Use `--exploratory` to look around; exploratory runs never confirm anything.
 6. `demon new claim "<statement>"`; set its status, values and source (study and run), run

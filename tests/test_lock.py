@@ -41,7 +41,8 @@ def test_lock_records_hash_and_trailer(project, study):
     assert meta["status"] == "preregistered"
     assert meta["lock_hash"] == prereg_hash(study / "prereg.md")
     assert gitutil.commits_with_trailer(project.root, "Demon-Lock", "S-001") == [h]
-    assert gitutil.is_clean(project.root)
+    for f in ("prereg.md", "study.yaml"):
+        assert gitutil.git(project.root, "status", "--porcelain", "--", str(study / f)) == ""
 
 
 def test_lock_refuses_dirty_outside_study(project, study):
@@ -181,3 +182,14 @@ def test_crlf_prereg_locks_and_checks_clean(project, tmp_path):
     cproj = Project.find(clone)
     errors = [f for f in run_checks(cproj) if f.level == "error"]
     assert errors == []
+
+
+def test_lock_commits_only_prereg_and_study_yaml(project, study):
+    data = study / "analysis" / "raw.csv"
+    data.write_text("1,2\n")
+    sha = lock_study(project, "S-001")
+    changed = gitutil.git(project.root, "show", "--name-only", "--format=", sha).split()
+    rel = study.relative_to(project.root).as_posix()
+    assert set(changed) <= {f"{rel}/prereg.md", f"{rel}/study.yaml"}
+    assert f"{rel}/study.yaml" in changed
+    assert "??" in gitutil.git(project.root, "status", "--porcelain", "--", str(data))

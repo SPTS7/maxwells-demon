@@ -98,7 +98,9 @@ def lock_study(project: Project, study_id: str) -> str:
     data["lock_hash"] = prereg_hash(sdir / "prereg.md")
     data["status"] = "preregistered"
     write_yaml(yaml_path, data)
-    return _commit_or_restore(project, [sdir], yaml_path, original,
+    # Only the demon-managed lock files: anything else in the study folder (data,
+    # code) is the user's to commit through the normal, hook-checked path.
+    return _commit_or_restore(project, [sdir / "prereg.md", yaml_path], yaml_path, original,
                               f"lock: preregister {study_id}", {TRAILER: study_id})
 
 
