@@ -34,7 +34,7 @@ def test_new_summary_prefills_front_matter_and_headings(project):
     assert dict(meta["ids"]) == {"doi": DOI}
     assert meta["type"] == "empirical" and meta["read"] == "full-text"
     assert meta["summarized"] == date.today()
-    assert (f"Christensen, Kim; Corral, Álvaro (1996). {TITLE}. Phys. Rev. Lett.. "
+    assert (f"Christensen, Kim; Corral, Álvaro (1996). {TITLE}. Phys. Rev. Lett. "
             f"https://doi.org/{DOI}") in body
     pos = [body.index(h) for h in summaries.HEADINGS]
     assert pos == sorted(pos) and len(summaries.HEADINGS) == 10
@@ -141,3 +141,43 @@ def test_cli_new_summary(project, monkeypatch):
     assert r.exit_code == 1 and "error:" in r.output
     r = CliRunner().invoke(app, ["new", "summary", "nobody1999x", "--type", "review"])
     assert r.exit_code == 1 and "unknown reference" in r.output
+
+
+def _bad_date_summary(project, key):
+    d = project.literature_dir / "summaries"
+    d.mkdir(parents=True, exist_ok=True)
+    path = d / f"{key}.md"
+    path.write_text(f"---\nkey: {key}\nids: {{}}\ntype: empirical\nread: full-text\n"
+                    "summarized: 2026-13-45\n---\n## TL;DR\n\nx\n", encoding="utf-8")
+    return path
+
+
+def test_impossible_date_is_one_line_record_error(project):
+    _bad_date_summary(project, "bad1999x")
+    rec = summaries.load_summaries(project)["bad1999x"]
+    assert rec.model is None and rec.error
+    assert rec.error.startswith("literature/summaries/bad1999x.md: ")
+    assert "\n" not in rec.error and "  " not in rec.error
+
+
+def test_impossible_date_no_traceback_in_cli_or_check(project, monkeypatch):
+    from maxwells_demon.checks import run_checks
+    key = _add(project)
+    _bad_date_summary(project, key)
+    monkeypatch.chdir(project.root)
+    r = CliRunner().invoke(app, ["refs"])
+    assert r.exception is None or isinstance(r.exception, SystemExit), r.exception
+    r = CliRunner().invoke(app, ["new", "summary", key, "--type", "review"])
+    assert r.exit_code == 1 and "update it in place" in r.output
+    assert not isinstance(r.exception, ValueError)
+    findings = run_checks(project, fast=True)
+    assert not [f for f in findings if f.rule == "rule-crash"], findings
+    assert any(f.rule == "literature" and f.path.endswith(f"{key}.md") for f in findings)
+
+
+def test_list_front_matter_must_be_a_mapping(project):
+    d = project.literature_dir / "summaries"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "list1999x.md").write_text("---\n- a\n- b\n---\n## TL;DR\n\nx\n", encoding="utf-8")
+    rec = summaries.load_summaries(project)["list1999x"]
+    assert rec.error == "literature/summaries/list1999x.md: front matter must be a mapping"

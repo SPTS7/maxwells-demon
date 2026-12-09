@@ -35,26 +35,33 @@ class SummaryRecord:
     body: str
 
 
+def _line(e: object) -> str:
+    return " ".join(str(e).split()) or type(e).__name__
+
+
 def _load_one(project: Project, path: Path) -> SummaryRecord:
     rel = path.relative_to(project.root).as_posix()
     rec = SummaryRecord(path.stem, path, rel, None, None, "")
     try:
         meta, body = read_md(path)
-    except (OSError, UnicodeDecodeError, YAMLError) as e:
-        rec.error = f"{rel}: cannot read: {e}"
+    except (OSError, YAMLError, ValueError, TypeError) as e:  # ValueError: bad dates
+        rec.error = f"{rel}: cannot read: {_line(e)}"
         return rec
     rec.body = body
     if not meta:
         rec.error = f"{rel}: no front matter"
+        return rec
+    if not isinstance(meta, dict):
+        rec.error = f"{rel}: front matter must be a mapping"
         return rec
     try:
         rec.model = Summary.model_validate(_plain(dict(meta)))
     except ValidationError as e:
         first = e.errors()[0]
         where = ".".join(str(p) for p in first["loc"])
-        rec.error = f"{rel}: {where + ': ' if where else ''}{first['msg']}"
+        rec.error = f"{rel}: {where + ': ' if where else ''}{_line(first['msg'])}"
     except (TypeError, ValueError) as e:
-        rec.error = f"{rel}: {e}"
+        rec.error = f"{rel}: {_line(e)}"
     return rec
 
 
@@ -107,7 +114,7 @@ def _biblio(ref: Ref) -> str:
         link = ref.url or ""
     parts = ["; ".join(ref.authors), f"({ref.year}). {ref.title}."]
     if ref.venue:
-        parts.append(f"{ref.venue}.")
+        parts.append(f"{ref.venue.rstrip('.')}.")
     if link:
         parts.append(link)
     return " ".join(parts)
