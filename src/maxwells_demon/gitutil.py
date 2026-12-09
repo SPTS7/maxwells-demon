@@ -1,0 +1,122 @@
+"""Thin git helpers. Git is the source of ordering truth for the demon."""
+
+from __future__ import annotations
+
+import subprocess
+from fnmatch import fnmatch
+from pathlib import Path
+
+
+class GitError(RuntimeError):
+    """A git command failed."""
+
+
+def _run(root: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["git", *args],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+
+
+def git(root: Path, *args: str) -> str:
+    proc = _run(root, *args)
+    if proc.returncode != 0:
+        raise GitError(f"git {' '.join(args)} failed: {proc.stderr.strip()}")
+    return proc.stdout.strip()
+
+
+def head(root: Path) -> str:
+    return git(root, "rev-parse", "HEAD")
+
+
+def is_clean(root: Path) -> bool:
+    return git(root, "status", "--porcelain") == ""
+
+
+def is_ancestor(root: Path, a: str, b: str) -> bool:
+    """True if a is an ancestor of b (a == b counts)."""
+    proc = _run(root, "merge-base", "--is-ancestor", a, b)
+    if proc.returncode == 0:
+        return True
+    if proc.returncode == 1:
+        return False
+    raise GitError(f"git merge-base --is-ancestor failed: {proc.stderr.strip()}")
+
+
+def last_commit_touching(root: Path, path: Path) -> str | None:
+    out = git(root, "log", "-1", "--format=%H", "--", str(path))
+    return out or None
+
+
+def commits_with_trailer(root: Path, key: str, value: str) -> list[str]:
+    out = git(root, "log", f"--format=%H%x00%(trailers:key={key},valueonly)")
+    found: list[str] = []
+    current: str | None = None
+    matched = False
+    for line in out.splitlines():
+        if "\0" in line:
+            if current is not None and matched:
+                found.append(current)
+            current, first = line.split("\0", 1)
+            matched = first.strip() == value
+        elif current is not None and line.strip() == value:
+            matched = True
+    if current is not None and matched:
+        found.append(current)
+    return found
+
+
+def commit(
+    root: Path,
+    paths: list[Path],
+    subject: str,
+    trailers: dict[str, str],
+    allow_empty: bool = False,
+    sign: bool = False,
+) -> str:
+    """Commit only `paths`. With no paths, nothing may already be staged."""
+    if paths:
+        git(root, "add", "--", *[str(p) for p in paths])
+    elif _run(root, "diff", "--cached", "--quiet").returncode != 0:
+        raise GitError("refusing path-less commit: changes are already staged")
+    args = ["commit", "-q", "-m", subject]
+    if trailers:
+        args += ["-m", "\n".join(f"{k}: {v}" for k, v in trailers.items())]
+    if allow_empty:
+        args.append("--allow-empty")
+    if sign:
+        args.append("-S")
+    if paths:
+        args += ["--", *[str(p) for p in paths]]
+    git(root, *args)
+    return head(root)
+
+
+def user_name(root: Path) -> str:
+    ident = git(root, "var", "GIT_COMMITTER_IDENT")
+    return ident.rsplit(" <", 1)[0]
+
+
+def tracked_tree(root: Path, exclude: list[str]) -> list[tuple[str, str]]:
+    patterns: list[str] = []
+    for pat in exclude:
+        patterns.append(pat)
+        if pat.startswith("**/"):
+            patterns.append(pat[3:])
+    entries: list[tuple[str, str]] = []
+    proc = _run(root, "ls-files", "-s", "-z")
+    if proc.returncode != 0:
+        raise GitError(f"git ls-files failed: {proc.stderr.strip()}")
+    for rec in proc.stdout.split("\0"):
+        if not rec:
+            continue
+        meta, path = rec.split("\t", 1)
+        sha = meta.split()[1]
+        if any(fnmatch(path, p) for p in patterns):
+            continue
+        entries.append((path, sha))
+    entries.sort()
+    return entries
