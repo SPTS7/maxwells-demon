@@ -4,8 +4,8 @@ import urllib.request
 import pytest
 
 from maxwells_demon.project import Project
-from messy_repo import Messy, build_messy_repo
 from maxwells_demon.scaffold import init_project
+from messy_repo import Messy, build_messy_repo
 
 
 @pytest.fixture(autouse=True)

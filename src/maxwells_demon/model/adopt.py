@@ -6,7 +6,8 @@ import datetime
 import re
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator,
+                      model_validator)
 
 from maxwells_demon.model.claim import ClaimStatus
 from maxwells_demon.model.paper import SLUG
@@ -14,6 +15,23 @@ from maxwells_demon.model.paper import SLUG
 
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+def _blank(v: str | None) -> bool:
+    return v is None or not v.strip()
+
+
+def _repo_path(field: str, v: str) -> str:
+    """A path relative to the repository root, in posix form."""
+    if "\\" in v:
+        raise ValueError(f"{field} {v!r}: use / as the separator, not \\")
+    if v.startswith("/") or re.match(r"[A-Za-z]:", v):
+        raise ValueError(f"{field} {v!r}: must be relative to the repository root")
+    return v
+
+
+def _slug_ok(v: str) -> bool:
+    return re.fullmatch(SLUG.removeprefix("^").removesuffix("$"), v) is not None
 
 
 PartKind = Literal["claim", "prereg", "amendment", "decision", "log", "note"]
@@ -33,14 +51,14 @@ _COMMON = {"kind", "lines"}
 class Part(_Strict):
     """A line range of a split file that becomes one record."""
     kind: PartKind
-    lines: tuple[int, int]  # 1-based, inclusive, in the file as of the start commit
+    lines: tuple[StrictInt, StrictInt]  # 1-based, inclusive, in the file at the start commit
     alias: str | None = None
     statement: str | None = None
     label: str | None = None
     values: dict = Field(default_factory=dict)
     units: dict = Field(default_factory=dict)
     study: str | None = None
-    results_seen: bool | None = None
+    results_seen: StrictBool | None = None
     lock_commit: str | None = None
     slug: str | None = None
     date: datetime.date | None = None
@@ -57,12 +75,15 @@ class Part(_Strict):
         for f in sorted(self.model_fields_set - _COMMON - set(required) - set(optional)):
             raise ValueError(f"{self.kind} does not take {f!r}")
         for f in required:
-            if getattr(self, f) is None:
+            v = getattr(self, f)
+            if v is None or (isinstance(v, str) and not v.strip()):
                 raise ValueError(f"{self.kind} needs {f}")
-        if self.kind == "log" and not re.fullmatch(r"\d{4}-\d{2}", self.month):
+        if self.kind == "log" and not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", self.month):
             raise ValueError(f"log month must be YYYY-MM, got {self.month!r}")
-        if self.kind == "decision" and not re.match(SLUG, self.slug):
+        if self.kind == "decision" and not _slug_ok(self.slug):
             raise ValueError(f"decision slug {self.slug!r} must match {SLUG}")
+        if self.kind == "note":
+            _repo_path("to", self.to)
         return self
 
 
@@ -92,11 +113,16 @@ class SectionRule(_Strict):
         rx = _compile("heading", self.heading)
         if self.within is not None:
             _compile("within", self.within)
-        required, _ = _RULE_GROUPS[self.kind]
+        required, optional = _RULE_GROUPS[self.kind]
         missing = sorted(required - set(rx.groupindex))
         if missing:
             groups = ", ".join(f"(?P<{g}>...)" for g in missing)
             raise ValueError(f"{self.kind} heading must define {groups}")
+        unknown = sorted(set(rx.groupindex) - required - optional)
+        if unknown:
+            known = ", ".join(sorted(required | optional))
+            raise ValueError(f"{self.kind} heading defines unknown group(s) "
+                             f"{', '.join(unknown)}; allowed: {known}")
         return self
 
 
@@ -105,14 +131,13 @@ Action = Literal["move", "archive", "keep", "split"]
 
 class Entry(_Strict):
     """What happens to the files `from` names."""
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
     from_: str = Field(alias="from")  # a path, or a glob in gitutil.glob_match's dialect
     action: Action
     reason: str
     to: str | None = None
     parts: list[Part] = Field(default_factory=list)
     sections: list[SectionRule] = Field(default_factory=list)
-    results_seen: bool | None = None
+    results_seen: StrictBool | None = None
     lock_commit: str | None = None
 
     @field_validator("reason")
@@ -122,6 +147,13 @@ class Entry(_Strict):
             raise ValueError("reason must not be blank")
         return v
 
+    @field_validator("from_")
+    @classmethod
+    def _from(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("from must not be blank")
+        return _repo_path("from", v)
+
     @model_validator(mode="after")
     def _by_action(self) -> "Entry":
         allowed = {"move": {"to", "results_seen", "lock_commit"},
@@ -129,8 +161,10 @@ class Entry(_Strict):
         for f in ("to", "parts", "sections", "results_seen", "lock_commit"):
             if f in self.model_fields_set and f not in allowed:
                 raise ValueError(f"{self.action} does not take {f}")
-        if self.action == "move" and not self.to:
-            raise ValueError("move needs to")
+        if self.action == "move":
+            if _blank(self.to):
+                raise ValueError("move needs to")
+            _repo_path("to", self.to)
         if self.action == "split" and not (self.parts or self.sections):
             raise ValueError("split needs parts or sections")
         return self
@@ -149,6 +183,13 @@ class StudyDecl(_Strict):
     status: Literal["on-hold", "dropped", "preregistered"] = "on-hold"
     mode: Literal["confirmatory", "exploratory"] = "confirmatory"
     why: str
+
+    @field_validator("slug")
+    @classmethod
+    def _slug(cls, v: str) -> str:
+        if not _slug_ok(v):
+            raise ValueError(f"slug {v!r} must match {SLUG}")
+        return v
 
 
 class Batch(_Strict):

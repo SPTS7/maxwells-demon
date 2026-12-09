@@ -101,6 +101,8 @@ def commit(
     that is a list is written as one trailer line per item."""
     lines: list[str] = []
     for k, vs in trailers.items():
+        if not isinstance(vs, str) and not vs:
+            raise GitError(f"invalid trailer {k!r}: empty list")
         for v in ([vs] if isinstance(vs, str) else vs):
             if "\n" in k or "\n" in v or ":" in k or any(c.isspace() for c in k):
                 raise GitError(f"invalid trailer {k!r}: {v!r}")
