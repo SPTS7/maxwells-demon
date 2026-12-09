@@ -78,27 +78,57 @@ def load_records(project: Project) -> list[Record]:
     return out
 
 
-_ID_PATTERNS = [
-    (re.compile(r"^(S-\d+)-"), True),
-    (re.compile(r"^(C-\d+)\.md$"), False),
-    (DECISION_FILE, False),
-    (re.compile(r"^(RV-\d+)-.*\.md$"), False),
-]
+_STUDY_DIR = re.compile(r"^(S-\d+)-")
+_CLAIM_FILE = re.compile(r"^(C-\d+)\.md$")
+_REVIEW_FILE = re.compile(r"^(RV-\d+)-.*\.md$")
+
+
+def _id_of(p: Path) -> str | None:
+    """The record ID a path carries, judged by name and kind only."""
+    pats = [_STUDY_DIR] if p.is_dir() else [_CLAIM_FILE, DECISION_FILE, _REVIEW_FILE]
+    for pat in pats:
+        m = pat.match(p.name)
+        if m:
+            return m.group(1)
+    return None
+
+
+# Where each kind of record lives: the folder name a record's parent must have
+# (inside archive/, the archive folder itself also counts).
+_CONTAINER = {"S": "studies", "C": "claims", "D": "decisions", "RV": "reviews"}
+
+
+def iter_ids(project: Project):
+    """Yield (ID, path) for every record in its canonical location: studies/S-nnn-*/,
+    claims/C-n.md, decisions/D-n*.md, studies/*/reviews/RV-n-*.md, and the same shapes
+    anywhere under archive/ (or directly in it). Other files that merely look like an
+    ID (`analysis/C-14-decay.png`) are ignored."""
+    live = [p for p in (project.studies_dir, project.claims_dir, project.decisions_dir)
+            if p.is_dir()]
+    for base in live:
+        for p in sorted(base.iterdir()):
+            rid = _id_of(p)
+            if rid and base.name == _CONTAINER[rid.split("-")[0]]:
+                yield rid, p
+    if project.studies_dir.is_dir():
+        for p in sorted(project.studies_dir.glob("*/reviews/RV-*.md")):
+            rid = _id_of(p)
+            if rid:
+                yield rid, p
+    archive = project.root / "archive"
+    if archive.is_dir():
+        for p in sorted(archive.rglob("*")):
+            rid = _id_of(p)
+            if rid and (p.parent == archive
+                        or p.parent.name == _CONTAINER[rid.split("-")[0]]):
+                yield rid, p
 
 
 def scan_ids(project: Project) -> dict[str, list[str]]:
-    """Map every ID found in live folders and archive/ (recursively) to its paths."""
+    """Map every ID found in live folders and archive/ to its paths."""
     found: dict[str, list[str]] = {}
-    for base in (project.studies_dir, project.claims_dir, project.decisions_dir,
-                 project.root / "archive"):
-        if not base.is_dir():
-            continue
-        for p in sorted(base.rglob("*")):
-            for pat, want_dir in _ID_PATTERNS:
-                m = pat.match(p.name)
-                if m and p.is_dir() == want_dir:
-                    found.setdefault(m.group(1), []).append(rel(project, p))
-                    break
+    for rid, p in iter_ids(project):
+        found.setdefault(rid, []).append(rel(project, p))
     return found
 
 

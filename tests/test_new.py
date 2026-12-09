@@ -124,3 +124,20 @@ def test_slug_validated_in_core(project):
         with pytest.raises(NewError, match="slug"):
             new_decision(project, slug)
     assert new_study(project, "ok-2", "Q-01").name == "S-001-ok-2"
+
+
+def test_next_id_ignores_non_record_files(project):
+    sdir = new_study(project, "x", "Q-01")
+    (sdir / "analysis" / "C-14-decay.png").write_bytes(b"png")
+    (sdir / "analysis" / "C-15.md").write_text("notes")
+    (sdir / "notes" / "S-099-idea").mkdir()
+    (sdir / "notes" / "RV-050-draft.md").write_text("x")
+    (project.root / "archive" / "studies" / "S-007-old" / "analysis").mkdir(parents=True)
+    (project.root / "archive" / "studies" / "S-007-old" / "analysis" / "C-0040.md").write_text("x")
+    assert next_id(project, "claim") == "C-0001"
+    assert next_id(project, "study") == "S-008"  # archived study folder counts
+    assert next_id(project, "review") == "RV-001"
+    from maxwells_demon.checks.records import scan_ids
+    ids = scan_ids(project)
+    assert "C-0015" not in ids and "C-15" not in ids and "S-099" not in ids
+    assert "RV-050" not in ids and "C-0040" not in ids and "S-007" in ids

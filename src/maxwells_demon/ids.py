@@ -1,29 +1,25 @@
-import re
-from pathlib import Path
 from typing import Literal
 
+from maxwells_demon.checks.records import iter_ids
 from maxwells_demon.project import Project
 
 Kind = Literal["study", "claim", "decision", "review"]
 
 _SPEC = {
-    "study": (re.compile(r"^S-(\d+)"), "S-{:03d}"),
-    "claim": (re.compile(r"^C-(\d+)"), "C-{:04d}"),
-    "decision": (re.compile(r"^D-(\d+)"), "D-{:03d}"),
-    "review": (re.compile(r"^RV-(\d+)"), "RV-{:03d}"),
+    "study": ("S", "S-{:03d}"),
+    "claim": ("C", "C-{:04d}"),
+    "decision": ("D", "D-{:03d}"),
+    "review": ("RV", "RV-{:03d}"),
 }
 
 
 def next_id(project: Project, kind: Kind) -> str:
-    pattern, fmt = _SPEC[kind]
-    root = project.root
+    """One past the highest ID of `kind` among records in their canonical locations
+    (live and archived)."""
+    prefix, fmt = _SPEC[kind]
     highest = 0
-    for base in (root / "archive", project.studies_dir, project.claims_dir,
-                 project.decisions_dir):
-        if not base.is_dir():
-            continue
-        for p in base.rglob("*"):
-            m = pattern.match(p.name)
-            if m:
-                highest = max(highest, int(m.group(1)))
+    for rid, _ in iter_ids(project):
+        p, _, n = rid.partition("-")
+        if p == prefix:
+            highest = max(highest, int(n))
     return fmt.format(highest + 1)
