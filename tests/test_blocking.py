@@ -105,3 +105,57 @@ def test_main_reads_json_stdin():
 def test_main_error_keeps_json_contract():
     code, out = _run({"x": [1.0, 2.0]})
     assert code == 1 and "error" in out
+
+
+def test_realistic_length_not_overconfident():
+    # n / tau ~ 300: either flagged as too short, or the error is right within 15 %.
+    phi, n = 0.9, 2850
+    for seed in range(10, 20):
+        out = blocking.analyse(ar1(phi, n, seed=seed))
+        assert out["plateau"] is False or abs(out["err"] / err_exact(phi, n) - 1) < 0.15
+
+
+def test_realistic_length_median_error_not_low():
+    # Over many chains at n / tau ~ 300 the reported error must not be biased low.
+    phi, n = 0.9, 2850
+    ratios = [blocking.analyse(ar1(phi, n, seed=s))["err"] / err_exact(phi, n)
+              for s in range(100, 160)]
+    assert np.median(ratios) > 0.9
+
+
+def test_short_relative_to_tau_is_not_a_plateau():
+    out = blocking.analyse(ar1(0.9, 4000, seed=7))  # n / tau ~ 420 < 1000
+    assert out["plateau"] is False and "warning" in out
+
+
+def test_err_never_below_tau_formula():
+    x = ar1(0.9, 2**14, seed=8)
+    out = blocking.analyse(x)
+    tau_err = np.sqrt(2 * out["tau_int"] * np.var(x, ddof=1) / x.size)
+    assert out["err"] >= tau_err * (1 - 1e-12)
+
+
+def test_window_not_found_is_flagged():
+    tau, _, window, found = blocking.tau_int_full(ar1(0.5, 2000, seed=9), c=1e6)
+    assert found is False
+    out = blocking.analyse(ar1(0.5, 2000, seed=9), c=1e6)
+    assert out["window_found"] is False and out["plateau"] is False
+
+
+@pytest.mark.parametrize("c", [0.0, -1.0, float("nan")])
+def test_c_must_be_positive(c):
+    with pytest.raises(ValueError):
+        blocking.tau_int(ar1(0.5, 1000, seed=1), c=c)
+
+
+def test_anticorrelated_chain_reports_tau_below_one_half():
+    # phi < 0: tau = (1 + phi) / (2 (1 - phi)) = 1/6 for phi = -0.5; not clamped to 1/2.
+    tau, _, _ = blocking.tau_int(ar1(-0.5, 2**16, seed=11))
+    assert abs(tau - tau_exact(-0.5)) < 0.05
+
+
+def test_lower_bound_from_last_level_with_enough_blocks():
+    out = blocking.analyse(ar1(0.99, 2000, seed=5))
+    last = out["levels"][-1]
+    assert last["n_blocks"] >= 32
+    assert out["err"] >= last["err"]

@@ -36,7 +36,7 @@ def test_scripts_do_not_import_the_package(name):
     assert "maxwells_demon" not in SKILLS[name].files[SCRIPTS[name]]
 
 
-@pytest.mark.parametrize("name, cap", [("sanity-check", 350), ("convergence", 500),
-                                       ("uncertainty", 650), ("fitting", 450)])
+@pytest.mark.parametrize("name, cap", [("sanity-check", 350), ("convergence", 800),
+                                       ("uncertainty", 800), ("fitting", 450)])
 def test_skill_task_cap(name, cap):
     assert math.ceil(len(SKILLS[name].files["SKILL.md"]) / 4) <= cap

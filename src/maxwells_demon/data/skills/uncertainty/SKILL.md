@@ -6,8 +6,8 @@ description: Use when attaching an error bar or confidence interval to a number,
 
 Statistical error
 1. The resampling unit is the one in the study's locked `prereg.md` analysis plan:
-   independent runs or seeds, never correlated samples within one run (time steps,
-   sweeps, neighbouring sites).
+   independent runs or seeds, or blocks of one chain longer than its τ_int (step 4);
+   never raw correlated samples (single time steps, sweeps, neighbouring sites).
 2. Burn-in: discard until the running mean of the observable is flat within its error,
    and check that doubling the burn-in moves the result by less than its error. A
    preregistered burn-in that fails this check is a finding, not something to fix quietly.
@@ -15,11 +15,17 @@ Statistical error
    "seed": 0}` to `python` on this skill's `scripts/bootstrap.py`; `units[i]` names the
    unit value i came from. Whole units are resampled together.
 4. Within one long chain: pipe `{"x": [...]}` (burn-in removed) to `python` on
-   `scripts/blocking.py`. It gives the blocking error of the mean, τ_int with its error,
-   and N_eff = N / (2 τ_int); the blocking error and √(2 τ_int var / N) agree within
-   about 20 %. `"plateau": false` means the chain is too short (under about 100 τ_int):
-   run longer, never quote the naive error. Measure τ_int for the slowest observable
-   you report. Several chains: one value per chain, then step 3 across chains.
+   `scripts/blocking.py`. It gives `err` (the larger of the blocking error and
+   √(2 τ_int var / N)), τ_int with its error, and N_eff = N / (2 τ_int).
+   `"plateau": false` (see its `warning`) means the chain is too short, under about
+   1000 τ_int, or the τ_int window never closed: run longer and quote `err` only as a
+   lower bound; never quote the naive error. Measure τ_int for the slowest observable
+   you report.
+   Several chains, each with `"plateau": true`: combine the means by inverse variance,
+   weights 1/err², error (Σ 1/err²)^(−1/2), and check consistency with
+   χ² = Σ (mean_i − combined)² / err_i² against N_chains − 1 degrees of freedom. Too
+   large a χ² means the chains disagree (burn-in, ergodicity): follow `discrepancy`.
+   Otherwise take one value per chain and use step 3 across chains.
 5. With fewer than about 10 units, report the values or their spread (min–max, standard
    deviation over units), not an interval.
 
