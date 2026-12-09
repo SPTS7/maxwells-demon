@@ -43,6 +43,13 @@ class RefIds(BaseModel):
     doi: str | None = None
     arxiv: str | None = None
 
+    @field_validator("doi", "arxiv", mode="before")
+    @classmethod
+    def _is_str(cls, v):
+        if v is not None and not isinstance(v, str):
+            raise ValueError("must be a string; quote it")
+        return v
+
     @field_validator("doi")
     @classmethod
     def _doi(cls, v):
