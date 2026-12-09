@@ -6,8 +6,8 @@ from typer.testing import CliRunner
 from maxwells_demon import gitutil
 from maxwells_demon.approve import ApproveError, approval_summary, approve, latest_approval
 from maxwells_demon.cli import app
-from maxwells_demon.frontmatter import read_md, write_md
-from maxwells_demon.new import new_claim, new_review, new_study
+from maxwells_demon.frontmatter import read_md, read_yaml, write_md, write_yaml
+from maxwells_demon.new import PREREG_HEADINGS, new_claim, new_review, new_study
 
 
 class Tty:
@@ -28,9 +28,17 @@ def _pass_review(project, target, level="L1"):
     _commit_all(project)
 
 
+def _set_study(sdir, **kv):
+    data = read_yaml(sdir / "study.yaml")
+    data.update(kv)
+    write_yaml(sdir / "study.yaml", data)
+
+
 @pytest.fixture
 def study(project):
-    new_study(project, "x", "Q-01")
+    # A closed exploratory study: approvable once reviewed.
+    sdir = new_study(project, "x", "Q-01")
+    _set_study(sdir, mode="exploratory", status="closed", verdict="exploratory")
     _commit_all(project)
     return "S-001"
 
@@ -201,3 +209,99 @@ def test_study_summary_lists_runs_amendments_and_prereg(project):
     assert ".gitkeep" not in s
     assert "A-01" in s and "results_seen=True" in s
     assert f"Prereg: {(sdir / 'prereg.md').relative_to(project.root).as_posix()}" in s
+
+
+# --- closed only; the approval screen shows the prediction and the results ---
+
+def _locked_study(project, predictions="content", falsification="content"):
+    from maxwells_demon.lock import lock_study
+    sdir = new_study(project, "y", "Q-01")
+    parts = []
+    for h in PREREG_HEADINGS:
+        text = {"Predictions": predictions,
+                "Falsification criterion": falsification}.get(h, "content")
+        parts.append(f"## {h}\n\n{text}\n")
+    (sdir / "prereg.md").write_text("\n".join(parts), encoding="utf-8", newline="\n")
+    _commit_all(project)
+    lock_study(project, "S-001")
+    return sdir
+
+
+def _run(project, sid, code):
+    import sys
+    from maxwells_demon.runs import run_study
+    return run_study(project, sid, [sys.executable, "-c", code], no_cache=True)
+
+
+def test_approve_refuses_study_not_closed(project):
+    sdir = new_study(project, "x", "Q-01")
+    _set_study(sdir, mode="exploratory", status="analysed", verdict="exploratory")
+    _commit_all(project)
+    _pass_review(project, "S-001")
+    before = gitutil.head(project.root)
+    with pytest.raises(ApproveError,
+                       match=r"S-001 is analysed; close it first: demon study close S-001"):
+        approve(project, "S-001", stdin=Tty(), input_fn=lambda _: "yes")
+    assert gitutil.head(project.root) == before
+
+
+def test_summary_shows_predictions_and_falsification(project):
+    from maxwells_demon.lock import lock_amendment
+    sdir = _locked_study(project, predictions="tau = 2.2 us PREDMARK-7781",
+                         falsification="tau < 2.0 us FALSMARK-4410")
+    a = sdir / "amendments" / "A-01-2026-12-09.md"
+    a.write_text("# Change\n\nAMENDMARK-5512\n", encoding="utf-8", newline="\n")
+    lock_amendment(project, "S-001", a, results_seen=False)
+    (sdir / "verdict.md").write_text("# Verdict\n\nVERDICTMARK-9931\n", encoding="utf-8")
+    _commit_all(project)
+    s = approval_summary(project, "S-001")
+    for marker in ("PREDMARK-7781", "FALSMARK-4410", "AMENDMARK-5512", "VERDICTMARK-9931"):
+        assert marker in s
+
+
+def test_summary_review_line_has_path(project, study):
+    _pass_review(project, study)
+    s = approval_summary(project, study)
+    line = next(ln for ln in s.splitlines() if "RV-001" in ln)
+    assert "studies/S-001-x/reviews/RV-001-S-001.md" in line
+
+
+def test_summary_shows_small_run_output_and_sizes_large(project):
+    _locked_study(project)
+    code = ("import os, pathlib; d = pathlib.Path(os.environ['DEMON_RUN_DIR']); "
+            "(d / 'result.txt').write_text('tau = 2.19 OUTMARK-3321\\n'); "
+            "(d / 'big.bin').write_bytes(bytes(range(256)) * 20)")
+    _run(project, "S-001", code)
+    s = approval_summary(project, "S-001")
+    assert "OUTMARK-3321" in s
+    assert "big.bin (5120 bytes)" in s
+
+
+def test_summary_capped_at_80_lines(project):
+    pred = "\n".join(f"prediction line {i}" for i in range(500))
+    sdir = _locked_study(project, predictions=pred)
+    code = ("import os, pathlib; d = pathlib.Path(os.environ['DEMON_RUN_DIR']); "
+            "[(d / f'o{i:02}.txt').write_text(f'value {i}\\n') for i in range(60)]")
+    _run(project, "S-001", code)
+    s = approval_summary(project, "S-001")
+    lines = s.splitlines()
+    assert "prediction line 0" in s and "prediction line 14" in s
+    assert "prediction line 15" not in s
+    rel = (sdir / "prereg.md").relative_to(project.root).as_posix()
+    assert f"… (485 more lines in {rel})" in s
+    assert len(lines) == 80
+    assert lines[-1] == f"… truncated; see {sdir.relative_to(project.root).as_posix()}"
+
+
+def test_claim_summary_shows_source_study_prediction(project):
+    _locked_study(project, predictions="CLAIMPRED-6170")
+    code = ("import os, pathlib; d = pathlib.Path(os.environ['DEMON_RUN_DIR']); "
+            "(d / 'r.txt').write_text('CLAIMOUT-2290\\n')")
+    meta = _run(project, "S-001", code)
+    c = new_claim(project, "tau is 2.19")
+    m, body = read_md(c)
+    m["source"] = {"study": "S-001", "run": meta.run_id}
+    write_md(c, m, body)
+    _commit_all(project)
+    s = approval_summary(project, "C-0001")
+    assert "CLAIMPRED-6170" in s and "CLAIMOUT-2290" in s

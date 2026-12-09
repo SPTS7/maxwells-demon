@@ -5,26 +5,35 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from maxwells_demon import gitutil
-from maxwells_demon.checks.claims import review_qualifies, target_path, verdict_problems
-from maxwells_demon.checks.records import load_runs
+from maxwells_demon import cache, gitutil
+from maxwells_demon.checks.claims import (committed_review_records, review_qualifies,
+                                          target_path, verdict_problems)
+from maxwells_demon.checks.records import RunRecord, load_runs
 from maxwells_demon.frontmatter import read_md, read_yaml
 from maxwells_demon.model.claim import Claim
 from maxwells_demon.model.review import Review
 from maxwells_demon.model.study import StudyMeta
 from maxwells_demon.project import Project
 
+MAX_LINES = 80
+SECTION_LINES = 15
+AMENDMENT_LINES = 5
+VERDICT_LINES = 20
+OUTPUT_LINES = 20
+TEXT_BYTES = 2048
+
+
 class ApproveError(Exception):
     pass
 
 
-def _reviews_for(project: Project, target_id: str) -> list[Review]:
-    found: list[Review] = []
+def _reviews_for(project: Project, target_id: str) -> list[tuple[Path, Review]]:
+    found: list[tuple[Path, Review]] = []
     for path in sorted(project.studies_dir.glob("*/reviews/*.md")):
         try:
             meta, _ = read_md(path)
             if isinstance(meta, dict) and meta.get("target") == target_id:
-                found.append(Review(**meta))
+                found.append((path, Review(**meta)))
         except Exception as e:  # malformed review: refuse cleanly, never a traceback
             rel = path.relative_to(project.root).as_posix()
             raise ApproveError(f"malformed review {rel}: {' '.join(str(e).split())}") from e
@@ -39,18 +48,151 @@ def _study_dir(project: Project, study_id: str) -> Path | None:
     return d if d.is_dir() else None
 
 
-def _review_lines(reviews: list[Review]) -> list[str]:
+def _rel(project: Project, p: Path) -> str:
+    return p.relative_to(project.root).as_posix()
+
+
+def _review_lines(project: Project, target_id: str) -> list[str]:
+    reviews = _reviews_for(project, target_id)
     if not reviews:
         return ["Reviews: none"]
+    committed = {r.path.resolve() for r in committed_review_records(project, target_id)}
     lines = ["Reviews:"]
-    for r in reviews:
+    for path, r in reviews:
+        tag = "" if path.resolve() in committed else " [uncommitted: does not count]"
         lines.append(f"  {r.id} {r.level} {r.result} "
-                     f"(fatal={r.findings.fatal}, major={r.findings.major})")
+                     f"(fatal={r.findings.fatal}, major={r.findings.major}) "
+                     f"{_rel(project, path)}{tag}")
     return lines
 
 
+def _trim(lines: list[str]) -> list[str]:
+    while lines and not lines[0].strip():
+        lines = lines[1:]
+    while lines and not lines[-1].strip():
+        lines = lines[:-1]
+    return lines
+
+
+def _capped(lines: list[str], limit: int, where: str) -> list[str]:
+    out = [f"  {ln}" for ln in lines[:limit]]
+    if len(lines) > limit:
+        out.append(f"  … ({len(lines) - limit} more lines in {where})")
+    return out
+
+
+def _read_text(path: Path) -> str | None:
+    try:
+        return path.read_text(encoding="utf-8").replace("\r\n", "\n")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def _prereg_lines(project: Project, sdir: Path) -> list[str]:
+    """The locked prediction and falsification criterion, as the person must see them."""
+    prereg = sdir / "prereg.md"
+    where = _rel(project, prereg)
+    text = _read_text(prereg)
+    if text is None:
+        return [f"Predictions: {where} is missing or unreadable"]
+    sections: dict[str, list[str]] = {}
+    current: str | None = None
+    for line in text.split("\n"):
+        if line.startswith("## "):
+            current = line[3:].strip()
+            sections.setdefault(current, [])
+        elif current is not None:
+            sections[current].append(line)
+    out: list[str] = []
+    for heading in ("Predictions", "Falsification criterion"):
+        body = _trim(sections.get(heading, []))
+        out.append(f"{heading} ({where}):" + ("" if body else " (empty)"))
+        out += _capped(body, SECTION_LINES, where)
+    return out
+
+
+def _amendment_lines(project: Project, sdir: Path, s: StudyMeta) -> list[str]:
+    if not s.amendments:
+        return ["Amendments: none"]
+    out = ["Amendments:"]
+    for a in s.amendments:
+        out.append(f"  {a.id} hash={a.hash} results_seen={a.results_seen}")
+        files = sorted((sdir / "amendments").glob(f"{a.id}-*.md"))
+        text = _read_text(files[0]) if files else None
+        if text is None:
+            out.append("    (amendment file missing or unreadable)")
+            continue
+        try:
+            _, body = read_md(files[0])
+        except Exception:
+            body = text
+        body_lines = _trim(body.split("\n"))
+        out += [f"    {ln}" for ln in body_lines[:AMENDMENT_LINES]]
+        if len(body_lines) > AMENDMENT_LINES:
+            out.append(f"    … ({len(body_lines) - AMENDMENT_LINES} more lines in "
+                       f"{_rel(project, files[0])})")
+    return out
+
+
+def _verdict_lines(project: Project, sdir: Path) -> list[str]:
+    path = sdir / "verdict.md"
+    where = _rel(project, path)
+    text = _read_text(path) if path.is_file() else None
+    if text is None:
+        return [f"verdict.md: missing ({where})"]
+    dirty = gitutil.git(project.root, "status", "--porcelain", "--", str(path))
+    head = f"verdict.md ({where})" + (" [uncommitted changes]" if dirty else "") + ":"
+    return [head, *_capped(_trim(text.split("\n")), VERDICT_LINES, where)]
+
+
+def _output_bytes(project: Project, run: RunRecord, name: str, digest: str):
+    """(bytes or None, size or None) of one run output, as recorded."""
+    if name in run.model.stored_only:
+        obj = cache.object_path(project, digest)
+        return None, (obj.stat().st_size if obj.is_file() else None)
+    f = run.run_dir / "outputs" / name
+    # Prefer the committed bytes: a later edit of the working copy is not the result.
+    data = gitutil.show_bytes(project.root, "HEAD", _rel(project, f))
+    if data is None and f.is_file():
+        data = f.read_bytes()
+    return data, (len(data) if data is not None else None)
+
+
+def _output_lines(project: Project, run: RunRecord) -> list[str]:
+    out = [f"  outputs of {run.model.run_id}:" + ("" if run.model.outputs else " none")]
+    for name, digest in sorted(run.model.outputs.items()):
+        data, size = _output_bytes(project, run, name, digest)
+        text = None
+        if data is not None and len(data) <= TEXT_BYTES and b"\0" not in data:
+            try:
+                text = data.decode("utf-8").replace("\r\n", "\n")
+            except UnicodeDecodeError:
+                text = None
+        if text is None:
+            out.append(f"    {name} ({size} bytes)" if size is not None
+                       else f"    {name} (missing)")
+            continue
+        body = _trim(text.split("\n"))
+        out.append(f"    {name}:")
+        out += [f"      {ln}" for ln in body[:OUTPUT_LINES]]
+        if len(body) > OUTPUT_LINES:
+            out.append(f"      … ({len(body) - OUTPUT_LINES} more lines)")
+    return out
+
+
+def _cap(lines: list[str], folder: str) -> str:
+    if len(lines) > MAX_LINES:
+        lines = lines[:MAX_LINES - 1] + [f"… truncated; see {folder}"]
+    return "\n".join(lines)
+
+
+def _counts(run: RunRecord, lock_hash: str | None) -> bool:
+    return (not run.error and run.model.exit_code == 0 and run.model.mode == "confirmatory"
+            and run.model.lock_hash is not None and run.model.lock_hash == lock_hash)
+
+
 def approval_summary(project: Project, target_id: str) -> str:
-    reviews = _review_lines(_reviews_for(project, target_id))
+    reviews = _review_lines(project, target_id)
     if target_id.startswith("C-"):
         path = project.claims_dir / f"{target_id}.md"
         if not path.is_file():
@@ -59,13 +201,26 @@ def approval_summary(project: Project, target_id: str) -> str:
             c = Claim(**read_md(path)[0])
         except Exception as e:
             raise ApproveError(f"malformed claim {target_id}: {' '.join(str(e).split())}") from e
-        return "\n".join([
+        lines = [
             f"Claim {c.id}: {c.statement}",
             f"Status: {c.status}",
             f"Values: {c.values}",
             f"Source: {c.source}",
-            *reviews,
-        ])
+        ]
+        sid, run_id = c.source.get("study"), c.source.get("run")
+        sdir = _study_dir(project, sid) if isinstance(sid, str) and sid else None
+        if sdir is not None:
+            lines += _prereg_lines(project, sdir)
+            if run_id:
+                run = next((r for r in load_runs(project) if r.study_id == sid
+                            and r.run_dir.name == run_id), None)
+                if run is None or run.error:
+                    lines.append(f"Run {run_id}: not found or unreadable")
+                else:
+                    lines.append(f"Run {run_id} {run.model.mode} exit {run.model.exit_code}")
+                    lines += _output_lines(project, run)
+        lines += reviews
+        return _cap(lines, _rel(project, sdir) if sdir is not None else _rel(project, path))
     sdir = _study_dir(project, target_id)
     if sdir is None:
         raise ApproveError(f"unknown target {target_id}")
@@ -73,26 +228,34 @@ def approval_summary(project: Project, target_id: str) -> str:
         s = StudyMeta(**read_yaml(sdir / "study.yaml"))
     except Exception as e:
         raise ApproveError(f"malformed study {target_id}: {' '.join(str(e).split())}") from e
-    run_lines = []
+    run_lines: list[str] = []
+    counted: list[RunRecord] = []
     for r in load_runs(project):
         if r.study_id != s.id:
             continue
         if r.error:
             run_lines.append(f"  {r.run_dir.name} (unreadable metadata: {r.error})")
-        else:
-            run_lines.append(f"  {r.run_dir.name} {r.model.mode} exit {r.model.exit_code}")
-    amendments = [f"  {a.id} hash={a.hash} results_seen={a.results_seen}"
-                  for a in s.amendments]
-    return "\n".join([
+            continue
+        run_lines.append(f"  {r.run_dir.name} {r.model.mode} exit {r.model.exit_code}")
+        if _counts(r, s.lock_hash):
+            counted.append(r)
+    lines = [
         f"Study {s.id}: {s.question}",
         f"Status: {s.status} (mode {s.mode})",
         f"Verdict: {s.verdict}",
-        f"Prereg: {(sdir / 'prereg.md').relative_to(project.root).as_posix()}",
+        f"Prereg: {_rel(project, sdir / 'prereg.md')}",
         f"Lock hash: {s.lock_hash}",
-        "Amendments:" + ("" if amendments else " none"), *amendments,
+        *_prereg_lines(project, sdir),
+        *_amendment_lines(project, sdir, s),
+        *_verdict_lines(project, sdir),
         "Runs:" + ("" if run_lines else " none"), *run_lines,
-        *reviews,
-    ])
+    ]
+    if counted:
+        lines.append("Results (successful confirmatory runs under the current lock):")
+        for r in counted:
+            lines += _output_lines(project, r)
+    lines += reviews
+    return _cap(lines, _rel(project, sdir))
 
 
 def latest_approval(project: Project, target_id: str) -> str | None:
@@ -104,20 +267,33 @@ def approve(project: Project, target_id: str, *, stdin=sys.stdin, input_fn=input
     if not stdin.isatty():
         raise ApproveError("demon approve must be run by a person in an interactive terminal")
     summary = approval_summary(project, target_id)
-    reviews = _reviews_for(project, target_id)
+    all_reviews = _reviews_for(project, target_id)
     level = project.config.review.promotion_level
     path = target_path(project, target_id)
     if path is None or not path.is_file():
         raise ApproveError(f"unknown target {target_id}")
-    rel = path.relative_to(project.root).as_posix()
+    rel = _rel(project, path)
     if gitutil.git(project.root, "status", "--porcelain", "--", str(path)):
         raise ApproveError(f"{rel} has uncommitted changes; commit it and get it "
                            "reviewed before approving")
-    if not review_qualifies(project, target_id, path, reviews):
-        raise ApproveError(f"no passed review of {target_id} at level {level} or higher "
-                           f"postdates the last change to {rel}; review it again")
+    study = None
     if not target_id.startswith("C-"):
-        problems = verdict_problems(project, StudyMeta(**read_yaml(path)))
+        study = StudyMeta(**read_yaml(path))
+        if study.status != "closed":
+            raise ApproveError(f"{target_id} is {study.status}; close it first: "
+                               f"demon study close {target_id}")
+    # Only committed review files count: one that exists only in the working tree
+    # (or was edited since it was committed) satisfies nothing.
+    reviews = [r.model for r in committed_review_records(project, target_id)]
+    if not review_qualifies(project, target_id, path, reviews):
+        hint = ""
+        if len(reviews) < len(all_reviews):
+            hint = " (an uncommitted review counts for nothing: commit it)"
+        raise ApproveError(f"no committed passed review of {target_id} at level {level} "
+                           f"or higher postdates the last change to {rel}; "
+                           f"review it again{hint}")
+    if study is not None:
+        problems = verdict_problems(project, study)
         if problems:
             raise ApproveError("cannot approve this verdict: " + "; ".join(problems))
     print(summary)
