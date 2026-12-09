@@ -22,21 +22,24 @@ Upgrade with `uv tool upgrade maxwells-demon`. From a local checkout: `uv tool i
 
 ## Life cycle
 
-1. `demon init <name>` creates a project (git repo, pre-commit hook running `demon check --fast`).
-2. Add a question (`Q-01`) to `PLAN.md`.
-3. `demon new study <slug> --question Q-01` (commits the generated folder), then fill in
+1. `demon init <name>` creates a project (git repo, pre-commit hook running `demon check --fast`,
+   harness files). Open an agent session in it: the setup agent interviews you, writes the
+   `## This project` block of `AGENTS.md` and the first `PLAN.md` questions (`Q-01`), then
+   `demon setup done`.
+2. `demon new study <slug> --question Q-01` (commits the generated folder), then fill in
    `prereg.md` (hypothesis, predictions, falsification).
-4. `demon lock S-001` commits `prereg.md` and `study.yaml` (the study scaffold was committed
-   by `demon new study`; commit your own code and data as usual). The prereg hash is now the
-   proof of precedence.
-5. `demon run S-001 -- <cmd>` makes a confirmatory run (clean tree, cached, provenance recorded).
-   Use `--exploratory` to look around; exploratory runs never confirm anything.
-6. `demon new claim "<statement>"`; set its status, values and source (study and run), run
-   `demon index`, and commit the claim.
-7. `demon new review C-0001 --level L1` (refused while the claim has uncommitted changes);
-   a reviewer fills in findings, marks it passed, and commits the review.
-8. `demon approve C-0001` (a person, in a terminal) records sign-off. It is refused unless a
-   passed review postdates the claim's last change, so any later edit needs a fresh review.
+3. `demon lock S-001` commits `prereg.md` and `study.yaml`. The prereg hash is now the proof of
+   precedence; later changes go in amendments locked with `demon lock S-001 --amendment <file>`.
+4. `demon run S-001 -- <cmd>` makes a confirmatory run (clean tree, cached, provenance recorded,
+   locked amendments noted). Use `--exploratory` to look around; it never confirms anything.
+5. Write `verdict.md`, commit it, and `demon study analysed S-001 --verdict supported`.
+6. `demon new review S-001 --level L1`; a reviewer fills in findings, marks it passed, and
+   commits it. Then `demon study reviewed S-001` and `demon study close S-001`.
+7. `demon new claim "<statement>"`; set its status, values and source (study and run), run
+   `demon index`, commit it, and have it reviewed the same way (`demon new review C-0001`).
+8. `demon approve S-001` / `demon approve C-0001` (a person, in a terminal) records sign-off. It
+   is refused unless a passed review postdates the last change, so any later edit needs a fresh
+   review.
 9. Quote numbers in papers as `1.23 [C-0001]`; `demon index` refreshes `claims/INDEX.md`.
 10. `demon check` verifies it all. Editing a locked prediction is reported as `prereg-integrity`.
 
@@ -45,14 +48,30 @@ Upgrade with `uv tool upgrade maxwells-demon`. From a local checkout: `uv tool i
 | Command | Purpose |
 |---|---|
 | `demon init <name>` | Create a project in `./<name>` |
+| `demon setup done` | Mark the setup conversation finished |
 | `demon new study\|claim\|decision\|review` | Create a record |
 | `demon lock <study> [--amendment F]` | Lock a preregistration or amendment |
 | `demon run <study> [--exploratory] [--no-cache] -- <cmd>` | Run with provenance |
+| `demon study analysed <study> --verdict <v>` | Record the verdict (`supported`, `refuted`, `inconclusive`) |
+| `demon study reviewed\|close <study>` | Move a study on after its review |
 | `demon approve <ID>` | Human sign-off (interactive only) |
 | `demon check [--fast]` | Run the deterministic rules; exit 1 on errors |
-| `demon index` | Regenerate `claims/INDEX.md` |
+| `demon index` | Regenerate `claims/INDEX.md` and `library/REGISTRY.md` |
 | `demon status` | Active studies, pending approvals, open decisions |
 | `demon save` | Rewrite `STATE.md`, append to the monthly log |
+| `demon sync [--dry-run] [--no-commit]` | Regenerate harness files (agents, skills, hooks, MCP, CI) |
+| `demon mcp add <preset>` | Declare an MCP server (or a custom one: `--command`/`--url`, `--capability`), then sync |
+| `demon mcp list` | Declared servers and available presets |
+
+## Harnesses
+
+`demon sync` owns only what it generated: the files listed in `.demon/generated.json`
+(`.claude/agents/`, `.claude/skills/`, the CI workflow), the managed block of `AGENTS.md`, its
+`demon hook …` entries in `.claude/settings.json`, its servers in `.mcp.json`, and the git
+pre-commit hook. Your own keys, hooks, servers and files are left alone. To add a project role
+or skill, put it in `.demon/agents/<name>.md` or `.demon/skills/<name>/SKILL.md` (same format
+as the shipped ones) and run `demon sync`. Set `harnesses` in `.demon/config.yaml` for other
+agent tools. The Claude Code hooks are conveniences; what binds is the CLI, the git hook and CI.
 
 ## Notes
 

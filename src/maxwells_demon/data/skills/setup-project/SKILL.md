@@ -22,7 +22,7 @@ Then draft, without committing yet:
 Then:
 
 12. Show the user every file you wrote or changed, in full or as a diff, and wait for an explicit yes before any commit; apply their corrections and show again.
-13. After the yes: `demon mcp add <preset>` for each accepted preset.
+13. After the yes: `demon mcp add <preset>` for each accepted preset (each one syncs and commits).
 14. Commit `AGENTS.md`, `PLAN.md` and the changed `.demon/` files with `--trailer "Demon-Role: setup"`.
 15. Run `demon setup done`, then `demon sync`.
 

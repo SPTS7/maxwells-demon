@@ -1,0 +1,69 @@
+"""Shipped content names only commands that exist, and the wheel carries it."""
+import re
+import shutil
+import subprocess
+import zipfile
+from pathlib import Path
+
+import pytest
+import typer
+
+from maxwells_demon.cli import app
+from maxwells_demon.resources import data_dir, load_agents, load_skills
+
+HOOK_EVENTS = {"session-start", "pre-tool-use", "stop"}
+GROUPS = ("study", "new", "mcp", "setup", "hook")
+# A command mention starts a code span: `demon <word> [<word>|<word>…]`
+MENTION = re.compile(r"`demon ([a-z][a-z-]*)(?: ([a-z][a-z|-]*))?")
+
+
+def _shipped_texts():
+    d = data_dir()
+    for p in sorted((d / "agents").glob("*.md")):
+        yield p
+    for p in sorted((d / "skills").rglob("*.md")):
+        yield p
+    yield d / "agents_block.md"
+
+
+def _registered():
+    root = typer.main.get_command(app)
+    top = set(root.commands)
+    subs = {name: set(getattr(cmd, "commands", {}) or {}) for name, cmd in root.commands.items()}
+    subs["hook"] = HOOK_EVENTS  # one command taking the event as an argument
+    return top, subs
+
+
+def test_content_names_only_real_commands():
+    top, subs = _registered()
+    bad, seen = [], 0
+    for path in _shipped_texts():
+        for m in MENTION.finditer(path.read_text(encoding="utf-8")):
+            seen += 1
+            word, rest = m.group(1), m.group(2)
+            if word not in top:
+                bad.append(f"{path.name}: demon {word}")
+            elif word in GROUPS:
+                for w in (rest or "").split("|"):
+                    if w not in subs[word]:
+                        bad.append(f"{path.name}: demon {word} {w or '(no subcommand)'}")
+    assert seen > 20  # the regex really finds the mentions
+    assert not bad, bad
+
+
+def test_all_eighteen_skills_and_six_roles_shipped():
+    assert sorted(load_agents()) == sorted(
+        ["setup", "researcher", "reviewer", "writer", "librarian", "clerk"])
+    assert len(load_skills()) == 18
+
+
+@pytest.mark.skipif(shutil.which("uv") is None, reason="uv not installed")
+def test_wheel_contains_data(tmp_path):
+    repo = Path(__file__).resolve().parents[1]
+    subprocess.run(["uv", "build", "--wheel", "--out-dir", str(tmp_path)], cwd=repo,
+                   check=True, capture_output=True)
+    wheel = next(tmp_path.glob("*.whl"))
+    names = set(zipfile.ZipFile(wheel).namelist())
+    for rel in ("agents/researcher.md", "skills/preregister/SKILL.md",
+                "skills/uncertainty/scripts/bootstrap.py", "templates/project/AGENTS.md"):
+        assert f"maxwells_demon/data/{rel}" in names, rel
