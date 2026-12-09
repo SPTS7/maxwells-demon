@@ -73,7 +73,7 @@ def test_limit():
 
 
 def test_limit_at_infinity():
-    assert units.check_limit("(1 + 1/x)**x", "x", "oo", "E") is True
+    assert units.check_limit("(1 + 1/x)**x", "x", "oo", "exp(1)") is True
 
 
 def test_observed_order_exact():
@@ -190,3 +190,101 @@ def test_main_reads_json_stdin(skill, script, payload, key):
 def test_limit_rejects_unsafe_text(bad):
     with pytest.raises(ValueError):
         units.check_limit(bad, "x", "0", "1")
+
+
+@pytest.mark.parametrize(
+    "expr, symbol, to, expected",
+    [
+        ("1/N", "N", "oo", "0"),
+        ("E**2 + 1", "E", "0", "1"),
+        ("exp(-2*beta)*E", "beta", "oo", "0"),
+        ("S/(1 + S)", "S", "oo", "1"),
+        ("(1 + 1/N)**N", "N", "oo", "exp(1)"),
+        ("sin(gamma*t)/t", "t", "0", "gamma"),
+    ],
+)
+def test_limit_physics_names_are_symbols(expr, symbol, to, expected):
+    assert units.check_limit(expr, symbol, to, expected) is True
+
+
+def test_limit_wrong_value_with_physics_names_is_false():
+    assert units.check_limit("E**2 + 1", "E", "0", "2") is False
+
+
+def test_limit_name_used_as_variable_and_function_rejected():
+    with pytest.raises(ValueError, match="gamma"):
+        units.check_limit("gamma(x) + gamma", "x", "1", "1")
+
+
+@pytest.mark.parametrize("expr", ["9**9**9", "x**1000", "x + 10000000", "2**(3*50)"])
+def test_limit_blowup_rejected(expr):
+    with pytest.raises(ValueError):
+        units.check_limit(expr, "x", "0", "1")
+
+
+@pytest.mark.parametrize("expr", ["9**9**9", "m**1000", "m * 10000000", "m * 1e999"])
+def test_dimension_blowup_rejected(expr):
+    with pytest.raises(ValueError):
+        units.check_dimension(expr, {"m": "kg"}, "kg")
+
+
+def test_dimension_runtime_exponent_capped():
+    with pytest.raises(ValueError):
+        units.check_dimension("m**(n*1000)", {"m": "kg", "n": ""}, "kg")
+
+
+def test_dimension_unknown_unit_is_value_error():
+    with pytest.raises(ValueError):
+        units.check_dimension("m", {"m": "notaunit"}, "kg")
+    with pytest.raises(ValueError):
+        units.check_dimension("m", {"m": "kg"}, "notaunit")
+
+
+def test_diverging_sequence_raises():
+    # differences grow: 1, then 2
+    with pytest.raises(ValueError, match="diverging"):
+        richardson.observed_order(1.0, 2.0, 4.0, 2)
+
+
+@pytest.mark.parametrize("bad", [math.nan, math.inf])
+def test_non_finite_inputs_rejected(bad):
+    with pytest.raises(ValueError):
+        richardson.observed_order(bad, 3.0, 1.5, 2)
+    with pytest.raises(ValueError):
+        richardson.gci(3.0, bad, 2, 2)
+    with pytest.raises(ValueError):
+        bootstrap.bootstrap_ci([1.0, bad, 3.0], [0, 1, 2])
+    with pytest.raises(ValueError):
+        powerlaw.fit_alpha([1.5, 2.0, bad], 1.0)
+    with pytest.raises(ValueError):
+        powerlaw.fit_alpha([1.5, 2.0, 3.0], bad)
+
+
+def _run(skill, script, payload):
+    out = subprocess.run(
+        [sys.executable, str(_path(skill, script))],
+        input=json.dumps(payload), capture_output=True, text=True,
+    )
+    return out.returncode, json.loads(out.stdout)
+
+
+def test_main_unit_error_keeps_json_contract():
+    code, out = _run("sanity-check", "units",
+                     {"check": "dimension", "expr": "m", "units": {"m": "notaunit"}, "expected": "kg"})
+    assert code == 1 and "error" in out
+
+
+def test_powerlaw_main_warns_on_integer_data():
+    x = np.random.default_rng(8).zipf(2.5, 2000)
+    code, out = _run("fitting", "powerlaw", {"x": x.tolist(), "xmin": 1, "n_sim": 5})
+    assert code == 0 and "warning" in out and "z" in out and "R" not in out
+    # The continuous MLE is badly biased on integers at xmin = 1; the approximation is closer
+    # (it is accurate only for xmin >= ~6).
+    assert out["alpha"] > 3.5
+    assert abs(out["alpha_discrete_approx"] - 2.5) < abs(out["alpha"] - 2.5)
+
+
+def test_powerlaw_main_no_warning_on_continuous_data():
+    code, out = _run("fitting", "powerlaw",
+                     {"x": _pareto(500, 2.5, 1.0, 9).tolist(), "xmin": 1.0, "n_sim": 5})
+    assert code == 0 and "warning" not in out
