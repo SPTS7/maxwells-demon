@@ -616,3 +616,97 @@ def test_underscore_emphasis_around_number(project):
     # an identifier is not emphasis
     f = _num_findings(project, "x_5 [C-0001]\n")
     assert [x.rule for x in f] == ["unchecked-tag"]
+
+
+# --- committed reviews / substantive changes (Task 9) -----------------------
+
+def _set_yaml(sdir, **kv):
+    data = read_yaml(sdir / "study.yaml")
+    data.update(kv)
+    write_yaml(sdir / "study.yaml", data)
+
+
+def test_uncommitted_review_does_not_qualify(project):
+    from maxwells_demon.approve import ApproveError
+    from maxwells_demon.checks.claims import committed_reviews, review_qualifies
+    sdir = _study(project, mode="exploratory")
+    _set_yaml(sdir, status="closed", verdict="exploratory")
+    _commit_all(project, "close")
+    p = new_review(project, "S-001", "L1")
+    _set(p, result="passed")  # written and passed, never committed
+    assert committed_reviews(project, "S-001") == []
+    assert not review_qualifies(project, "S-001")
+    before = gitutil.head(project.root)
+    with pytest.raises(ApproveError):
+        approve(project, "S-001", stdin=Tty(), input_fn=lambda _: "yes")
+    assert gitutil.head(project.root) == before
+    assert _rules(run_checks(project), "promotion")
+    _commit_all(project, "review")
+    assert [r.id for r in committed_reviews(project, "S-001")] == ["RV-001"]
+    assert review_qualifies(project, "S-001")
+    approve(project, "S-001", stdin=Tty(), input_fn=lambda _: "yes")
+    assert _rules(run_checks(project), "promotion") == []
+
+
+def test_committed_review_edited_in_tree_does_not_qualify(project):
+    from maxwells_demon.checks.claims import review_qualifies
+    sdir = _study(project, mode="exploratory")
+    p = new_review(project, "S-001", "L1")
+    _commit_all(project, "blocked review")
+    _set(p, result="passed")  # dirty edit of a committed review
+    assert not review_qualifies(project, "S-001")
+
+
+def test_status_only_commit_keeps_review_valid(project):
+    from maxwells_demon.checks.claims import review_qualifies, substantive_last_change
+    sdir = _study(project)
+    _set_yaml(sdir, status="analysed", verdict="supported")
+    _commit_all(project, "analysed")
+    analysed = gitutil.head(project.root)
+    _pass_review(project, "S-001")
+    _set_yaml(sdir, status="reviewed")
+    _commit_all(project, "reviewed")
+    _set_yaml(sdir, status="closed")
+    _commit_all(project, "closed")
+    assert substantive_last_change(project, sdir / "study.yaml") == analysed
+    assert review_qualifies(project, "S-001")
+
+
+def test_substantive_last_change_other_paths_and_dirty(project):
+    from maxwells_demon.checks.claims import substantive_last_change
+    sdir = _study(project)
+    prereg = sdir / "prereg.md"
+    assert substantive_last_change(project, prereg) == gitutil.last_commit_touching(
+        project.root, prereg)
+    _set_yaml(sdir, status="running")
+    assert substantive_last_change(project, sdir / "study.yaml") is None  # dirty
+    assert substantive_last_change(project, sdir / "nope.yaml") is None
+
+
+def test_verdict_change_after_review_invalidates_it(project):
+    from maxwells_demon.checks.claims import review_qualifies
+    sdir = _study(project)
+    _set_yaml(sdir, status="analysed", verdict="supported")
+    _commit_all(project, "analysed")
+    _pass_review(project, "S-001")
+    assert review_qualifies(project, "S-001")
+    _set_yaml(sdir, verdict="refuted")
+    _commit_all(project, "flip verdict")
+    assert not review_qualifies(project, "S-001")
+    _set_yaml(sdir, status="closed", verdict="supported")  # back again: still a change
+    _commit_all(project, "flip back")
+    assert not review_qualifies(project, "S-001")
+
+
+def test_approval_must_follow_status_change(project):
+    sdir = _study(project, mode="exploratory")
+    _set_yaml(sdir, status="analysed", verdict="exploratory")
+    _commit_all(project, "analysed")
+    _pass_review(project, "S-001")
+    _set_yaml(sdir, status="closed")
+    _commit_all(project, "closed")
+    _approval_commit(project, "S-001")
+    assert study_approved(project, "S-001")
+    _set_yaml(sdir, status="reviewed")
+    _commit_all(project, "status only")
+    assert not study_approved(project, "S-001")

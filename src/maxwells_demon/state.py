@@ -4,7 +4,8 @@ from pathlib import Path
 
 from maxwells_demon import gitutil
 from maxwells_demon.checks import run_checks
-from maxwells_demon.checks.claims import PROMOTED, claim_approved, study_approved
+from maxwells_demon.checks.claims import (PROMOTED, claim_approved, committed_reviews,
+                                          study_approved)
 from maxwells_demon.checks.records import load_records
 
 AUTO = ("Snapshot", "Active studies", "Pending approvals", "Open decisions")
@@ -22,7 +23,7 @@ def _cap(items: list[str], limit: int | None) -> list[str]:
 
 def _facts(project) -> dict:
     records = load_records(project)
-    reviews = [r.model for r in records if r.kind == "review" and not r.error]
+    reviews = committed_reviews(project)
     ok = [r for r in records if not r.error]
     studies = sorted((r.model for r in ok if r.kind == "study"), key=lambda s: s.id)
     claims = sorted((r.model for r in ok if r.kind == "claim"), key=lambda c: c.id)

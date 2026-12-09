@@ -108,9 +108,24 @@ def test_closed_without_verdict(project):
 
 def test_verdict_on_non_closed_study(project):
     sdir = _study(project)
-    _set_study(sdir, verdict="inconclusive")
+    _set_study(sdir, status="running", verdict="inconclusive")
     f = _verdict(project)
-    assert f and any("closed" in x.message for x in f)
+    assert f and any("only allowed from 'analysed' on" in x.message for x in f)
+
+
+def test_verdict_allowed_at_analysed_not_at_running(project):
+    sdir = _study(project)
+    lock_study(project, "S-001")
+    assert _run(project) is not None
+    for status in ("analysed", "reviewed", "closed"):
+        _set_study(sdir, status=status, verdict="supported")
+        assert _verdict(project) == [], status
+    for status in ("draft", "preregistered", "running"):
+        _set_study(sdir, status=status, verdict="supported")
+        f = _verdict(project)
+        assert f and any("only allowed from 'analysed' on" in x.message for x in f)
+    _set_study(sdir, status="analysed", verdict=None)
+    assert _verdict(project) == []  # only a closed study must have one
 
 
 def test_valid_closed_studies_are_clean(project):
