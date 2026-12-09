@@ -23,14 +23,17 @@ TRUNCATED = "… truncated; read STATE.md"
 EDIT_TOOLS = ("Edit", "Write", "MultiEdit")
 LOCKED_MSG = ("prereg.md of {sid} is locked. Write an amendment in amendments/A-nn-YYYY-MM-DD.md "
               "and lock it: demon lock {sid} --amendment <file>")
+_WS = r"""(?:\s|\\\r?\n)"""  # whitespace, or a shell line continuation
 APPROVE_RE = re.compile(
-    r"""(?:^|[\s;&|(/\\'"])demon(?:\.exe)?['"]?\s+(?:-\S+\s+)*approve\b"""
-    r"""|maxwells_demon\S*\s+approve\b""")
+    rf"""(?:^|[\s;&|(/\\'"])demon(?:\.exe)?['"]?{_WS}+(?:-\S+{_WS}+)*['"]?approve\b"""
+    rf"""|maxwells_demon\S*{_WS}+['"]?approve\b""", re.IGNORECASE)
 APPROVE_MSG = ("demon approve is for the user only. Tell the user to run it in their own terminal. "
                "(This check matches the text of the command, so it also stops a command that only "
                "mentions it, such as an echo; rephrase that one.)")
 STOP_HEAD = "demon check --fast fails; fix before stopping:"
 STOP_LINES = 20
+# Case-insensitive: on Windows `a-01-….md` is the same file as the locked `A-01-….md`.
+_AMENDMENT_NAME_I = re.compile(_AMENDMENT_NAME.pattern, re.IGNORECASE)
 
 
 def _cwd(payload: dict) -> Path:
@@ -63,7 +66,7 @@ def _norm(p: Path) -> str:
 
 
 def _target(payload: dict, raw: str) -> Path:
-    p = Path(raw.replace("\\", "/")) if os.sep == "/" else Path(raw)
+    p = (Path(raw.replace("\\", "/")) if os.sep == "/" else Path(raw)).expanduser()
     return p if p.is_absolute() else _cwd(payload) / p
 
 
@@ -79,8 +82,8 @@ def _locked_by(proj: Project, target: Path) -> str | None:
             continue
         if t == _norm(sdir / "prereg.md"):
             return sid
-        m = _AMENDMENT_NAME.match(target.name)
-        if (m and m.group(1) in {a.id for a in meta.amendments}
+        m = _AMENDMENT_NAME_I.match(target.name)
+        if (m and m.group(1).upper() in {a.id.upper() for a in meta.amendments}
                 and _norm(target.parent) == _norm(sdir / "amendments")):
             return sid
     return None
@@ -129,11 +132,16 @@ def dispatch(event: str, raw_stdin: str) -> tuple[int, str, str]:
         handler = HANDLERS.get(event)
         if handler is None:
             return 0, "", ""
-        try:
-            payload = json.loads(raw_stdin) if raw_stdin.strip() else {}
-        except ValueError:
-            payload = {}
-        if not isinstance(payload, dict):
+        if raw_stdin.strip():
+            try:
+                payload = json.loads(raw_stdin)
+            except ValueError:
+                return 0, "", ""
+            if not isinstance(payload, dict):
+                return 0, "", ""  # not a hook payload: never guess (Review Focus 1)
+        elif event == "stop":
+            return 0, "", ""  # no stop_hook_active to read: never risk a Stop loop
+        else:
             payload = {}
         if "cwd" in payload and not isinstance(payload["cwd"], str):
             payload.pop("cwd")

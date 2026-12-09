@@ -128,6 +128,13 @@ APPROVE = [
     "demon --no-color approve C-0001",
     "python -m maxwells_demon approve C-0001",
     "echo 'demon approve S-001'",  # accepted false positive
+    "DEMON approve C-0001",
+    "Demon Approve C-0001",
+    'demon "approve" C-0001',
+    "demon 'approve' C-0001",
+    "demon \\\n  approve C-0001",
+    "demon --no-color \\\n approve C-0001",
+    "python -m maxwells_demon 'approve' C-0001",
 ]
 ALLOWED = [
     "demon status",
@@ -275,3 +282,38 @@ def test_missing_event_exits_zero(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     r = CliRunner().invoke(app, ["hook"], input="")
     assert r.exit_code == 0 and r.output == ""
+
+
+@pytest.mark.parametrize("event", EVENTS)
+@pytest.mark.parametrize("stdin", ["not json", "{", "[1]", "null", '"s"', "3"])
+def test_malformed_stdin_in_failing_project_exits_zero_silently(project, monkeypatch,
+                                                                 event, stdin):
+    sdir = _locked_study(project)
+    (sdir / "prereg.md").write_text("tampered\n", encoding="utf-8")
+    monkeypatch.chdir(project.root)
+    r = _invoke(event, stdin)
+    assert r.exit_code == 0 and r.output == ""
+
+
+def test_stop_with_empty_stdin_never_blocks(project, monkeypatch):
+    sdir = _locked_study(project)
+    (sdir / "prereg.md").write_text("tampered\n", encoding="utf-8")
+    monkeypatch.chdir(project.root)
+    r = _invoke("stop", "")
+    assert r.exit_code == 0 and r.output == ""
+    assert hooks.dispatch("stop", "  \n") == (0, "", "")
+
+
+def test_tilde_path_expanded(project, monkeypatch):
+    sdir = _locked_study(project)
+    monkeypatch.setenv("HOME", str(project.root))
+    monkeypatch.setenv("USERPROFILE", str(project.root))
+    assert _edit(project, f"~/studies/{sdir.name}/prereg.md", cwd=sdir)[0] == 2
+
+
+def test_amendment_name_case_insensitive(project):
+    sdir = _locked_study(project)
+    a1 = sdir / "amendments" / "A-01-2026-12-09.md"
+    a1.write_text("change of plan\n", encoding="utf-8")
+    lock_amendment(project, "S-001", a1, results_seen=False)
+    assert _edit(project, sdir / "amendments" / "a-01-2026-12-09.md")[0] == 2
