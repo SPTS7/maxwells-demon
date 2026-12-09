@@ -47,6 +47,10 @@ class Project:
         return self.root / "decisions"
 
     @property
+    def literature_dir(self) -> Path:
+        return self.root / "literature"
+
+    @property
     def store_dir(self) -> Path:
         return self.root / self.config.store
 
