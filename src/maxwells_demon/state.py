@@ -1,0 +1,136 @@
+"""STATE.md (small, read first), `demon status`, and the append-only monthly log."""
+import datetime
+from pathlib import Path
+
+from maxwells_demon import gitutil
+from maxwells_demon.checks import run_checks
+from maxwells_demon.checks.claims import PROMOTED, claim_approved, study_approved
+from maxwells_demon.checks.records import load_records
+
+AUTO = ("Snapshot", "Active studies", "Pending approvals", "Open decisions")
+MANUAL = ("Half-done work", "Next steps")
+INACTIVE = ("closed", "dropped", "on-hold")
+LIST_LIMIT = 6
+PATH_LIMIT = 10
+
+
+def _cap(items: list[str], limit: int | None) -> list[str]:
+    if limit is None or len(items) <= limit:
+        return items
+    return items[:limit] + [f"… and {len(items) - limit} more (demon status)"]
+
+
+def _facts(project) -> dict:
+    records = load_records(project)
+    reviews = [r.model for r in records if r.kind == "review" and not r.error]
+    ok = [r for r in records if not r.error]
+    studies = sorted((r.model for r in ok if r.kind == "study"), key=lambda s: s.id)
+    claims = sorted((r.model for r in ok if r.kind == "claim"), key=lambda c: c.id)
+    decisions = sorted((r.model for r in ok if r.kind == "decision"), key=lambda d: d.id)
+    pending = [f"{c.id} ({c.status}) claim awaits review and approval" for c in claims
+               if c.status in PROMOTED and not claim_approved(project, c, reviews)]
+    pending += [f"{s.id} (closed) study awaits review and approval" for s in studies
+                if s.status == "closed" and not study_approved(project, s, reviews)]
+    return {
+        "active": [f"{s.id} {s.slug}: {s.status}" for s in studies if s.status not in INACTIVE],
+        "pending": pending,
+        "decisions": [f"{d.id} ({d.date})" for d in decisions if d.status == "open"],
+    }
+
+
+def _bullets(items: list[str], empty: str = "none") -> list[str]:
+    return [f"- {i}" if not i.startswith("…") else i for i in items] or [empty]
+
+
+def _branch(root: Path) -> str:
+    try:
+        return gitutil.git(root, "rev-parse", "--abbrev-ref", "HEAD")
+    except gitutil.GitError:
+        return "unknown"
+
+
+def _short_head(root: Path) -> str:
+    try:
+        return gitutil.head(root)[:7]
+    except gitutil.GitError:
+        return "none"
+
+
+def _uncommitted(root: Path) -> list[str]:
+    try:
+        out = gitutil.git(root, "status", "--porcelain", "-uall")
+    except gitutil.GitError:
+        return []
+    return [line[3:] for line in out.splitlines() if line.strip()]
+
+
+def status_text(project) -> str:
+    facts = _facts(project)
+    findings = run_checks(project, fast=True)
+    errors = sum(f.level == "error" for f in findings)
+    warnings = len(findings) - errors
+    lines = ["Active studies:", *_bullets(facts["active"]),
+             "Pending approvals:", *_bullets(facts["pending"]),
+             "Open decisions:", *_bullets(facts["decisions"]),
+             f"Checks (fast): {errors} errors, {warnings} warnings"]
+    return "\n".join(lines)
+
+
+def _parse_sections(text: str) -> tuple[str, dict[str, str], list[str]]:
+    """Return (title block, {heading: body}, heading order)."""
+    title: list[str] = []
+    sections: dict[str, list[str]] = {}
+    order: list[str] = []
+    current = None
+    for line in text.splitlines():
+        if line.startswith("## "):
+            current = line[3:].strip()
+            if current not in sections:
+                sections[current] = []
+                order.append(current)
+            continue
+        (title if current is None else sections[current]).append(line)
+    return ("\n".join(title).rstrip(), {k: "\n".join(v).strip("\n") for k, v in sections.items()},
+            order)
+
+
+def save_state(project) -> Path:
+    root = project.root
+    path = root / "STATE.md"
+    title, old, order = _parse_sections(path.read_text(encoding="utf-8") if path.is_file() else "")
+    if not title.strip():
+        title = f"# State: {root.name}"
+    facts = _facts(project)
+    short = _short_head(root)
+    dirty = _uncommitted(root)
+    snapshot = [f"- date: {datetime.date.today().isoformat()}",
+                f"- branch: {_branch(root)}", f"- head: {short}"]
+    if dirty:
+        snapshot.append(f"- uncommitted ({len(dirty)}):")
+        snapshot += [f"  - {p}" for p in dirty[:PATH_LIMIT]]
+        if len(dirty) > PATH_LIMIT:
+            snapshot.append(f"  … and {len(dirty) - PATH_LIMIT} more (demon status)")
+    else:
+        snapshot.append("- uncommitted: none")
+    new = {
+        "Snapshot": "\n".join(snapshot),
+        "Active studies": "\n".join(_bullets(_cap(facts["active"], LIST_LIMIT))),
+        "Pending approvals": "\n".join(_bullets(_cap(facts["pending"], LIST_LIMIT))),
+        "Open decisions": "\n".join(_bullets(_cap(facts["decisions"], LIST_LIMIT))),
+    }
+    parts = [title.rstrip() + "\n"]
+    for h in (*AUTO, *MANUAL):
+        body = new[h] if h in new else old.get(h, "")
+        parts.append(f"## {h}\n\n{body}\n" if body.strip() else f"## {h}\n")
+    for h in order:  # unknown sections the user added: keep verbatim
+        if h not in AUTO and h not in MANUAL:
+            parts.append(f"## {h}\n\n{old[h]}\n" if old[h].strip() else f"## {h}\n")
+    path.write_text("\n".join(parts), encoding="utf-8", newline="\n")
+
+    today = datetime.date.today()
+    logp = root / "log" / f"{today:%Y-%m}.md"
+    logp.parent.mkdir(parents=True, exist_ok=True)
+    existing = logp.read_text(encoding="utf-8") if logp.is_file() else f"# Log {today:%Y-%m}\n"
+    entry = f"\n## {today.isoformat()} {short}\n\n- (fill in: what was done)\n"
+    logp.write_text(existing.rstrip("\n") + "\n" + entry, encoding="utf-8", newline="\n")
+    return path

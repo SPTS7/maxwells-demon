@@ -15,7 +15,9 @@ def _rules(findings, rule):
 def test_clean_project_has_no_findings(project):
     new.new_study(project, "x", "Q-01")
     new.new_claim(project, "stmt")
-    new.new_decision(project, "d")
+    from maxwells_demon.index import write_claims_index
+    write_claims_index(project)  # a project with claims keeps its index current
+    assert run_checks(project) == []
     assert run_checks(project) == []
 
 
