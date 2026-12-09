@@ -166,3 +166,11 @@ def test_new_review_refuses_uncommitted_target(project, study):
     write_md(c, meta, body)
     with pytest.raises(NewError, match="commit claims/C-0001.md first"):
         new_review(project, "C-0001", "L1")
+
+
+def test_approve_malformed_review_clean_error(project, study):
+    _pass_review(project, study)
+    bad = next((project.root / "studies").glob("*/reviews")) / "RV-002-S-001.md"
+    bad.write_text("---\nid: RV-002\ntarget: S-001\nlevel: L9\n---\n", encoding="utf-8")
+    with pytest.raises(ApproveError, match="malformed review"):
+        approve(project, study, stdin=Tty(), input_fn=lambda _: "yes")

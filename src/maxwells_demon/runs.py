@@ -118,7 +118,11 @@ def run_study(project: Project, study_id: str, command: list[str],
         tmp = Path(tempfile.mkdtemp(prefix=f"{key}.tmp-", dir=project.store_dir))
         env = dict(os.environ, DEMON_PARAMS=str(params_path.resolve()),
                    DEMON_RUN_DIR=str(tmp.resolve()), DEMON_STUDY=study_id)
-        exit_code = subprocess.run(command, cwd=root, env=env).returncode
+        try:
+            exit_code = subprocess.run(command, cwd=root, env=env).returncode
+        except OSError as e:  # missing or non-executable program: nothing ran
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise RunError(f"cannot execute {command[0]!r}: {e.strerror or e}") from e
         src = tmp
 
     outputs = _hash_outputs(src)

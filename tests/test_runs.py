@@ -233,3 +233,14 @@ def test_cli_preflight_prints_findings(project, study, counter, monkeypatch):
     assert r.exit_code == 1
     assert "ERROR schema claims/C-0001.md" in r.output
     assert _count(counter) == 0
+
+
+def test_missing_executable_clean_error(project, study, monkeypatch):
+    monkeypatch.chdir(project.root)
+    r = CliRunner().invoke(app, ["run", "S-001", "--exploratory", "--",
+                                 "definitely-not-a-real-program-xyz"])
+    assert r.exit_code == 1, r.output
+    assert "error:" in r.output and "definitely-not-a-real-program-xyz" in r.output
+    assert "Traceback" not in r.output and isinstance(r.exception, SystemExit)
+    assert not project.store_dir.exists() or list(project.store_dir.iterdir()) == []
+    assert [p for p in (study / "runs").iterdir() if p.name.startswith("R-")] == []

@@ -85,3 +85,42 @@ def test_outside_project_clean_error(tmp_path, monkeypatch):
     assert r.exit_code == 2
     assert "not a maxwells-demon project" in r.output
     assert "Traceback" not in r.output
+
+
+def _cli(project, monkeypatch, *args):
+    monkeypatch.chdir(project.root)
+    r = CliRunner().invoke(app, list(args))
+    assert "Traceback" not in r.output
+    assert r.exception is None or isinstance(r.exception, SystemExit), repr(r.exception)
+    return r
+
+
+def test_cli_new_bad_inputs_clean_errors(project, monkeypatch):
+    r = _cli(project, monkeypatch, "new", "study", "ok", "--question", "what?")
+    assert r.exit_code == 1 and "error:" in r.output and "question" in r.output
+    for slug in ("Bad_Slug", "a/b", "", "x y"):
+        r = _cli(project, monkeypatch, "new", "study", slug, "--question", "Q-01")
+        assert r.exit_code == 1 and "error:" in r.output and "slug" in r.output, slug
+        r = _cli(project, monkeypatch, "new", "decision", slug)
+        assert r.exit_code == 1 and "slug" in r.output, slug
+    assert not any((project.root / "studies").glob("S-*"))
+    r = _cli(project, monkeypatch, "new", "review", "C-0042", "--level", "L1")
+    assert r.exit_code == 1 and "error:" in r.output and "C-0042" in r.output
+    new_study(project, "x", "Q-01")
+    gitutil.git(project.root, "add", "-A")
+    gitutil.git(project.root, "commit", "-q", "-m", "s")
+    r = _cli(project, monkeypatch, "new", "review", "S-001", "--level", "L3")
+    assert r.exit_code == 1 and "error:" in r.output and "level" in r.output
+    assert not list((project.root / "studies").glob("*/reviews/RV-*"))
+
+
+def test_slug_validated_in_core(project):
+    import pytest
+
+    from maxwells_demon.new import NewError
+    for slug in ("-lead", "UPPER", "dots.no", "a/b"):
+        with pytest.raises(NewError, match="slug"):
+            new_study(project, slug, "Q-01")
+        with pytest.raises(NewError, match="slug"):
+            new_decision(project, slug)
+    assert new_study(project, "ok-2", "Q-01").name == "S-001-ok-2"

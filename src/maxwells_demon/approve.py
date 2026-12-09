@@ -54,7 +54,10 @@ def approval_summary(project: Project, target_id: str) -> str:
         path = project.claims_dir / f"{target_id}.md"
         if not path.is_file():
             raise ApproveError(f"unknown claim {target_id}")
-        c = Claim(**read_md(path)[0])
+        try:
+            c = Claim(**read_md(path)[0])
+        except Exception as e:
+            raise ApproveError(f"malformed claim {target_id}: {' '.join(str(e).split())}") from e
         return "\n".join([
             f"Claim {c.id}: {c.statement}",
             f"Status: {c.status}",
@@ -65,7 +68,10 @@ def approval_summary(project: Project, target_id: str) -> str:
     sdir = _study_dir(project, target_id)
     if sdir is None:
         raise ApproveError(f"unknown target {target_id}")
-    s = StudyMeta(**read_yaml(sdir / "study.yaml"))
+    try:
+        s = StudyMeta(**read_yaml(sdir / "study.yaml"))
+    except Exception as e:
+        raise ApproveError(f"malformed study {target_id}: {' '.join(str(e).split())}") from e
     runs_dir = sdir / "runs"
     runs = sorted(p.name for p in runs_dir.iterdir()) if runs_dir.is_dir() else []
     amendments = ", ".join(f"{a.id}({a.hash})" for a in s.amendments) or "none"

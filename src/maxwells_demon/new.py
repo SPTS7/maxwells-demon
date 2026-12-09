@@ -1,5 +1,8 @@
 import datetime
+import re
 from pathlib import Path
+
+from pydantic import ValidationError
 
 from maxwells_demon import gitutil
 from maxwells_demon.frontmatter import read_md, read_yaml, write_md, write_yaml
@@ -11,8 +14,27 @@ from maxwells_demon.model.review import Review
 from maxwells_demon.model.study import StudyMeta
 from maxwells_demon.project import Project
 
+
 class NewError(ValueError):
     """A record could not be created (bad input or project state)."""
+
+
+SLUG = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+
+
+def _check_slug(slug: str) -> None:
+    if not SLUG.match(slug):
+        raise NewError(f"invalid slug {slug!r}: use lowercase letters, digits and '-' "
+                       "(must start with a letter or digit)")
+
+
+def _build(model_cls, **kw):
+    try:
+        return model_cls(**kw)
+    except ValidationError as e:
+        msgs = "; ".join(f"{'.'.join(map(str, err['loc']))}: {err['msg']}"
+                         for err in e.errors())
+        raise NewError(msgs) from e
 
 
 PREREG_HEADINGS = ["Hypothesis", "Measured quantity", "Predictions",
@@ -20,8 +42,9 @@ PREREG_HEADINGS = ["Hypothesis", "Measured quantity", "Predictions",
 
 
 def new_study(project: Project, slug: str, question: str) -> Path:
+    _check_slug(slug)
     sid = next_id(project, "study")
-    meta = StudyMeta(id=sid, slug=slug, question=question, status="draft")
+    meta = _build(StudyMeta, id=sid, slug=slug, question=question, status="draft")
     d = project.study_dir(f"{sid}-{slug}")
     d.mkdir(parents=True)
     write_yaml(d / "study.yaml", meta.model_dump(mode="json"))
@@ -47,6 +70,7 @@ def new_claim(project: Project, statement: str) -> Path:
 
 
 def new_decision(project: Project, slug: str) -> Path:
+    _check_slug(slug)
     did = next_id(project, "decision")
     project.decisions_dir.mkdir(parents=True, exist_ok=True)
     path = project.decisions_dir / f"{did}-{slug}.md"
@@ -84,7 +108,7 @@ def new_review(project: Project, target: str, level: str) -> Path:
                        "a review covers the committed version")
     rid = next_id(project, "review")
     reviewer = gitutil.user_name(project.root)
-    review = Review(id=rid, target=target, level=level, reviewer=reviewer,
+    review = _build(Review, id=rid, target=target, level=level, reviewer=reviewer,
                     reviewed_commit=gitutil.head(project.root), result="blocked")
     (sdir / "reviews").mkdir(exist_ok=True)
     path = sdir / "reviews" / f"{rid}-{target}.md"
