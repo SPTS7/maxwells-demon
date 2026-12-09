@@ -129,3 +129,19 @@ def test_valid_closed_studies_are_clean(project):
     # draft study with no verdict is fine
     new_study(project, "later", "Q-01")
     assert _verdict(project) == []
+
+
+def test_counted_run_must_carry_current_lock_hash(project):
+    import json
+    sdir = _study(project)
+    lock_study(project, "S-001")
+    meta = _run(project)
+    _set_study(sdir, status="closed", verdict="supported")
+    _commit_all(project, "close")
+    assert _verdict(project) == []
+    mpath = sdir / "runs" / meta.run_id / "metadata.json"
+    data = json.loads(mpath.read_text())
+    data["lock_hash"] = "0" * 64
+    mpath.write_text(json.dumps(data))
+    f = _verdict(project)
+    assert f and any("confirmatory run" in x.message for x in f)

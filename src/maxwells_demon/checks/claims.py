@@ -144,9 +144,11 @@ def verdict_problems(project, study: StudyMeta, runs=None) -> list[str]:
         if runs is None:
             runs = load_runs(project)
         if not any(r.study_id == sid and not r.error and r.model.exit_code == 0
-                   and r.model.mode == "confirmatory" for r in runs):
+                   and r.model.mode == "confirmatory"
+                   and r.model.lock_hash is not None
+                   and r.model.lock_hash == study.lock_hash for r in runs):
             out.append(f"{sid} verdict {v!r} needs at least one successful "
-                       "confirmatory run")
+                       "confirmatory run under the current lock_hash")
     return out
 
 
