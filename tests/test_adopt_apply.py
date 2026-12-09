@@ -237,6 +237,42 @@ def test_apply_moves_non_ascii_path(applied):
     assert not (messy.root / "docs" / "Notas de reunião").exists()
 
 
+ODD_FILES = {  # old path -> (bytes, new path)
+    "data/blob.bin": (bytes(range(256)) + b"\0\r\n\xff",
+                      "studies/S-001-decay/notes/data/blob.bin"),
+    "notes/odd[1].md": (b"# Odd name\n\nA bracket in the name.\n",
+                        "studies/S-002-scaling/notes/odd[1].md"),
+    "notes/crlf.txt": (b"line one\r\nline two\r\n", "archive/notes/crlf.txt"),
+}
+ODD_ENTRIES = """      - from: 'data/**'
+        action: move
+        to: studies/S-001-decay/notes/data/
+        reason: raw data of the decay runs
+      - from: 'notes/odd?1?.md'
+        action: move
+        to: studies/S-002-scaling/notes/
+        reason: a bracket in the name, matched with ?
+      - from: notes/crlf.txt
+        action: archive
+        reason: notes written on another system
+"""
+
+
+def test_binary_bracket_and_crlf_files_are_byte_identical_after_apply(messy):
+    for rel, (data, _) in ODD_FILES.items():
+        (messy.root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (messy.root / rel).write_bytes(data)
+    _commit(messy.root, "2025-03-10", "odd files")
+    blobs = {rel: _g(messy.root, "rev-parse", f"HEAD:{rel}") for rel in ODD_FILES}
+    proj = ready(messy, mapping=mapping_yaml(messy) + ODD_ENTRIES)
+    ap.apply(proj)
+    for rel, (data, new) in ODD_FILES.items():
+        assert not (messy.root / rel).exists(), rel
+        assert (messy.root / new).read_bytes() == data, new
+        assert _g(messy.root, "rev-parse", f"HEAD:{new}") == blobs[rel], new
+    assert _g(messy.root, "status", "--porcelain") == ""
+
+
 def test_paper_and_harness(applied):
     messy, _, _ = applied
     root = messy.root
