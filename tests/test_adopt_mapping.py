@@ -1,11 +1,12 @@
 import subprocess
-from dataclasses import dataclass
 
 import pytest
 from hypothesis import given, settings, strategies as st
+from pydantic import ValidationError
 from ruamel.yaml import YAML
 
 from maxwells_demon.adopt import AdoptError
+from maxwells_demon.adopt.inventory import Item
 from maxwells_demon.adopt.mapping import (DEST_FORBIDDEN, KEEP_FORBIDDEN, archive_path,
                                           batch_hash, batch_ids, problems, resolve,
                                           show_batch)
@@ -13,14 +14,11 @@ from maxwells_demon.model.adopt import Mapping
 from messy_repo import mapping_yaml
 
 
-@dataclass
-class It:
-    path: str
-    mode: str = "100644"
-    size: int = 10
+def It(path: str, mode: str = "100644", size: int = 10) -> Item:
+    return Item(path, mode, size, "0" * 40)
 
 
-def _items(*paths: str) -> list[It]:
+def _items(*paths: str) -> list[Item]:
     return [It(p) for p in paths]
 
 
@@ -45,7 +43,7 @@ def _probs(m: Mapping, items) -> list[str]:
     return problems(m, resolve(m, items), items)
 
 
-def _ls_tree(root, commit) -> list[It]:
+def _ls_tree(root, commit) -> list[Item]:
     out = subprocess.run(["git", "ls-tree", "-r", "-z", "-l", commit], cwd=root,
                          capture_output=True, check=True).stdout.decode("utf-8")
     items = []
@@ -185,7 +183,11 @@ def test_part_study_must_be_declared():
 @pytest.mark.parametrize("to", ["../x.md", "/abs/x.md", "notes/../../x.md", "C:/x.md",
                                 "notes\\x.md"])
 def test_destination_escaping_repo(to):
-    probs = _probs(_m([_b(_e("a.md", "move", to=to))]), _items("a.md"))
+    try:
+        m = _m([_b(_e("a.md", "move", to=to))])
+    except ValidationError:
+        return  # refused by the model already
+    probs = _probs(m, _items("a.md"))
     assert any(p.startswith("B1: a.md: ") for p in probs), probs
 
 
@@ -380,3 +382,66 @@ batches:
     assert "DONE" in b0 and "measured" in b0
     with pytest.raises(AdoptError):
         show_batch(m, res, items, "B9")
+
+
+def test_exact_move_into_folder_takes_basename():
+    m = _m([_b(_e("docs/a.md", "move", to="notes/"),
+               _e("b.md", "move", to="notes/a.md"))])
+    items = _items("docs/a.md", "b.md")
+    res = resolve(m, items)
+    assert res.dest["docs/a.md"] == "notes/a.md"
+    probs = problems(m, res, items)
+    assert any(p.startswith("B1: b.md: ") and "collides" in p for p in probs), probs
+
+
+def test_users_params_yaml_may_move_into_its_study():
+    m = _m([_b(_e("p.yaml", "move", to="studies/S-001-decay/params.yaml"))], **STUDIES)
+    assert _probs(m, _items("p.yaml")) == []
+
+
+@pytest.mark.parametrize("path", ["papers/p/paper.yaml", "papers/p/reviews/r.md",
+                                  "papers/Bad_Slug/main.tex", "papers/x.tex"])
+def test_kept_papers_paths_checked(path):
+    probs = _probs(_m([_b(_e(path))]), _items(path))
+    assert any(p.startswith(f"B1: {path}: ") for p in probs), probs
+    assert _probs(_m([_b(_e("papers/good/main.tex"))]), _items("papers/good/main.tex")) == []
+
+
+def test_split_prereg_part_collides_with_moved_file_case_folded():
+    m = _m([_b(_e("L.md", "split", parts=[{"kind": "prereg", "study": "S-001",
+                                            "lines": [1, 3]}]),
+               _e("x.md", "move", to="studies/S-001-decay/Prereg.md"))], **STUDIES)
+    probs = _probs(m, _items("L.md", "x.md"))
+    assert any(p.startswith("B1: x.md: ") and "collides" in p and "prereg.md" in p
+               for p in probs), probs
+
+
+def test_split_amendment_part_collides_with_moved_amendment_number():
+    m = _m([_b(_e("L.md", "split", parts=[{"kind": "amendment", "study": "S-001",
+                                            "results_seen": True, "lines": [1, 3]}]),
+               _e("a.md", "move", to="studies/S-001-decay/amendments/A-01-2025-03-02.md",
+                  results_seen=True))], **STUDIES)
+    probs = _probs(m, _items("L.md", "a.md"))
+    assert any(p.startswith("B1: a.md: ") and "A-01" in p for p in probs), probs
+
+
+def test_note_part_into_amendments_checked_like_a_move():
+    m = _m([_b(_e("L.md", "split", parts=[
+        {"kind": "note", "to": "studies/S-001-decay/amendments/first.md", "lines": [1, 3]}]))],
+        **STUDIES)
+    probs = _probs(m, _items("L.md"))
+    assert any(p.startswith("B1: L.md: ") and "A-nn-YYYY-MM-DD.md" in p for p in probs)
+
+
+def test_studies_folder_check_is_case_folded():
+    m = _m([_b(_e("a.md", "move", to="Studies/S-002-other/a.md"),
+               _e("b.md", "move", to="STUDIES/s-001-DECAY/notes/b.md"))], **STUDIES)
+    probs = _probs(m, _items("a.md", "b.md"))
+    assert any(p.startswith("B1: a.md: ") and "declared study" in p for p in probs), probs
+
+
+def test_nested_amendment_path_is_problem():
+    m = _m([_b(_e("a.md", "move", to="studies/S-001-decay/amendments/x/A-01-2025-03-02.md",
+                  results_seen=True))], **STUDIES)
+    probs = _probs(m, _items("a.md"))
+    assert any(p.startswith("B1: a.md: ") and "amendments/" in p for p in probs), probs
