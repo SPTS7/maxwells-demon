@@ -27,15 +27,16 @@ def front_matter(**kv: str) -> str:
     return "---\n" + "".join(f"{k}: {_scalar(v)}\n" for k, v in kv.items()) + "---\n"
 
 
-def footer(agent: AgentDef) -> str:
-    return (f"May edit: {', '.join(agent.may_edit) or 'nothing'}\n"
+def footer(agent: AgentDef, skills_dir: str) -> str:
+    return (f"Skills: {skills_dir}/<name>/SKILL.md\n"
+            f"May edit: {', '.join(agent.may_edit) or 'nothing'}\n"
             f"Output: {agent.output}\n{RETURN_CONTRACT}\n"
             f"Commit with the trailer `Demon-Role: {agent.name}`.\n")
 
 
-def with_footer(agent: AgentDef) -> str:
+def with_footer(agent: AgentDef, skills_dir: str) -> str:
     body = agent.body if agent.body.endswith("\n") else agent.body + "\n"
-    return body + "\n" + footer(agent)
+    return body + "\n" + footer(agent, skills_dir)
 
 
 def skill_files(skills: dict[str, SkillDef], root: str) -> dict[str, str]:
@@ -78,7 +79,9 @@ def render(project, agents, skills, mcp) -> Rendered:
     for name, a in agents.items():
         r.files[f".claude/agents/{name}.md"] = front_matter(
             name=a.name, description=a.description,
-            tools=", ".join(tools_for(a, mcp)), model=TIERS[a.tier]) + with_footer(a)
+            # Docs (sub-agents): an allowlist without `Skill` cannot invoke skills.
+            tools=", ".join([*tools_for(a, mcp), "Skill"]), model=TIERS[a.tier],
+        ) + with_footer(a, r.skills_dir)
     r.files.update(skill_files(skills, ".claude/skills"))
     return r
 

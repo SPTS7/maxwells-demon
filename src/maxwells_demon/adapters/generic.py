@@ -10,7 +10,7 @@ def render(project, agents, skills, mcp) -> Rendered:
     for name, a in agents.items():
         r.files[f".agents/skills/role-{name}/SKILL.md"] = front_matter(
             name=f"role-{name}",
-            description=f"Use when acting as the {name} role: {a.description}") + with_footer(a)
+            description=f"Use when acting as the {name} role: {a.description}") + with_footer(a, r.skills_dir)
     for s in mcp.servers:
         where = " ".join(s.command) if s.command else s.url
         env = ", ".join(s.env) or "none"
