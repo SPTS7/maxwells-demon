@@ -11,7 +11,8 @@ from pathlib import Path
 
 from maxwells_demon import gitutil
 from maxwells_demon.checks import Finding, register
-from maxwells_demon.checks.claims import _LEVEL, _after, _substantive, committed_reviews
+from maxwells_demon.checks.claims import (_LEVEL, _after, _in_history, _substantive,
+                                          committed_review_records)
 from maxwells_demon.papers import PaperError, PaperRecord, get_paper, load_papers
 
 LEAVING = ("submitted", "published")
@@ -82,11 +83,15 @@ def _qualifying(project, rec: PaperRecord, last: str | None) -> str | None:
         return None
     need = _LEVEL[project.config.review.external_level]
     found = None
-    for rv in committed_reviews(project, rec.slug):
-        if rv.result != "passed" or _LEVEL[rv.level] < need:
+    home = rec.dir / "reviews"
+    for r in committed_review_records(project, rec.slug):
+        rv = r.model
+        # only the paper's own reviews/ folder counts
+        if r.path.parent != home or rv.result != "passed" or _LEVEL[rv.level] < need:
             continue
         try:
             ok = (_after(project.root, last, rv.reviewed_commit)
+                  and _in_history(project.root, rv.reviewed_commit)
                   and _still_current(project, rec, rv.reviewed_commit))
         except gitutil.GitError:
             ok = False
@@ -96,9 +101,9 @@ def _qualifying(project, rec: PaperRecord, last: str | None) -> str | None:
 
 
 def qualifying_review(project, slug: str) -> str | None:
-    """ID of the newest committed, passed review of paper `slug` at
-    >= `external_level` that is current (made at or after the paper's last change, and
-    nothing that counts changed since); None if there is none or the paper is dirty."""
+    """ID of the newest committed, passed review in `papers/<slug>/reviews/` of paper
+    `slug` at >= `external_level` that is current (of a commit in HEAD's history, at or
+    after the paper's last change, and nothing that counts changed since); None if there is none or the paper is dirty."""
     try:
         rec = get_paper(project, slug)
         return _qualifying(project, rec, paper_last_change(project, rec))

@@ -291,3 +291,47 @@ def test_paper_review_not_in_fast_checks(project, paper):
     _set_status(project, "paper-a", "submitted")
     assert not [f for f in run_checks(project, fast=True) if f.rule == "paper-review"]
     assert [f for f in run_checks(project) if f.rule == "paper-review"]
+
+
+def _side_commit(project) -> str:
+    """A commit on a side branch that is never merged: not an ancestor of HEAD."""
+    root = project.root
+    gitutil.git(root, "checkout", "-q", "-b", "side")
+    gitutil.git(root, "commit", "-q", "--allow-empty", "-m", "side")
+    sha = gitutil.head(root)
+    gitutil.git(root, "checkout", "-q", "-")
+    return sha
+
+
+def test_review_of_side_branch_commit_does_not_qualify(project, paper):
+    side = _side_commit(project)
+    l2_review(project, "paper-a")
+    p = project.root / "papers/paper-a/reviews/RV-001-paper-a.md"
+    meta, body = read_md(p)
+    meta["reviewed_commit"] = side
+    write_md(p, meta, body)
+    commit_all(project, "review of a side commit")
+    assert qualifying_review(project, "paper-a") is None
+    assert review_problem(project, "paper-a") is not None
+
+
+@pytest.mark.parametrize("where", ["studies", "other-paper"])
+def test_review_outside_paper_reviews_folder_does_not_count(project, paper, where):
+    if where == "studies":
+        rdir = new_study(project, "s", "Q-01") / "reviews"
+    else:
+        rdir = make_paper(project, "paper-b").dir / "reviews"
+    p = new_review(project, "paper-a", "L2")
+    meta, body = read_md(p)
+    meta["result"] = "passed"
+    write_md(rdir / p.name, meta, body)
+    p.unlink()
+    commit_all(project, "misplaced review")
+    assert qualifying_review(project, "paper-a") is None
+
+
+@pytest.mark.parametrize("target", ["", "Bad_Slug", "../paper-a"])
+def test_approve_invalid_target_not_called_a_paper(project, paper, target):
+    with pytest.raises(ApproveError) as e:
+        approve(project, target, stdin=_Tty(), input_fn=lambda _: "yes")
+    assert "papers are not approved" not in str(e.value)

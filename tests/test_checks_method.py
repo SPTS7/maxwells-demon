@@ -736,3 +736,22 @@ def test_approval_must_follow_status_change(project):
     _set_yaml(sdir, status="reviewed")
     _commit_all(project, "status only")
     assert not study_approved(project, "S-001")
+
+
+def test_review_of_side_branch_commit_does_not_qualify(project):
+    """A review whose reviewed_commit is not in HEAD's history saw some other tree."""
+    from maxwells_demon.checks.claims import review_qualifies
+    _study(project)
+    _claim(project, "measured", source={"study": "S-001"})
+    _commit_all(project)
+    root = project.root
+    gitutil.git(root, "checkout", "-q", "-b", "side")
+    gitutil.git(root, "commit", "-q", "--allow-empty", "-m", "side")
+    side = gitutil.head(root)
+    gitutil.git(root, "checkout", "-q", "-")
+    p = _pass_review(project, "C-0001", "L1")
+    _set(p, reviewed_commit=side)
+    _commit_all(project)
+    assert not review_qualifies(project, "C-0001")
+    _pass_review(project, "C-0001", "L1")
+    assert review_qualifies(project, "C-0001")

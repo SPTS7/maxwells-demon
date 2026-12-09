@@ -20,6 +20,7 @@ from maxwells_demon.project import Project
 from maxwells_demon.transitions import _verdict_md_problem
 
 _STUDY_ID = re.compile(r"^S-\d+$")
+_SLUG = re.compile(r"^[a-z0-9][a-z0-9-]*$")  # a paper slug (new.SLUG)
 MAX_LINES = 80
 SECTION_LINES = 15
 AMENDMENT_LINES = 5
@@ -335,7 +336,8 @@ def latest_approval(project: Project, target_id: str) -> str | None:
 def approve(project: Project, target_id: str, *, stdin=sys.stdin, input_fn=input) -> str:
     if not stdin.isatty():
         raise ApproveError("demon approve must be run by a person in an interactive terminal")
-    if not target_id.startswith(("C-", "S-")) and (project.root / "papers" / target_id).is_dir():
+    if (not target_id.startswith(("C-", "S-")) and _SLUG.match(target_id)
+            and (project.root / "papers" / target_id).is_dir()):
         level = project.config.review.external_level
         raise ApproveError(f"papers are not approved; {target_id} needs an {level} review, "
                            "then demon export")

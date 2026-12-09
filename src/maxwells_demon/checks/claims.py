@@ -148,6 +148,12 @@ def _after(root, last: str, sha: str) -> bool:
         return False
 
 
+def _in_history(root, sha: str) -> bool:
+    """`sha` is HEAD or one of its ancestors: a review of a commit on some other branch
+    saw another tree and covers nothing here."""
+    return _after(root, sha, "HEAD")
+
+
 def _still_current(project, path: Path, base: str, substantive: bool) -> bool:
     """Nothing that counts changed in the target (or its verdict.md) after `base`."""
     if _changed_since(project, base, path, substantive):
@@ -159,7 +165,7 @@ def review_qualifies(project, target_id: str, path: Path | None = None,
                      reviews=None) -> bool:
     """The target file (and a study's verdict.md) is clean and committed, and a
     committed passed review at >= the promotion level was made at or after its last
-    substantive change: no commit the review cannot see changed the target in a key
+    substantive change, of a commit in HEAD's history: no commit the review cannot see changed the target in a key
     other than `status`, or changed verdict.md at all. `reviews`, if given, must
     already be committed ones (`committed_reviews`). Shared by the checks and
     `demon approve`."""
@@ -173,6 +179,7 @@ def review_qualifies(project, target_id: str, path: Path | None = None,
         return any(
             rv.target == target_id and rv.result == "passed"
             and _LEVEL[rv.level] >= need and _after(project.root, last, rv.reviewed_commit)
+            and _in_history(project.root, rv.reviewed_commit)
             and _still_current(project, path, rv.reviewed_commit, substantive=True)
             for rv in (committed_reviews(project, target_id) if reviews is None
                        else reviews))
