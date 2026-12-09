@@ -26,13 +26,13 @@ def test_compare_newer_older_same(project, monkeypatch):
     assert versioning.compare(project) == "older"
 
 
-def test_newer_local_warns_with_sync_hint(project, monkeypatch):
+def test_newer_local_warns_with_migrate_hint(project, monkeypatch):
     monkeypatch.setattr("maxwells_demon.__version__", "0.2.0")
     project.config.toolkit_version = "0.1.0"
     (f,) = _findings(project)
     assert f.level == "warning"
     assert f.message == ("this demon (0.2.0) is newer than the project's recorded "
-                         "version (0.1.0); run demon sync")
+                         "version (0.1.0); run demon migrate")
 
 
 def test_older_local_warns_and_require_raises(project, monkeypatch):
@@ -71,3 +71,18 @@ def test_ci_pins_tag_and_full_depth():
 def test_render_ci_strips_leading_v():
     assert ci.render_ci("v0.2.0") == ci.render_ci("0.2.0")
     assert '@v0.2.0"' in ci.render_ci("v0.2.0")
+
+
+def test_pending_layout_warns(project):
+    from maxwells_demon import migrations
+    project.config.layout = migrations.latest() - 1
+    (f,) = _findings(project)
+    assert f.level == "warning"
+    assert f.message == "1 layout migration(s) pending; run demon migrate"
+
+
+def test_project_layout_ahead_refused(project):
+    from maxwells_demon import migrations
+    project.config.layout = migrations.latest() + 1
+    with pytest.raises(versioning.VersionError, match="newer than this demon knows"):
+        versioning.require_not_older(project)

@@ -215,7 +215,7 @@ def test_older_demon_refused(old, monkeypatch):
 
 def test_layout_newer_than_demon_refused(project):
     p = _set_layout(project, migrations.latest() + 5)
-    with pytest.raises(migrate.MigrateError) as e:
+    with pytest.raises(VersionError) as e:
         migrate.run(p, confirm=_yes)
     assert "newer than this demon knows" in str(e.value)
     assert "uv tool upgrade maxwells-demon" in str(e.value)

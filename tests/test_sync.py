@@ -317,14 +317,22 @@ def test_older_demon_refuses_sync(proj, monkeypatch):
     assert r.exit_code == 1 and "error:" in r.output and "older" in r.output
 
 
-def test_newer_demon_bumps_recorded_version_and_ci_tag(proj, monkeypatch):
+def test_newer_demon_sync_refuses_and_names_migrate(proj, monkeypatch):
     monkeypatch.setattr(maxwells_demon, "__version__", "0.2.0")
-    run_sync(proj)
-    assert read_yaml(proj.root / ".demon/config.yaml")["toolkit_version"] == "0.2.0"
-    assert '@v0.2.0"' in read(proj, CI_PATH)
-    assert generated(proj)["toolkit_version"] == "0.2.0"
-    assert "Demon-Sync: 0.2.0" in git(proj, "log", "-1", "--format=%B")
+    before, cfg = head(proj), read(proj, ".demon/config.yaml")
+    with pytest.raises(sync.SyncError, match="demon migrate"):
+        run_sync(proj)
+    r = cli(proj, monkeypatch)
+    assert r.exit_code == 1 and "demon migrate" in r.output
+    assert head(proj) == before and read(proj, ".demon/config.yaml") == cfg
     assert git(proj, "status", "--porcelain") == ""
+
+
+def test_sync_refuses_with_pending_migration(proj):
+    from maxwells_demon import migrations
+    proj.config.layout = migrations.latest() - 1
+    with pytest.raises(sync.SyncError, match="demon migrate"):
+        sync.build_plan(proj)
 
 
 def test_dirty_target_refused_unless_no_commit(proj):

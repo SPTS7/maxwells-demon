@@ -110,13 +110,16 @@ def test_mcp_add_updates_mcp_json_and_tools(fresh):
 
 def test_upgrade_path(fresh, monkeypatch):
     monkeypatch.setattr(maxwells_demon, "__version__", "0.2.0")
-    assert "toolkit-version" in _rules(demon("check"))
-    assert "synced" in demon("sync")
+    out = demon("check")
+    assert "toolkit-version" in _rules(out) and "demon migrate" in out
+    demon("sync", expect=1)
+    demon("migrate", "--yes")
+    assert "Demon-Migrate:" in gitutil.git(fresh, "log", "-1", "--format=%B")
     assert read_yaml(fresh / ".demon" / "config.yaml")["toolkit_version"] == "0.2.0"
     ci = next((fresh / ".github" / "workflows").glob("*.yml")).read_text(encoding="utf-8")
     assert "@v0.2.0" in ci
-    out = demon("check")
-    assert "0 errors, 0 warnings" in out
+    assert "0 errors, 0 warnings" in demon("check")
+    assert "already in sync" in demon("sync")
 
 
 def test_setup_skill_order_with_two_harnesses(fresh):

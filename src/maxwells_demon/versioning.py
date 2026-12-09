@@ -2,6 +2,7 @@ import re
 from typing import Literal
 
 import maxwells_demon
+from maxwells_demon import migrations
 
 
 class VersionError(Exception):
@@ -34,9 +35,25 @@ def older_message(project) -> str:
 
 def newer_message(project) -> str:
     return (f"this demon ({maxwells_demon.__version__}) is newer than the project's "
-            f"recorded version ({project.config.toolkit_version}); run demon sync")
+            f"recorded version ({project.config.toolkit_version}); run demon migrate")
+
+
+def layout_ahead(project) -> bool:
+    return project.config.layout > migrations.latest()
+
+
+def pending_count(project) -> int:
+    return max(0, migrations.latest() - project.config.layout)
+
+
+def pending_message(n: int) -> str:
+    return f"{n} layout migration(s) pending; run demon migrate"
 
 
 def require_not_older(project) -> None:
     if compare(project) == "older":
         raise VersionError(older_message(project))
+    if layout_ahead(project):
+        raise VersionError(f"this project's layout ({project.config.layout}) is newer than "
+                           f"this demon knows ({migrations.latest()}); "
+                           "upgrade: uv tool upgrade maxwells-demon")
