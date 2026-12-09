@@ -1,0 +1,143 @@
+"""Claude Code hook runtime behind `demon hook session-start|pre-tool-use|stop`.
+
+Each handler takes the parsed stdin JSON and returns (exit_code, stdout, stderr).
+Exit 2 blocks (PreToolUse, Stop); any other failure must exit 0 silently, because a
+hook that misfires blocks every tool call. `dispatch` enforces that.
+"""
+import json
+import os
+import re
+from pathlib import Path
+
+from maxwells_demon.checks import run_checks
+from maxwells_demon.checks.records import study_dirs
+from maxwells_demon.frontmatter import read_yaml
+from maxwells_demon.lock import _AMENDMENT_NAME
+from maxwells_demon.model.study import StudyMeta
+from maxwells_demon.project import Project
+from maxwells_demon.state import status_text
+
+SETUP_PENDING = "Setup pending: use the setup agent (skill setup-project) before any other work."
+CONTEXT_LIMIT = 6000
+TRUNCATED = "… truncated; read STATE.md"
+EDIT_TOOLS = ("Edit", "Write", "MultiEdit")
+LOCKED_MSG = ("prereg.md of {sid} is locked. Write an amendment in amendments/A-nn-YYYY-MM-DD.md "
+              "and lock it: demon lock {sid} --amendment <file>")
+APPROVE_RE = re.compile(
+    r"""(?:^|[\s;&|(/\\'"])demon(?:\.exe)?['"]?\s+(?:-\S+\s+)*approve\b"""
+    r"""|maxwells_demon\S*\s+approve\b""")
+APPROVE_MSG = ("demon approve is for the user only. Tell the user to run it in their own terminal. "
+               "(This check matches the text of the command, so it also stops a command that only "
+               "mentions it, such as an echo; rephrase that one.)")
+STOP_HEAD = "demon check --fast fails; fix before stopping:"
+STOP_LINES = 20
+
+
+def _cwd(payload: dict) -> Path:
+    cwd = payload.get("cwd")
+    return Path(cwd) if isinstance(cwd, str) and cwd else Path.cwd()
+
+
+def _project(payload: dict, project: Project | None) -> Project:
+    return project if project is not None else Project.find(_cwd(payload))
+
+
+def session_start(payload: dict, project: Project | None = None) -> tuple[int, str, str]:
+    proj = _project(payload, project)
+    parts = []
+    if proj.config.setup == "pending":
+        parts.append(SETUP_PENDING)
+    parts.append(status_text(proj))
+    state = proj.root / "STATE.md"
+    if state.is_file():
+        parts += ["", state.read_text(encoding="utf-8", errors="replace").rstrip("\n")]
+    out = "\n".join(parts) + "\n"
+    if len(out) > CONTEXT_LIMIT:
+        keep = out[:CONTEXT_LIMIT - len(TRUNCATED) - 2]
+        out = keep[:keep.rfind("\n") + 1 or len(keep)].rstrip("\n") + "\n" + TRUNCATED + "\n"
+    return 0, out, ""
+
+
+def _norm(p: Path) -> str:
+    return os.path.normcase(str(p.resolve()))
+
+
+def _target(payload: dict, raw: str) -> Path:
+    p = Path(raw.replace("\\", "/")) if os.sep == "/" else Path(raw)
+    return p if p.is_absolute() else _cwd(payload) / p
+
+
+def _locked_by(proj: Project, target: Path) -> str | None:
+    """The study ID whose locked prereg.md or locked amendment `target` is, else None."""
+    t = _norm(target)
+    for sid, sdir in study_dirs(proj).items():
+        try:
+            meta = StudyMeta.model_validate(read_yaml(sdir / "study.yaml"))
+        except Exception:  # unreadable study.yaml: `demon check` reports it, not the hook
+            continue
+        if meta.lock_hash is None:
+            continue
+        if t == _norm(sdir / "prereg.md"):
+            return sid
+        m = _AMENDMENT_NAME.match(target.name)
+        if (m and m.group(1) in {a.id for a in meta.amendments}
+                and _norm(target.parent) == _norm(sdir / "amendments")):
+            return sid
+    return None
+
+
+def pre_tool_use(payload: dict, project: Project | None = None) -> tuple[int, str, str]:
+    tool = payload.get("tool_name")
+    tin = payload.get("tool_input")
+    if not isinstance(tin, dict):
+        return 0, "", ""
+    if tool == "Bash":
+        cmd = tin.get("command")
+        if isinstance(cmd, str) and APPROVE_RE.search(cmd):
+            return 2, "", APPROVE_MSG + "\n"
+        return 0, "", ""
+    if tool in EDIT_TOOLS:
+        raw = tin.get("file_path")
+        if not isinstance(raw, str) or not raw:
+            return 0, "", ""
+        sid = _locked_by(_project(payload, project), _target(payload, raw))
+        if sid:
+            return 2, "", LOCKED_MSG.format(sid=sid) + "\n"
+    return 0, "", ""
+
+
+def stop(payload: dict, project: Project | None = None) -> tuple[int, str, str]:
+    if payload.get("stop_hook_active"):
+        return 0, "", ""
+    errors = [f for f in run_checks(_project(payload, project), fast=True) if f.level == "error"]
+    if not errors:
+        return 0, "", ""
+    lines = [STOP_HEAD]
+    lines += [f"{f.level.upper()} {f.rule} {f.path}: {f.message}" for f in errors[:STOP_LINES]]
+    if len(errors) > STOP_LINES:
+        lines.append(f"… and {len(errors) - STOP_LINES} more (demon check --fast)")
+    return 2, "", "\n".join(lines) + "\n"
+
+
+HANDLERS = {"session-start": session_start, "pre-tool-use": pre_tool_use, "stop": stop}
+
+
+def dispatch(event: str, raw_stdin: str) -> tuple[int, str, str]:
+    """Run one hook. Never raises: any failure (not a project, broken config, git, a bug)
+    is (0, "", "") so a broken hook cannot block the session."""
+    try:
+        handler = HANDLERS.get(event)
+        if handler is None:
+            return 0, "", ""
+        try:
+            payload = json.loads(raw_stdin) if raw_stdin.strip() else {}
+        except ValueError:
+            payload = {}
+        if not isinstance(payload, dict):
+            payload = {}
+        if "cwd" in payload and not isinstance(payload["cwd"], str):
+            payload.pop("cwd")
+        project = Project.find(_cwd(payload))
+        return handler(payload, project)
+    except BaseException:  # noqa: BLE001 - deliberately everything, SystemExit included
+        return 0, "", ""
