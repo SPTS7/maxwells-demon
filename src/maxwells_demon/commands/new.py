@@ -10,7 +10,7 @@ from maxwells_demon.project import Project
 
 
 def register(app: typer.Typer) -> None:
-    sub = typer.Typer(help="Create a study, claim, decision, review or summary.",
+    sub = typer.Typer(help="Create a study, claim, decision, review, summary or paper.",
                      no_args_is_help=True)
     app.add_typer(sub, name="new")
 
@@ -47,3 +47,10 @@ def register(app: typer.Typer) -> None:
                 abstract_only: bool = typer.Option(False, "--abstract-only")) -> None:
         proj = Project.find(Path.cwd())
         _out(proj, lambda: summaries.new_summary(proj, key, type, abstract_only))
+
+    @sub.command("paper")
+    def paper(slug: str, title: str = typer.Option("", "--title"),
+              study: list[str] = typer.Option([], "--study", help="Study ID; repeat.")
+              ) -> None:
+        proj = Project.find(Path.cwd())
+        _out(proj, lambda: creators.new_paper(proj, slug, title, study))

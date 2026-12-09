@@ -11,6 +11,7 @@ from maxwells_demon.ids import next_id
 from maxwells_demon.index import write_claims_index
 from maxwells_demon.model.claim import Claim
 from maxwells_demon.model.decision import Decision
+from maxwells_demon.model.paper import PaperMeta
 from maxwells_demon.model.review import Review
 from maxwells_demon.model.study import StudyMeta
 from maxwells_demon.project import Project
@@ -68,6 +69,33 @@ def new_study(project: Project, slug: str, question: str) -> Path:
             pass
         shutil.rmtree(d, ignore_errors=True)
         raise NewError(f"could not commit the new study, nothing was created: {e}") from e
+    return d
+
+
+def new_paper(project: Project, slug: str, title: str = "", studies: list[str] = ()) -> Path:
+    _check_slug(slug)
+    d = project.root / "papers" / slug
+    if d.exists():
+        raise NewError(f"papers/{slug} already exists")
+    meta = _build(PaperMeta, slug=slug, title=title, studies=list(studies))
+    try:
+        (d / "manuscript").mkdir(parents=True)
+        write_yaml(d / "paper.yaml", meta.model_dump(mode="json"))
+        (d / "manuscript" / "main.md").write_text(f"# {title or slug}\n",
+                                                  encoding="utf-8", newline="\n")
+        for sub in ("figures", "reviews"):
+            (d / sub).mkdir()
+            (d / sub / ".gitkeep").write_text("", encoding="utf-8")
+        # Only the folder just generated: nothing for the hook to judge yet.
+        gitutil.commit(project.root, [d], f"new: paper {slug}",
+                       {"Demon-New": f"papers/{slug}"}, verify=False)
+    except (OSError, gitutil.GitError) as e:
+        try:
+            gitutil.git(project.root, "reset", "-q", "--", str(d))
+        except gitutil.GitError:
+            pass
+        shutil.rmtree(d, ignore_errors=True)
+        raise NewError(f"could not create papers/{slug}, nothing was created: {e}") from e
     return d
 
 
