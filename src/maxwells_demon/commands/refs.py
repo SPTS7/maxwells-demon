@@ -62,6 +62,10 @@ def register(app: typer.Typer) -> None:
              ) -> None:
         """Without a subcommand: file dropped PDFs and regenerate the literature record."""
         if ctx.invoked_subcommand is not None:
+            if commit:
+                typer.echo("error: --commit applies to bare `demon refs`; run the "
+                           "subcommand, then `demon refs --commit`", err=True)
+                raise typer.Exit(1)
             return
         _refresh(Project.find(Path.cwd()), commit)
 

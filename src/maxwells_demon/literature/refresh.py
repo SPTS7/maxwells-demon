@@ -81,17 +81,31 @@ def refresh(project: Project, extract: Callable[[Path], str] | None = None) -> R
     return report
 
 
-def _fast_errors(project: Project) -> list[str]:
-    from maxwells_demon.checks import run_checks
+LITERATURE_RULES = ("literature", "literature-generated", "citations")
+
+
+def _literature_errors(project: Project) -> list[str]:
+    """Errors from the literature rules only: an unrelated problem elsewhere in the
+    project must not block committing the literature record."""
+    from maxwells_demon.checks import RULES, Finding, _load_rules
+    _load_rules()
+    found: list[Finding] = []
+    for name, _fast, fn in RULES:
+        if name not in LITERATURE_RULES:
+            continue
+        try:
+            found.extend(fn(project))
+        except Exception as e:  # report like run_checks, never a traceback
+            found.append(Finding("error", "rule-crash", "", f"{name}: {e}"))
     return [f"{f.level.upper()} {f.rule} {f.path}: {f.message}"
-            for f in run_checks(project, fast=True) if f.level == "error"]
+            for f in found if f.level == "error"]
 
 
 def commit(project: Project, report: RefsReport) -> str | None:
     """Commit refs.yaml and the generated files that differ from HEAD; None if none do.
 
-    The commit skips the pre-commit hook (any unrelated dirty file would otherwise be
-    checked with it), so `demon check --fast` runs here first and an error refuses it."""
+    The commit skips the pre-commit hook (an unrelated error elsewhere would block it),
+    so the literature rules run here first and an error from them refuses it."""
     root = project.root
     rels = [rel for rel in (REFS, *GENERATED) if (root / rel).is_file()]
     if not rels:
@@ -101,9 +115,9 @@ def commit(project: Project, report: RefsReport) -> str | None:
     paths = [root / rel for rel in rels if rel in changed]
     if not paths:
         return None
-    errors = _fast_errors(project)
+    errors = _literature_errors(project)
     if errors:
-        raise RefsCommitError("`demon check --fast` fails; fix these first, nothing "
+        raise RefsCommitError("literature checks fail; fix these first, nothing "
                               "committed:\n" + "\n".join(errors))
     c = report.counts
     counts = f"{c.get('wanted', 0)}/{c.get('have', 0)}/{c.get('summarized', 0)}"
