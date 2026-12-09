@@ -53,4 +53,6 @@ def register(app: typer.Typer) -> None:
               study: list[str] = typer.Option([], "--study", help="Study ID; repeat.")
               ) -> None:
         proj = Project.find(Path.cwd())
-        _out(proj, lambda: creators.new_paper(proj, slug, title, study))
+        _out(proj, lambda: creators.new_paper(
+            proj, slug, title, study,
+            warn=lambda m: typer.echo(f"warning: {m}", err=True)))

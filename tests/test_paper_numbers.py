@@ -172,6 +172,10 @@ def test_non_utf8_and_non_md_files_ignored(project):
     (m / "notes.tex").write_text("x = 0.5\n", encoding="utf-8")
     (m / "fig.pdf").write_bytes(b"%PDF-1.4\x00\xff 0.5")
     assert _untagged(project) == []
+    # the untagged rule cannot read latin.md, so paper-schema says so (an error)
+    schema = [f for f in run_checks(project, fast=True) if f.rule == "paper-schema"]
+    assert [(f.level, f.path) for f in schema if "UTF-8" in f.message] == [
+        ("error", "papers/paper-a/manuscript/latin.md")]
 
 
 # --- quotes and strip_tags (consumed by export) ----------------------------------
@@ -222,3 +226,7 @@ def test_mask_preserves_length_and_newlines(t):
     assert [i for i, c in enumerate(m) if c == "\n"] == [i for i, c in enumerate(t) if c == "\n"]
     assert all(a == b or a == " " for a, b in zip(m, t))
     untagged(t, [])  # never raises
+
+
+def test_thousands_separator_in_tagged_quote_not_untagged():
+    assert untagged("total 1,234.0 [C-0001]\n", []) == []

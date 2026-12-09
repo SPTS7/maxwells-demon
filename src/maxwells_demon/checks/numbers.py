@@ -8,8 +8,7 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from maxwells_demon.checks import Finding, register
 from maxwells_demon.checks.records import load_records, markdown_files, rel
 
-# The lookbehind keeps dates (2026-12-09), ranges (0.7-0.8), thousands separators
-# (1,234), ratios (3/4) and times (12:30) from yielding a partial number; a leading
+# The lookbehind keeps dates (2026-12-09), ranges (0.7-0.8), ratios (3/4) and times (12:30) from yielding a partial number; a leading
 # `_`/`__` counts as emphasis only when it does not follow a word character.
 # Between the number and its tag we allow an uncertainty (`± 0.002`, `+/- 0.002`; the
 # central value is the one checked), closing markup (`**5.0**`, `$1.5$`, `_5.0_`), a
@@ -22,7 +21,9 @@ _BASE = (r"(?:eV|Hz|Pa|rad|sr|mol|cd|m|s|g|K|T|b|V|A|J|W|N|C|F|Ω|L)")
 _EXP = r"(?:\^[-+]?\d{1,2}|[⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,2})"
 _UNIT_ATOM = rf"(?:{_PREFIX}?{_BASE}|c|σ){_EXP}?"
 _UNIT_TOKEN = rf"{_UNIT_ATOM}(?:[/·]{_UNIT_ATOM})*(?![\w^])"
-_NUM = r"\d+(?:\.\d+)?(?:[eE][-+]?\d+)?"
+# Thousands separators (`1,234.5`) are read as part of the number, the same way
+# `untagged-number` reads them; `12,34.5` never yields a partial `34.5`.
+_NUM = r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:[eE][-+]?\d+)?"
 _START = r"(?:(?<![\w.,/:-])|(?<=(?<!\w)_)|(?<=(?<!\w)__))"
 NUMBER_TAG = re.compile(
     rf"{_START}(-?{_NUM})"
@@ -59,6 +60,7 @@ def _candidates(v: float, quoted: str) -> set[Decimal]:
 
 
 def quoted_matches(quoted: str, values: list[float]) -> bool:
+    quoted = quoted.replace(",", "")
     q = Decimal(quoted)
     for v in values:
         if not math.isfinite(v):

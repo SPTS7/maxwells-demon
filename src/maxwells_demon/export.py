@@ -264,9 +264,8 @@ def build_export(project: Project, slug: str, out: Path, include: list[str] = ()
         if PurePosixPath(p).suffix.lower() == ".md":
             try:
                 text = src.read_bytes().decode("utf-8")
-            except UnicodeDecodeError:
-                copy(dest, p)
-                continue
+            except UnicodeDecodeError as e:
+                raise ExportError(f"{p} is not UTF-8; re-save it as UTF-8") from e
             md_files.append(ManuscriptFile(src, dest, text))
             plan.texts[dest] = strip_tags(text)
         else:
