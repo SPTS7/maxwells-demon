@@ -2,6 +2,7 @@ import re
 
 from maxwells_demon.checks import Finding, register
 from maxwells_demon.checks.records import load_records, scan_ids
+from maxwells_demon.papers import load_papers
 
 
 @register("refs")
@@ -11,6 +12,7 @@ def refs(project) -> list[Finding]:
     questions = (set(re.findall(r"\bQ-\d{2}\b", plan.read_text(encoding="utf-8")))
                  if plan.is_file() else None)
     known = set(scan_ids(project))
+    slugs = {p.slug for p in load_papers(project)}  # a paper's ID is its folder name
 
     def bad(path, msg):
         out.append(Finding("error", "refs", path, msg))
@@ -28,6 +30,6 @@ def refs(project) -> list[Finding]:
             for ref in [*m.supersedes, *([m.superseded_by] if m.superseded_by else [])]:
                 if ref not in known:
                     bad(r.rel, f"claim {ref} does not exist")
-        elif r.kind == "review" and m.target not in known:
+        elif r.kind == "review" and m.target not in known and m.target not in slugs:
             bad(r.rel, f"review target {m.target} does not exist")
     return out
