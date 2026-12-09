@@ -2,7 +2,7 @@
 
 A cached result may only be reused when everything that could change it is
 identical: command, params, code tree, environment, and the preregistration
-lock. The lock hash is part of the key, so a result computed before a
+lock and its locked amendments. The lock hash and the amendment list are part of the key, so a result computed before a
 prediction was locked can never be reused as confirmation of it.
 """
 
@@ -77,7 +77,8 @@ def env_hash(project: Project) -> str:
 
 
 def cache_key(project: Project, command: list[str], params: dict,
-              lock_hash: str | None, study_id: str, env: str | None = None) -> str:
+              lock_hash: str | None, study_id: str, env: str | None = None,
+              amendments: list[str] | None = None) -> str:
     """Key over command, params, study, lock, tracked tree and environment.
 
     Callers must not use the cache when the working tree is dirty."""
@@ -86,6 +87,7 @@ def cache_key(project: Project, command: list[str], params: dict,
         "params": params,
         "study": study_id,
         "lock_hash": lock_hash,
+        "amendments": amendments or [],
         "tree": gitutil.tracked_tree(project.root, project.config.cache_exclude),
         "env": env if env is not None else env_hash(project),
     }

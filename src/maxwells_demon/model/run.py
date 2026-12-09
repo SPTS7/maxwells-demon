@@ -12,6 +12,7 @@ class RunMetadata(BaseModel):
     dirty: bool
     env_hash: str
     lock_hash: str | None = None
+    amendments: list[str] = Field(default_factory=list)
     cache_key: str
     cache_hit_of: str | None = None
     started: str
