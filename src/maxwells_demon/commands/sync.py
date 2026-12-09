@@ -3,6 +3,7 @@ from pathlib import Path
 import typer
 
 from maxwells_demon import sync
+from maxwells_demon.gitutil import GitError
 from maxwells_demon.project import Project
 from maxwells_demon.versioning import VersionError
 
@@ -27,7 +28,7 @@ def register(app: typer.Typer) -> None:
                 typer.echo("dry run: nothing written")
                 return
             h = sync.apply(proj, plan, commit=not no_commit)
-        except (sync.SyncError, VersionError) as e:
+        except (sync.SyncError, VersionError, GitError) as e:
             typer.echo(f"error: {e}", err=True)
             raise typer.Exit(1)
         except OSError as e:  # a partial sync is completed by the next run

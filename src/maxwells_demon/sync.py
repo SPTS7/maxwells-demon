@@ -47,9 +47,6 @@ class SyncPlan:
     notes: list[str] = field(default_factory=list)
     owned: dict[str, str] = field(default_factory=dict)  # next generated.json "files"
     mcp_servers: list[str] = field(default_factory=list)
-    # Every path demon manages this run: apply commits any of them left uncommitted
-    # by an earlier sync that failed partway.
-    managed: list[str] = field(default_factory=list)
 
     def diff(self, project: Project) -> str:
         out: list[str] = []
@@ -255,7 +252,11 @@ def build_plan(project: Project) -> SyncPlan:
             mcp_json = None
     except ValueError as e:
         raise _json_error(MCP_JSON, e) from e
-    _stage_json(project, plan, SETTINGS, settings, settings_text)
+    if (not claude_on and settings is not None and json.loads(settings) == {}
+            and json.loads(settings_text) != {}):
+        plan.delete.append(SETTINGS)  # it held only demon's hooks: demon created it
+    else:
+        _stage_json(project, plan, SETTINGS, settings, settings_text)
     _stage_json(project, plan, MCP_JSON, mcp_json, mcp_text)
 
     if (cfg := _bump_config(project, version)) is not None:
@@ -265,13 +266,6 @@ def build_plan(project: Project) -> SyncPlan:
     if left:
         gen["left_in_place"] = sorted(left)
     _stage(project, plan, GENERATED, json.dumps(gen, indent=2, ensure_ascii=False) + "\n")
-
-    shared = {AGENTS_MD, CONFIG, GENERATED}
-    if "claude-code" in harnesses or SETTINGS in plan.write:
-        shared.add(SETTINGS)
-    if prev.servers or plan.mcp_servers or MCP_JSON in plan.write:
-        shared.add(MCP_JSON)
-    plan.managed = sorted(set(plan.owned) | set(prev.files) | shared)
     return plan
 
 
@@ -311,22 +305,65 @@ def _remove(path: Path, root: Path) -> None:
         parent.rmdir()
 
 
+JOURNAL = "demon-sync-pending"  # inside the git dir, so never tracked
+
+
+def _journal_path(project: Project) -> Path:
+    p = Path(gitutil.git(project.root, "rev-parse", "--git-path", JOURNAL))
+    return p if p.is_absolute() else project.root / p
+
+
+def journal_read(project: Project) -> list[str]:
+    p = _journal_path(project)
+    if not p.is_file():
+        return []
+    return [ln for ln in p.read_text(encoding="utf-8").splitlines() if ln]
+
+
+def _journal_write(project: Project, paths) -> None:
+    if paths:
+        _write_atomic(_journal_path(project), "".join(f"{x}\n" for x in sorted(set(paths))))
+    else:
+        _journal_path(project).unlink(missing_ok=True)
+
+
+def journal_add(project: Project, paths) -> list[str]:
+    """List paths demon is about to write, so a later sync commits them even if this run
+    dies first. Returns the paths that were not already listed."""
+    old = journal_read(project)
+    added = sorted(set(paths) - set(old))
+    if added:
+        _journal_write(project, [*old, *added])
+    return added
+
+
+def journal_discard(project: Project, paths=None) -> None:
+    """Drop `paths` from the journal (all of them when None)."""
+    drop = None if paths is None else set(paths)
+    _journal_write(project, [] if drop is None else
+                   [x for x in journal_read(project) if x not in drop])
+
+
 def apply(project: Project, plan: SyncPlan, commit: bool = True,
           also: tuple[str, ...] = ()) -> str | None:
-    """Write (atomically), delete, then record ownership in generated.json last, so a sync
-    that fails partway is redone by the next one. Reinstalls the git hook and commits the
-    changed paths plus any managed path left uncommitted. Returns the commit hash, or None
-    when nothing was committed. `also`: paths the caller just wrote (e.g. `.demon/mcp.yaml`)
-    that belong in the same commit."""
+    """Write (atomically), delete, then record ownership in generated.json last. Before
+    anything is touched the paths are listed in the pending journal
+    (`<git-dir>/demon-sync-pending`). The commit takes this run's paths, `also` (paths the
+    caller just wrote, e.g. `.demon/mcp.yaml`) and whatever a failed earlier run left in
+    the journal — nothing else, so unrelated work in progress is never swept in. The
+    journal is cleared after the commit (at once with commit=False). Reinstalls the git
+    hook. Returns the commit hash, or None when nothing was committed."""
     from maxwells_demon.scaffold import install_git_hook
 
-    also = tuple(rel for rel in also if rel not in plan.write and gitutil.git(
-        project.root, "status", "--porcelain", "--", rel))  # new or modified
+    leftover = journal_read(project)
     changed = sorted(plan.write) + plan.delete
-    if commit and changed and (dirty := _dirty(project, changed)):
+    exempt = set(leftover) | set(also)  # demon's own unfinished writes, not user edits
+    if commit and changed and (dirty := [p for p in _dirty(project, changed)
+                                         if p not in exempt]):
         raise SyncError("uncommitted changes in files sync would rewrite: "
                         + ", ".join(dirty) + " (commit or discard them, or use --no-commit)",
                         dirty[0])
+    journal_add(project, [*changed, *also])
     for rel in sorted(plan.write):
         if rel != GENERATED:
             _write_atomic(_path(project, rel), plan.write[rel])
@@ -336,12 +373,15 @@ def apply(project: Project, plan: SyncPlan, commit: bool = True,
         _write_atomic(_path(project, GENERATED), plan.write[GENERATED])
     install_git_hook(project)
     if not commit:
+        journal_discard(project)
         return None
-    pending = _uncommitted(project, sorted(set(changed) | set(plan.managed))) + list(also)
-    if not pending:
-        return None
-    return gitutil.commit(project.root, [Path(p) for p in sorted(set(pending))], "chore: demon sync",
-                          {"Demon-Sync": maxwells_demon.__version__}, verify=False)
+    pending = _uncommitted(project, sorted({*changed, *also, *leftover}))
+    h = None
+    if pending:
+        h = gitutil.commit(project.root, [Path(p) for p in pending], "chore: demon sync",
+                           {"Demon-Sync": maxwells_demon.__version__}, verify=False)
+    journal_discard(project)
+    return h
 
 
 def stale(project: Project) -> list[str]:

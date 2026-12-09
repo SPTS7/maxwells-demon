@@ -6,6 +6,7 @@ import typer
 from pydantic import ValidationError
 
 from maxwells_demon import mcp, sync
+from maxwells_demon.gitutil import GitError
 from maxwells_demon.model.mcp import McpServer, load_mcp
 from maxwells_demon.project import Project
 from maxwells_demon.versioning import VersionError
@@ -24,7 +25,11 @@ def _caps(server: McpServer) -> str:
 
 
 def split_command(command: str) -> list[str]:
-    """Split a launch command as the user's shell would (Windows: keep backslashes)."""
+    """Split a launch command as the user's shell would (Windows: keep backslashes).
+
+    On Windows only whole-argument double quotes are understood ("C:\\Program Files\\x.exe");
+    cmd.exe escapes (^, doubled quotes, quotes inside an argument) are not: write such a
+    command into `.demon/mcp.yaml` by hand as a list."""
     if os.name != "nt":
         return shlex.split(command, posix=True)
     return [a[1:-1] if len(a) > 1 and a[0] == a[-1] == '"' else a
@@ -40,10 +45,15 @@ def _sync(proj: Project) -> None:
         for note in plan.notes:
             typer.echo(f"note: configure by hand: {note}")
         h = sync.apply(proj, plan, also=(sync.MCP_YAML,))
-    except (sync.SyncError, VersionError) as e:
+    except (sync.SyncError, VersionError, GitError) as e:
         typer.echo(f"error: {e}", err=True)
         typer.echo(f"the server stays declared in {sync.MCP_YAML}; fix the above, "
                    "then run demon sync", err=True)
+        raise typer.Exit(1)
+    except OSError as e:
+        typer.echo(f"error: sync stopped partway ({e}); the server stays declared in "
+                   f"{sync.MCP_YAML}; fix the cause and run demon sync again to finish",
+                   err=True)
         raise typer.Exit(1)
     if h is not None:
         typer.echo(f"synced ({h[:7]})")
@@ -70,6 +80,12 @@ def register(app: typer.Typer) -> None:
             _fail("--env is for a custom server (--command or --url with --capability); "
                   "a preset declares its own env vars")
         proj = Project.find(Path.cwd())
+        # Listed before the write, so a sync that fails afterwards still commits the
+        # declaration on the next `demon sync`.
+        try:
+            journaled = sync.journal_add(proj, [sync.MCP_YAML])
+        except OSError as e:
+            _fail(f"cannot record the pending sync ({e}); nothing was changed")
         try:
             if preset:
                 server = mcp.add_preset(proj, name)
@@ -81,6 +97,7 @@ def register(app: typer.Typer) -> None:
                     capabilities=dict(mcp.parse_capability(c) for c in capability))
                 mcp.add_server(proj, server)
         except (mcp.McpError, ValidationError, ValueError) as e:
+            sync.journal_discard(proj, journaled)  # nothing was written
             _fail(" ".join(str(e).split()))
         typer.echo(f"added {server.name}")
         for var in server.env:

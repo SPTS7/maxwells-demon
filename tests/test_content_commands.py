@@ -13,7 +13,9 @@ from maxwells_demon.resources import data_dir, load_agents, load_skills
 
 HOOK_EVENTS = {"session-start", "pre-tool-use", "stop"}
 GROUPS = ("study", "new", "mcp", "setup", "hook")
-# A command mention starts a code span: `demon <word> [<word>|<word>…]`
+# A command mention starts a code span: `demon <word> [<word>|<word>…]`. Only backticked
+# mentions are linted: prose such as "run demon sync" is not checked, so content should
+# put every command it tells an agent to run in backticks.
 MENTION = re.compile(r"`demon ([a-z][a-z-]*)(?: ([a-z][a-z|-]*))?")
 
 
@@ -57,6 +59,7 @@ def test_all_eighteen_skills_and_six_roles_shipped():
     assert len(load_skills()) == 18
 
 
+@pytest.mark.slow
 @pytest.mark.skipif(shutil.which("uv") is None, reason="uv not installed")
 def test_wheel_contains_data(tmp_path):
     repo = Path(__file__).resolve().parents[1]

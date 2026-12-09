@@ -124,6 +124,64 @@ def test_cli_add_sync_error_keeps_declaration(project, monkeypatch):
     assert ".mcp.json" in r.output and "run demon sync" in r.output
     assert [s.name for s in load_mcp(project).servers] == ["arxiv"]
     assert gitutil.head(project.root) == head
+    (project.root / ".mcp.json").unlink()
+    r = CliRunner().invoke(app, ["sync"])
+    assert r.exit_code == 0, r.output
+    assert gitutil.git(project.root, "status", "--porcelain") == ""
+    assert "arxiv" in gitutil.git(project.root, "show", "HEAD:.demon/mcp.yaml")
+
+
+def _git_status(project):
+    import subprocess
+    return subprocess.run(["git", "status", "--porcelain"], cwd=project.root,
+                          capture_output=True, text=True, check=True).stdout
+
+
+def test_cli_add_leaves_unrelated_wip_uncommitted(project, monkeypatch):
+    monkeypatch.chdir(project.root)
+    agents = project.root / "AGENTS.md"
+    agents.write_text(agents.read_text(encoding="utf-8") + "\nWIP line\n", encoding="utf-8")
+    cfg = project.root / ".demon/config.yaml"
+    cfg.write_text(cfg.read_text(encoding="utf-8") + "# wip\n", encoding="utf-8")
+    r = CliRunner().invoke(app, ["mcp", "add", "arxiv"])
+    assert r.exit_code == 0, r.output
+    files = gitutil.git(project.root, "show", "--name-only", "--format=", "HEAD").split()
+    assert ".demon/mcp.yaml" in files
+    assert "AGENTS.md" not in files and ".demon/config.yaml" not in files
+    status = _git_status(project)
+    assert " M AGENTS.md" in status and " M .demon/config.yaml" in status
+
+
+def test_cli_add_os_and_git_errors_are_clean(project, monkeypatch):
+    from maxwells_demon import sync
+    monkeypatch.chdir(project.root)
+
+    real_write = sync._write_atomic
+
+    def deny(path, text):
+        if path.name == sync.JOURNAL:
+            return real_write(path, text)
+        raise PermissionError("simulated: permission denied")
+
+    monkeypatch.setattr(sync, "_write_atomic", deny)
+    r = CliRunner().invoke(app, ["mcp", "add", "arxiv"])
+    assert r.exit_code == 1 and "Traceback" not in r.output
+    assert "stopped partway" in r.output and "run demon sync" in r.output
+    monkeypatch.undo()
+    monkeypatch.chdir(project.root)
+
+    def boom(*a, **k):
+        raise gitutil.GitError("simulated git failure")
+
+    monkeypatch.setattr(sync.gitutil, "commit", boom)
+    r = CliRunner().invoke(app, ["sync"])
+    assert r.exit_code == 1 and "simulated git failure" in r.output
+    assert "Traceback" not in r.output
+    monkeypatch.undo()
+    monkeypatch.chdir(project.root)
+    r = CliRunner().invoke(app, ["sync"])
+    assert r.exit_code == 0, r.output
+    assert _git_status(project) == ""
 
 
 @pytest.mark.parametrize("os_name,cmd,argv", [

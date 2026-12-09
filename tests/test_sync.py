@@ -427,10 +427,12 @@ def test_failed_delete_is_completed_by_rerun(proj, monkeypatch):
     assert "error:" in r.output and "permission denied" in r.output
     assert "Traceback" not in r.output
     assert head(proj) == before
+    assert _journal(proj).exists()
     monkeypatch.setattr(sync, "_remove", real)
     r = cli(proj, monkeypatch)
     assert r.exit_code == 0 and "synced (" in r.output, r.output
     assert git(proj, "status", "--porcelain") == ""
+    assert not _journal(proj).exists()
     assert not (proj.root / ".claude/skills/extra").exists()
     assert (proj.root / ".claude/skills/more/SKILL.md").is_file()
     files = generated(proj)["files"]
@@ -453,6 +455,64 @@ def test_failed_commit_is_completed_by_rerun(proj, monkeypatch):
     assert run_sync(proj) is not None
     assert git(proj, "status", "--porcelain") == ""
     assert ".claude/skills/extra/SKILL.md" in git(proj, "show", "--name-only", "--format=", "HEAD")
+
+
+def _make_wip(p):
+    agents = p.root / "AGENTS.md"
+    agents.write_text(agents.read_text(encoding="utf-8").replace(
+        "Not set up yet — run the setup-project skill.", "WIP: muon g-2."), encoding="utf-8")
+    cfg = p.root / ".demon/config.yaml"
+    cfg.write_text(cfg.read_text(encoding="utf-8") + "# wip note\n", encoding="utf-8")
+
+
+def _journal(p):
+    rel = git(p, "rev-parse", "--git-path", "demon-sync-pending").strip()
+    return p.root / rel
+
+
+def test_unrelated_wip_is_never_swept_into_sync_commit(proj):
+    _write(proj.root / ".demon/agents/reviewer.md",
+           AGENT.format(name="reviewer", body="Project reviewer."))
+    commit_all(proj)
+    _make_wip(proj)
+    assert run_sync(proj) is not None
+    files = set(git(proj, "show", "--name-only", "--format=", "HEAD").split())
+    assert files == {".claude/agents/reviewer.md", ".demon/generated.json"}
+    status = git(proj, "status", "--porcelain")
+    assert " M AGENTS.md" in status and " M .demon/config.yaml" in status
+    assert run_sync(proj) is None  # nothing to do: WIP still not committed
+    assert " M AGENTS.md" in git(proj, "status", "--porcelain")
+    assert not _journal(proj).exists()
+
+
+def test_journal_cleared_under_no_commit(proj):
+    add_extra_skill(proj)
+    assert run_sync(proj, commit=False) is None
+    assert not _journal(proj).exists()
+
+
+def test_cli_sync_git_error_is_clean(proj, monkeypatch):
+    from maxwells_demon.gitutil import GitError
+    add_extra_skill(proj)
+
+    def boom(*a, **k):
+        raise GitError("simulated git failure")
+
+    monkeypatch.setattr(sync.gitutil, "commit", boom)
+    r = cli(proj, monkeypatch)
+    assert r.exit_code == 1 and "error:" in r.output and "simulated git failure" in r.output
+    assert "Traceback" not in r.output
+    assert _journal(proj).exists()
+
+
+def test_demon_created_settings_deleted_when_harness_dropped(proj):
+    _set_harnesses(proj, ["generic"])
+    commit_all(proj)
+    plan = sync.build_plan(proj)
+    assert ".claude/settings.json" in plan.delete
+    sync.apply(proj, plan)
+    assert not (proj.root / ".claude/settings.json").exists()
+    assert git(proj, "status", "--porcelain") == ""
 
 
 def test_writes_are_atomic(proj, monkeypatch):

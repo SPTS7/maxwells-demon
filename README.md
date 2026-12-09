@@ -66,12 +66,15 @@ Upgrade with `uv tool upgrade maxwells-demon`. From a local checkout: `uv tool i
 ## Harnesses
 
 `demon sync` owns only what it generated: the files listed in `.demon/generated.json`
-(`.claude/agents/`, `.claude/skills/`, the CI workflow), the managed block of `AGENTS.md`, its
+(`.claude/agents/` and `.claude/skills/` for `claude-code`, `.agents/skills/` for `generic`,
+the CI workflow), the managed block of `AGENTS.md`, its
 `demon hook …` entries in `.claude/settings.json`, its servers in `.mcp.json`, and the git
 pre-commit hook. Your own keys, hooks, servers and files are left alone. To add a project role
 or skill, put it in `.demon/agents/<name>.md` or `.demon/skills/<name>/SKILL.md` (same format
-as the shipped ones) and run `demon sync`. Set `harnesses` in `.demon/config.yaml` for other
-agent tools. The Claude Code hooks are conveniences; what binds is the CLI, the git hook and CI.
+as the shipped ones) and run `demon sync`. Set `harnesses` in `.demon/config.yaml`
+(`claude-code`, `generic`) for other agent tools, then run `demon sync`: it writes the new
+harness's files and removes the dropped one's (files you edited are left in place). The
+Claude Code hooks are conveniences; what binds is the CLI, the git hook and CI.
 
 ## Notes
 

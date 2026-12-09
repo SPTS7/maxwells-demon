@@ -26,3 +26,5 @@ packages = ["src/maxwells_demon"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Slow tests still run by default; skip them with `-m "not slow"`.
+markers = ["slow: builds the wheel or does other slow work"]
