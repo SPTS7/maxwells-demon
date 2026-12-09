@@ -129,3 +129,31 @@ def test_unsupported_blocks(text, line, needle):
 
 def test_crlf_same_as_lf():
     assert P("# T\r\n\r\ntext  \r\nmore\r\n", "main.md") == P("# T\n\ntext  \nmore\n", "main.md")
+
+
+def test_two_images_on_a_line_are_not_one_image():
+    blocks, _ = P("![a](x.pdf) and ![b](y.pdf)\n", "main.md")
+    assert not any(isinstance(b, Image) for b in blocks)
+    assert _blocks("![see [@a1999x] here](x.pdf){#fig:x}\n") == [
+        Image(1, "see [@a1999x] here", "x.pdf", "fig:x")]
+
+
+def test_front_matter_with_blank_or_heading_is_not_dropped():
+    for text in ("---\n# Title\n---\ntext\n", "---\na: 1\n\nb: 2\n---\ntext\n"):
+        problems = _problems(text)
+        assert problems and problems[0].line == 1
+
+
+def test_mid_line_comment_keeps_words_apart():
+    assert _blocks("a<!-- c -->b\nc  <!-- d -->\ne\n") == [Paragraph(1, "a b\nc\ne")]
+
+
+def test_tab_after_list_marker():
+    for text in ("-\tx\n", "1.\tx\n", "text\n-\tx\n"):
+        problems = _problems(text)
+        assert len(problems) == 1 and "tab" in problems[0].message
+
+
+def test_empty_heading():
+    problems = _problems("#\n")
+    assert len(problems) == 1 and problems[0].line == 1 and "empty heading" in problems[0].message

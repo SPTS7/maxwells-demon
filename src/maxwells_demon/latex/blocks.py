@@ -82,7 +82,7 @@ _DISPLAY = re.compile(r" {0,3}\$\$")
 _HEADING = re.compile(r" {0,3}(#+)(?:[ \t]+(.*?))?[ \t]*")
 _CLOSING_HASHES = re.compile(r"(?:^|[ \t]+)#+$")
 _INCLUDE = re.compile(r" {0,3}!include(?:[ \t]+(.*?))?[ \t]*")
-_IMAGE = re.compile(r" {0,3}!\[(.*)\]\(([^()\s]+)\)(?:\{#([^{}]*)\})?[ \t]*")
+_IMAGE_TAIL = re.compile(r"\(([^()\s]+)\)(?:\{#([^{}]*)\})?[ \t]*")
 _TABLE_ROW = re.compile(r" {0,3}\|")
 _DELIMITER = re.compile(r" {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*")
 _CAPTION = re.compile(r" {0,3}Table:(.*)")
@@ -96,6 +96,7 @@ _QUOTE = re.compile(r" {0,3}> ?")
 _MARKER = re.compile(r"( {0,3})([-*+]|(\d{1,9})([.)]))( +|$)")
 _TRAILER = re.compile(r"[ \t]*(?:\[C-\d{4,}\][ \t]*)*(?:\{#([^{}]*)\})?[ \t]*")
 _LEADING_TAB = re.compile(r" *\t")
+_MARKER_TAB = re.compile(r" {0,3}(?:[-*+]|\d{1,9}[.)]) *\t")
 
 
 def parse_blocks(text: str, file: str) -> tuple[list[Block], list[Problem]]:
@@ -116,7 +117,8 @@ def _drop_front_matter(lines: list[str]) -> None:
         return
     for end in range(1, len(lines)):
         if lines[end] in ("---", "..."):
-            lines[: end + 1] = [""] * (end + 1)
+            if not any(_blank(s) or _HEADING.fullmatch(s) for s in lines[1:end]):
+                lines[: end + 1] = [""] * (end + 1)
             return
 
 
@@ -132,7 +134,12 @@ def _drop_comments(text: str, file: str, problems: list[Problem]) -> str:
             end = len(text)
         else:
             end += 3
-        out.append(text[pos:start])
+        before, after = text[pos:start], text[end:end + 1]
+        if after in ("", "\n"):
+            before = before.rstrip(" \t") if not before.endswith("\n") else before
+        elif before[-1:] not in ("", "\n", " ", "\t") and after not in (" ", "\t"):
+            before += " "
+        out.append(before)
         out.append("\n" * text.count("\n", start, end))
         pos = end
     out.append(text[pos:])
@@ -145,6 +152,30 @@ def _blank(line: str) -> bool:
 
 def _indent(line: str) -> int:
     return len(line) - len(line.lstrip(" "))
+
+
+def _image(line: str) -> tuple[str, str, str | None] | None:
+    """(caption, path, label) if the line is exactly one image; the caption's brackets
+    must balance, so two images on a line are not one."""
+    s = line[_indent(line):] if _indent(line) <= 3 else ""
+    if not s.startswith("!["):
+        return None
+    depth, i = 0, 1
+    while i < len(s):
+        if s[i] == "\\":
+            i += 2
+            continue
+        if s[i] == "[":
+            depth += 1
+        elif s[i] == "]":
+            depth -= 1
+            if depth == 0:
+                break
+        i += 1
+    else:
+        return None
+    m = _IMAGE_TAIL.fullmatch(s, i + 1)
+    return (s[2:i], m.group(1), m.group(2)) if m else None
 
 
 def _find_close(s: str, pos: int) -> int:
@@ -185,7 +216,7 @@ def _interrupts(lines: list[str], i: int) -> bool:
         marker = False
     return bool(
         _fence_open(line) or _DISPLAY.match(line) or _HEADING.fullmatch(line)
-        or _INCLUDE.fullmatch(line) or _IMAGE.fullmatch(line) or _table_start(lines, i)
+        or _INCLUDE.fullmatch(line) or _image(line) or _table_start(lines, i)
         or _THEMATIC.fullmatch(line) or _HTML.match(line) or _QUOTE.match(line) or marker)
 
 
@@ -259,6 +290,10 @@ class _Parser:
                 self.problem(ln, "leading tab: indent with spaces")
                 i += 1
                 continue
+            if _MARKER_TAB.match(line):
+                self.problem(ln, "tab after list marker: use spaces")
+                i = self._skip_paragraph(lines, i)
+                continue
             if _indent(line) >= 4:
                 self.problem(ln, "indented code block: use a fenced block")
                 i = self._skip_paragraph(lines, i)
@@ -272,6 +307,8 @@ class _Parser:
                 text = _CLOSING_HASHES.sub("", m.group(2) or "").strip()
                 if level > 4:
                     self.problem(ln, f"heading {m.group(1)} is deeper than ####")
+                elif not text:
+                    self.problem(ln, "empty heading")
                 elif nested:
                     self.problem(ln, "heading inside a list or quote")
                 else:
@@ -287,9 +324,9 @@ class _Parser:
                 else:
                     blocks.append(Include(ln, m.group(1)))
                 i += 1
-            elif m := _IMAGE.fullmatch(line):
-                blocks.append(Image(ln, m.group(1), m.group(2),
-                                    self._label(ln, m.group(3), "fig")))
+            elif image := _image(line):
+                caption, path, label = image
+                blocks.append(Image(ln, caption, path, self._label(ln, label, "fig")))
                 i += 1
             elif _table_start(lines, i):
                 i = self._table(lines, i, base, blocks)
@@ -483,6 +520,8 @@ class _Parser:
                 break
             if _LEADING_TAB.match(line):
                 self.problem(base + j + 1, "leading tab: indent with spaces")
+            elif _MARKER_TAB.match(line):
+                self.problem(base + j + 1, "tab after list marker: use spaces")
             body.append(line.lstrip(" "))
             j += 1
         blocks.append(Paragraph(base + i + 1, "\n".join(body)))
