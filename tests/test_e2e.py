@@ -80,3 +80,68 @@ def test_full_cycle(project, monkeypatch):
     prereg.write_text(prereg.read_text() + "\nx = 9.99 after all\n", encoding="utf-8", newline="\n")
     out = demon("check", expect=1)
     assert "prereg-integrity" in out
+
+
+def test_full_cycle_with_real_hook(project, monkeypatch):
+    import os
+    import shutil
+    from pathlib import Path
+
+    import pytest
+
+    from maxwells_demon.scaffold import install_git_hook
+
+    bindir = Path(sys.executable).parent
+    if shutil.which("demon", path=str(bindir)) is None:
+        pytest.skip("demon console script not installed next to the interpreter")
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}")
+    if not install_git_hook(project):
+        pytest.skip("hook not installable here (shared core.hooksPath?)")
+    monkeypatch.chdir(project.root)
+    runner = CliRunner()
+
+    def demon(*args):
+        r = runner.invoke(app, list(args))
+        assert r.exit_code == 0, f"demon {' '.join(args)} -> {r.exit_code}\n{r.output}"
+        return r.output
+
+    def commit(msg):  # a user commit: goes through the real hook
+        gitutil.git(project.root, "add", "-A")
+        gitutil.git(project.root, "commit", "-q", "-m", msg)
+
+    demon("new", "study", "toy", "--question", "Q-01")
+    sdir = next((project.root / "studies").glob("S-001-*"))
+    (sdir / "prereg.md").write_text(
+        "## Hypothesis\n\nh\n\n## Measured quantity\n\nx\n\n## Predictions\n\n1\n\n"
+        "## Falsification criterion\n\nf\n\n## Analysis plan\n\na\n\n## Stopping rules\n\ns\n",
+        encoding="utf-8", newline="\n")
+    commit("study: toy")
+    demon("lock", "S-001")
+    toy = ("import os,pathlib; "
+           "pathlib.Path(os.environ['DEMON_RUN_DIR'], 'x.txt').write_text('1.5')")
+    demon("run", "S-001", "--", sys.executable, "-c", toy)
+    run_id = next((sdir / "runs").glob("R-*")).name
+
+    (project.root / "scratch.txt").write_text("dirty", encoding="utf-8")
+    demon("run", "S-001", "--exploratory", "--", sys.executable, "-c", toy)
+    (project.root / "scratch.txt").unlink()
+    assert len(list((sdir / "runs").glob("R-*"))) == 2
+
+    demon("new", "claim", "x is 1.5")
+    cpath = project.root / "claims" / "C-0001.md"
+    meta, body = read_md(cpath)
+    meta.update(status="measured", values={"x": 1.5}, source={"study": "S-001", "run": run_id})
+    write_md(cpath, meta, body)
+    demon("index")
+    commit("claim: C-0001")
+    demon("new", "review", "C-0001", "--level", "L1")
+    rpath = next((sdir / "reviews").glob("RV-*-C-0001.md"))
+    rmeta, rbody = read_md(rpath)
+    rmeta["result"] = "passed"
+    write_md(rpath, rmeta, rbody)
+    commit("review: C-0001 passed")
+    approve(project, "C-0001", stdin=FakeTTY(), input_fn=lambda _: "yes")
+    assert claim_approved(project, "C-0001")
+    assert all((d / "metadata.json").is_file() for d in (sdir / "runs").glob("R-*"))
+    assert gitutil.is_clean(project.root)
+    assert "0 errors" in demon("check")
