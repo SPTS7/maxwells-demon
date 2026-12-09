@@ -6,7 +6,9 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from maxwells_demon.checks import Finding, register
 from maxwells_demon.checks.records import load_records, markdown_files, rel
 
-NUMBER_TAG = re.compile(r"(?<![\w.])(-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)\s*\[(C-\d{4})\]")
+# The lookbehind keeps dates (2026-12-09), ranges (0.7-0.8), thousands separators
+# (1,234), ratios (3/4) and times (12:30) from yielding a partial number.
+NUMBER_TAG = re.compile(r"(?<![\w.,/:-])(-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)\s*\[(C-\d{4,})\]")
 
 
 def _flatten(values: dict) -> list[float]:

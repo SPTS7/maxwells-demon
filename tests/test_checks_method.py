@@ -323,6 +323,78 @@ def test_numbers_refuted_or_superseded(project):
     assert _rules(run_checks(project, fast=True), "numbers") == []
 
 
+def test_numbers_ignore_dates_ranges_thousands(project):
+    _claim(project, "open", values={"x": 0.731, "n": -1.25})
+    state = project.root / "STATE.md"
+
+    def num_errors(text):
+        state.write_text(text, encoding="utf-8")
+        return _rules(run_checks(project, fast=True), "numbers")
+
+    assert num_errors("on 2026-12-09 [C-0001]\n") == []
+    assert num_errors("between 0.7-0.8 [C-0001]\n") == []
+    assert num_errors("about 1,234 [C-0001]\n") == []
+    assert num_errors("ratio 3/4 [C-0001] at 12:30 [C-0001]\n") == []
+    assert num_errors("n = -1.25 [C-0001], (-1.2 [C-0001]) and -1 [C-0001]\n") == []
+    f = num_errors("n = -1.4 [C-0001]\n")
+    assert len(f) == 1 and "-1.4" in f[0].message
+    assert num_errors("n is 1.25 [C-0001]\n")  # sign matters
+    assert num_errors("x is 0.73 [C-10000]\n")  # 5-digit IDs are checked too
+
+
+def _lock_amended(project):
+    from maxwells_demon.lock import lock_amendment
+    sdir = _study(project)
+    lock_study(project, "S-001")
+    a = sdir / "amendments" / "A-01-2026-12-09.md"
+    a.write_text("# change\n", encoding="utf-8", newline="\n")
+    lock_amendment(project, "S-001", a, results_seen=False)
+    return sdir, a
+
+
+def test_lock_provenance_clean(project):
+    _lock_amended(project)
+    assert _rules(run_checks(project), "lock-provenance") == []
+
+
+def test_lock_provenance_rewritten_lock_hash(project):
+    from maxwells_demon.lock import prereg_hash
+    sdir, _ = _lock_amended(project)
+    with (sdir / "prereg.md").open("a", encoding="utf-8", newline="\n") as fh:
+        fh.write("sneaky edit\n")
+    data = read_yaml(sdir / "study.yaml")
+    data["lock_hash"] = prereg_hash(sdir / "prereg.md")
+    write_yaml(sdir / "study.yaml", data)
+    _commit_all(project)
+    assert _rules(run_checks(project, fast=True), "prereg-integrity") == []  # shortcut works
+    f = _rules(run_checks(project), "lock-provenance")
+    assert f and all(x.level == "error" for x in f)
+    assert any("lock_hash" in x.message for x in f)
+
+
+def test_lock_provenance_rewritten_amendment_hash(project):
+    from maxwells_demon.lock import prereg_hash
+    sdir, a = _lock_amended(project)
+    a.write_text("# other change\n", encoding="utf-8", newline="\n")
+    data = read_yaml(sdir / "study.yaml")
+    data["amendments"][0]["hash"] = prereg_hash(a)
+    write_yaml(sdir / "study.yaml", data)
+    assert _rules(run_checks(project, fast=True), "prereg-integrity") == []
+    f = _rules(run_checks(project), "lock-provenance")
+    assert f and any("A-01" in x.message for x in f)
+
+
+def test_lock_provenance_no_lock_commit(project):
+    sdir = _study(project)
+    from maxwells_demon.lock import prereg_hash
+    data = read_yaml(sdir / "study.yaml")
+    data.update(lock_hash=prereg_hash(sdir / "prereg.md"), status="preregistered")
+    write_yaml(sdir / "study.yaml", data)
+    _commit_all(project)
+    f = _rules(run_checks(project), "lock-provenance")
+    assert len(f) == 1 and "no Demon-Lock commit" in f[0].message
+
+
 def test_numbers_scan_scope(project):
     _claim(project, "open", values={"x": 0.731})
     sdir = new_study(project, "demo", "Q-01")

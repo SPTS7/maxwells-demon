@@ -46,6 +46,12 @@ def is_ancestor(root: Path, a: str, b: str) -> bool:
     raise GitError(f"git merge-base --is-ancestor failed: {proc.stderr.strip()}")
 
 
+def show_bytes(root: Path, commit: str, path: str) -> bytes | None:
+    """Raw bytes of `path` (posix, relative to root) as stored at `commit`, or None."""
+    proc = subprocess.run(["git", "show", f"{commit}:{path}"], cwd=root, capture_output=True)
+    return proc.stdout if proc.returncode == 0 else None
+
+
 def last_commit_touching(root: Path, path: Path) -> str | None:
     out = git(root, "log", "-1", "--format=%H", "--", str(path))
     return out or None
