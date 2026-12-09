@@ -13,9 +13,12 @@ signs off.
 
 ## Install
 
+```bash
+uv tool install git+https://github.com/SPTS7/maxwells-demon
+# or: pip install git+https://github.com/SPTS7/maxwells-demon
 ```
-uv tool install .    # or: pip install .
-```
+
+Upgrade with `uv tool upgrade maxwells-demon`. From a local checkout: `uv tool install .`
 
 ## Life cycle
 
