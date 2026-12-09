@@ -1,0 +1,113 @@
+"""Lock preregistrations and amendments. The lock commit is the proof of precedence."""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from pathlib import Path
+
+from maxwells_demon import gitutil
+from maxwells_demon.frontmatter import read_yaml, write_yaml
+from maxwells_demon.model.study import Amendment, StudyMeta
+from maxwells_demon.new import PREREG_HEADINGS
+from maxwells_demon.project import Project
+
+TRAILER = "Demon-Lock"
+_AMENDMENT_NAME = re.compile(r"^(A-\d{2})-\d{4}-\d{2}-\d{2}\.md$")
+
+
+class LockError(RuntimeError):
+    """A lock precondition failed."""
+
+
+def prereg_hash(path: Path) -> str:
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def validate_prereg(text: str) -> list[str]:
+    """Return required sections that are missing or empty."""
+    sections: dict[str, list[str]] = {}
+    current: str | None = None
+    for line in text.replace("\r\n", "\n").split("\n"):
+        if line.startswith("## "):
+            current = line[3:].strip()
+            sections.setdefault(current, [])
+        elif current is not None:
+            sections[current].append(line)
+    return [h for h in PREREG_HEADINGS
+            if h not in sections or not "".join(sections[h]).strip()]
+
+
+def _study_dir(project: Project, study_id: str) -> Path:
+    for d in sorted(project.studies_dir.glob(f"{study_id}-*")):
+        if d.is_dir():
+            return d
+    raise LockError(f"no study folder for {study_id}")
+
+
+def _load(sdir: Path) -> StudyMeta:
+    return StudyMeta(**read_yaml(sdir / "study.yaml"))
+
+
+def _require_clean_outside(project: Project, sdir: Path) -> None:
+    rel = sdir.relative_to(project.root).as_posix()
+    out = gitutil.git(project.root, "status", "--porcelain", "--", ".",
+                      f":(exclude){rel}")
+    if out:
+        raise LockError("uncommitted changes outside the study folder:\n" + out)
+
+
+def lock_study(project: Project, study_id: str) -> str:
+    sdir = _study_dir(project, study_id)
+    meta = _load(sdir)
+    if meta.lock_hash is not None or meta.status != "draft":
+        raise LockError(f"{study_id} is already locked")
+    problems = validate_prereg((sdir / "prereg.md").read_text(encoding="utf-8"))
+    if problems:
+        raise LockError("prereg.md incomplete: " + ", ".join(problems))
+    _require_clean_outside(project, sdir)
+    data = read_yaml(sdir / "study.yaml")
+    data["lock_hash"] = prereg_hash(sdir / "prereg.md")
+    data["status"] = "preregistered"
+    write_yaml(sdir / "study.yaml", data)
+    return gitutil.commit(project.root, [sdir], f"lock: preregister {study_id}",
+                          {TRAILER: study_id})
+
+
+def lock_amendment(project: Project, study_id: str, amendment_file: Path,
+                   results_seen: bool) -> str:
+    sdir = _study_dir(project, study_id)
+    meta = _load(sdir)
+    if meta.lock_hash is None:
+        raise LockError(f"{study_id} is not locked; lock it before amending")
+    f = Path(amendment_file)
+    if not f.is_absolute():
+        f = Path.cwd() / f
+    f = f.resolve()
+    if f.parent != (sdir / "amendments").resolve():
+        raise LockError("amendment file must be in the study's amendments/ folder")
+    m = _AMENDMENT_NAME.match(f.name)
+    if not m:
+        raise LockError("amendment file must be named A-nn-YYYY-MM-DD.md")
+    if not f.is_file():
+        raise LockError(f"{f} does not exist")
+    aid = m.group(1)
+    if any(a.id == aid for a in meta.amendments):
+        raise LockError(f"{aid} is already locked")
+    _require_clean_outside(project, sdir)
+    data = read_yaml(sdir / "study.yaml")
+    amend = Amendment(id=aid, hash=prereg_hash(f), results_seen=results_seen)
+    entries = list(data.get("amendments") or [])
+    entries.append(amend.model_dump(mode="json"))
+    data["amendments"] = entries
+    write_yaml(sdir / "study.yaml", data)
+    return gitutil.commit(project.root, [f, sdir / "study.yaml"],
+                          f"lock: amend {study_id} {aid}",
+                          {TRAILER: f"{study_id}/{aid}"})
+
+
+def lock_commit(project: Project, study_id: str,
+                amendment_id: str | None = None) -> str | None:
+    value = study_id if amendment_id is None else f"{study_id}/{amendment_id}"
+    found = gitutil.commits_with_trailer(project.root, TRAILER, value)
+    return found[-1] if found else None

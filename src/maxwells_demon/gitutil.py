@@ -78,6 +78,9 @@ def commit(
     sign: bool = False,
 ) -> str:
     """Commit only `paths`. With no paths, nothing may already be staged."""
+    for k, v in trailers.items():
+        if "\n" in k or "\n" in v or ":" in k or any(c.isspace() for c in k):
+            raise GitError(f"invalid trailer {k!r}: {v!r}")
     if paths:
         git(root, "add", "--", *[str(p) for p in paths])
     elif _run(root, "diff", "--cached", "--quiet").returncode != 0:

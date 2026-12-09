@@ -1,0 +1,103 @@
+import pytest
+from typer.testing import CliRunner
+
+from maxwells_demon import gitutil
+from maxwells_demon.cli import app
+from maxwells_demon.frontmatter import read_yaml
+from maxwells_demon.lock import (LockError, lock_amendment, lock_commit,
+                                 lock_study, prereg_hash, validate_prereg)
+from maxwells_demon.new import PREREG_HEADINGS, new_study
+
+
+def _fill(sdir):
+    body = "\n".join(f"## {h}\n\ncontent for {h}\n" for h in PREREG_HEADINGS)
+    (sdir / "prereg.md").write_text(body, encoding="utf-8", newline="\n")
+
+
+@pytest.fixture
+def study(project):
+    sdir = new_study(project, "demo", "Q-01")
+    _fill(sdir)
+    return sdir
+
+
+def test_lock_rejects_empty_section(project):
+    sdir = new_study(project, "demo", "Q-01")
+    problems = validate_prereg((sdir / "prereg.md").read_text(encoding="utf-8"))
+    assert len(problems) == 6
+    with pytest.raises(LockError):
+        lock_study(project, "S-001")
+    assert read_yaml(sdir / "study.yaml")["status"] == "draft"
+
+
+def test_validate_missing_heading():
+    text = "\n".join(f"## {h}\n\nx\n" for h in PREREG_HEADINGS[1:])
+    assert validate_prereg(text) == [PREREG_HEADINGS[0]]
+
+
+def test_lock_records_hash_and_trailer(project, study):
+    h = lock_study(project, "S-001")
+    meta = read_yaml(study / "study.yaml")
+    assert meta["status"] == "preregistered"
+    assert meta["lock_hash"] == prereg_hash(study / "prereg.md")
+    assert gitutil.commits_with_trailer(project.root, "Demon-Lock", "S-001") == [h]
+    assert gitutil.is_clean(project.root)
+
+
+def test_lock_refuses_dirty_outside_study(project, study):
+    (project.root / "stray.txt").write_text("x", encoding="utf-8")
+    with pytest.raises(LockError):
+        lock_study(project, "S-001")
+
+
+def test_double_lock_rejected(project, study):
+    lock_study(project, "S-001")
+    with pytest.raises(LockError):
+        lock_study(project, "S-001")
+
+
+def _amend(study, name="A-01-2026-12-09.md"):
+    f = study / "amendments" / name
+    f.write_text("change of plan\n", encoding="utf-8")
+    return f
+
+
+def test_amendment_locked_with_results_seen_flag(project, study):
+    lock_study(project, "S-001")
+    f = _amend(study)
+    h = lock_amendment(project, "S-001", f, results_seen=True)
+    am = read_yaml(study / "study.yaml")["amendments"]
+    assert am == [{"id": "A-01", "hash": prereg_hash(f), "results_seen": True}]
+    assert gitutil.commits_with_trailer(project.root, "Demon-Lock", "S-001/A-01") == [h]
+
+
+def test_amendment_bad_name_or_unlocked(project, study):
+    with pytest.raises(LockError):
+        lock_amendment(project, "S-001", _amend(study), results_seen=False)
+    lock_study(project, "S-001")
+    with pytest.raises(LockError):
+        lock_amendment(project, "S-001", _amend(study, "notes.md"), results_seen=False)
+    outside = project.root / "A-01-2026-12-09.md"
+    outside.write_text("x", encoding="utf-8")
+    with pytest.raises(LockError):
+        lock_amendment(project, "S-001", outside, results_seen=False)
+
+
+def test_lock_commit_found(project, study):
+    assert lock_commit(project, "S-001") is None
+    h = lock_study(project, "S-001")
+    assert lock_commit(project, "S-001") == h
+    a = lock_amendment(project, "S-001", _amend(study), results_seen=False)
+    assert lock_commit(project, "S-001", "A-01") == a
+    assert lock_commit(project, "S-001") == h
+
+
+def test_cli_lock(project, study, monkeypatch):
+    monkeypatch.chdir(project.root)
+    r = CliRunner().invoke(app, ["lock", "S-001"])
+    assert r.exit_code == 0, r.output
+    f = _amend(study)
+    r = CliRunner().invoke(app, ["lock", "S-001", "--amendment", str(f), "--results-seen"])
+    assert r.exit_code == 0, r.output
+    r = CliRunner().invoke(app, ["lock", "S-001"])
+    assert r.exit_code == 1

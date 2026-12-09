@@ -88,6 +88,17 @@ def test_commit_empty_paths_allow_empty_and_staged_guard(project):
         gitutil.commit(root, [], "approve2", {}, allow_empty=True)
 
 
+@pytest.mark.parametrize("trailers", [
+    {"Demon-Lock": "S-001\nEvil: x"},
+    {"Demon\nX": "v"},
+    {"Demon:Lock": "v"},
+    {"Demon Lock": "v"},
+])
+def test_commit_rejects_bad_trailers(project, trailers):
+    with pytest.raises(GitError):
+        gitutil.commit(project.root, [], "m", trailers, allow_empty=True)
+
+
 def test_git_error_and_user_name(project):
     with pytest.raises(GitError):
         gitutil.git(project.root, "nonsense-cmd")
