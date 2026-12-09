@@ -37,6 +37,14 @@ def test_tool_commits_exempt(project):
     assert _roles(project) == []
 
 
+def test_new_study_commit_has_tool_trailer(project):
+    new.new_study(project, "demo", "Q-01")
+    msg = subprocess.run(["git", "log", "-1", "--format=%B"], cwd=project.root,
+                         capture_output=True, text=True, check=True).stdout
+    assert "Demon-New: S-001" in msg
+    assert _roles(project) == []
+
+
 def test_unknown_role_reported(project):
     h = _claim(project, "x\n\nDemon-Role: wizard")
     f = _roles(project)

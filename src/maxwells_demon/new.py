@@ -59,7 +59,8 @@ def new_study(project: Project, slug: str, question: str) -> Path:
         (d / sub / ".gitkeep").write_text("", encoding="utf-8")
     try:
         # Only the folder just generated: nothing for the hook to judge yet.
-        gitutil.commit(project.root, [d], f"new: study {sid}-{slug}", {}, verify=False)
+        gitutil.commit(project.root, [d], f"new: study {sid}-{slug}",
+                       {"Demon-New": sid}, verify=False)
     except gitutil.GitError as e:
         try:
             gitutil.git(project.root, "reset", "-q", "--", str(d))

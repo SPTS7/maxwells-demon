@@ -46,18 +46,28 @@ def test_session_start_prints_status_and_state(project):
                                            encoding="utf-8")
     code, out, err = hooks.session_start({"cwd": str(project.root)})
     assert code == 0 and err == ""
-    assert out.startswith("Active studies:")
-    assert "Checks (fast):" in out
+    # STATE.md already lists studies and approvals: only the check count is added.
+    assert out.startswith("Checks (fast):")
+    assert "Active studies:" not in out and "Pending approvals:" not in out
     assert "\n\n# State\n" in out and "find the bug" in out
     assert "Setup pending" not in out
+
+
+def test_session_start_without_state_prints_status(project):
+    _set_setup(project, "done")
+    (project.root / "STATE.md").unlink()
+    code, out, _ = hooks.session_start({"cwd": str(project.root)})
+    assert code == 0
+    assert out.startswith("Active studies:") and "Checks (fast):" in out
 
 
 def test_session_start_setup_pending_line_first(project):
     _set_setup(project, "pending")
     code, out, _ = hooks.session_start({"cwd": str(project.root)})
     assert code == 0
-    assert out.splitlines()[0] == ("Setup pending: use the setup agent (skill setup-project) "
-                                   "before any other work.")
+    assert out.splitlines()[0] == (
+        "Setup pending: before any other work, run the setup-project skill yourself in "
+        "this conversation (it interviews the user; do not delegate it).")
 
 
 def test_session_start_truncates_long_state(project):
@@ -136,9 +146,15 @@ APPROVE = [
     "demon --no-color \\\n approve C-0001",
     "python -m maxwells_demon 'approve' C-0001",
 ]
+FORGED = [
+    'git commit --allow-empty -m "approve: S-001" --trailer "Demon-Approved: S-001"',
+    "git commit -m x -m 'demon-approver: me'",
+    "git log --grep=Demon-Approved",  # blocked too: the rule matches text, not intent
+    "printf 'DEMON-APPROVED: C-0001' > msg",
+]
 ALLOWED = [
     "demon status",
-    "git log --grep=Demon-Approved",
+    "git log --grep='^approve: '",
     "grep -r approve src",
     "demon check --fast",
     "uv run pytest tests/test_approve.py",
@@ -152,6 +168,13 @@ def test_approve_variants_blocked(project, command):
     assert code == 2 and out == ""
     assert "demon approve is for the user only" in err
     assert "their own terminal" in err
+
+
+@pytest.mark.parametrize("command", FORGED)
+def test_approval_trailer_text_blocked(project, command):
+    code, out, err = _bash(project, command)
+    assert code == 2 and out == ""
+    assert "Demon-Approved" in err and "demon approve" in err
 
 
 @pytest.mark.parametrize("command", ALLOWED)
@@ -269,6 +292,7 @@ def test_dispatch_swallows_any_exception(project, monkeypatch):
         raise RuntimeError("bug")
     monkeypatch.setattr(hooks, "run_checks", boom)
     monkeypatch.setattr(hooks, "status_text", boom)
+    monkeypatch.setattr(hooks, "checks_line", boom)
     for event in EVENTS:
         assert hooks.dispatch(event, json.dumps({"cwd": str(project.root)})) == (0, "", "")
 

@@ -86,6 +86,11 @@ def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def sha256_text(text: str) -> str:
+    """The journal hash of `text` written as UTF-8."""
+    return _sha(text.encode("utf-8"))
+
+
 @dataclass
 class _Previous:
     files: dict[str, str] = field(default_factory=dict)
@@ -127,7 +132,9 @@ def _content(project: Project):
     try:
         mcp = load_mcp(project)
     except Exception as e:
-        raise SyncError(f"{MCP_YAML}: {' '.join(str(e).split())}", MCP_YAML) from e
+        msg = " ".join(str(e).split())
+        prefix = "" if msg.startswith(f"{MCP_YAML}: ") else f"{MCP_YAML}: "
+        raise SyncError(prefix + msg, MCP_YAML) from e
     return agents, skills, mcp
 
 
@@ -230,8 +237,8 @@ def build_plan(project: Project) -> SyncPlan:
             left.add(rel)
     left |= {rel for rel in prev.left if rel not in rendered and _read(project, rel) is not None}
 
-    main = "generic" if "generic" in harnesses else (harnesses[0] if harnesses else None)
-    block = render_block(list(skills), skills_dirs.get(main) if main else None)
+    # Claude Code lists skills to the model itself; only the generic harness needs the line.
+    block = render_block(list(skills), skills_dirs.get("generic"))
     _stage(project, plan, AGENTS_MD, _agents_md(project, block))
 
     settings_text = _read_text(project, SETTINGS)
@@ -286,6 +293,9 @@ def _uncommitted(project: Project, paths: list[str]) -> list[str]:
     return sorted({p for p in (changed + "\0" + new).split("\0") if p} & set(paths))
 
 
+uncommitted = _uncommitted
+
+
 def _write_atomic(path: Path, text: str) -> None:
     """Write via a temp file and os.replace, so a failure never leaves a truncated file."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -313,35 +323,61 @@ def _journal_path(project: Project) -> Path:
     return p if p.is_absolute() else project.root / p
 
 
-def journal_read(project: Project) -> list[str]:
+TOMBSTONE = "-"  # journal hash of a path demon is deleting
+
+
+def journal_read(project: Project) -> dict[str, str]:
+    """The pending journal: path -> sha256 of the bytes demon wrote there (TOMBSTONE for
+    a deletion; "" for a line without a hash, which then matches nothing)."""
     p = _journal_path(project)
     if not p.is_file():
-        return []
-    return [ln for ln in p.read_text(encoding="utf-8").splitlines() if ln]
+        return {}
+    out: dict[str, str] = {}
+    for ln in p.read_text(encoding="utf-8").splitlines():
+        if ln:
+            path, _, digest = ln.partition("\t")
+            out[path] = digest
+    return out
 
 
-def _journal_write(project: Project, paths) -> None:
-    if paths:
-        _write_atomic(_journal_path(project), "".join(f"{x}\n" for x in sorted(set(paths))))
+def _journal_write(project: Project, entries: dict[str, str]) -> None:
+    if entries:
+        _write_atomic(_journal_path(project),
+                      "".join(f"{k}\t{entries[k]}\n" for k in sorted(entries)))
     else:
         _journal_path(project).unlink(missing_ok=True)
 
 
-def journal_add(project: Project, paths) -> list[str]:
-    """List paths demon is about to write, so a later sync commits them even if this run
-    dies first. Returns the paths that were not already listed."""
+def journal_add(project: Project, entries: dict[str, str]) -> dict[str, str]:
+    """Record paths demon is about to write (path -> sha256 of the new bytes, or
+    TOMBSTONE for a deletion), so a later sync commits them even if this run dies first.
+    Returns the journal as it was before, for `journal_restore`."""
     old = journal_read(project)
-    added = sorted(set(paths) - set(old))
-    if added:
-        _journal_write(project, [*old, *added])
-    return added
+    new = {**old, **entries}
+    if new != old:
+        _journal_write(project, new)
+    return old
 
 
-def journal_discard(project: Project, paths=None) -> None:
-    """Drop `paths` from the journal (all of them when None)."""
-    drop = None if paths is None else set(paths)
-    _journal_write(project, [] if drop is None else
-                   [x for x in journal_read(project) if x not in drop])
+def journal_restore(project: Project, entries: dict[str, str]) -> None:
+    _journal_write(project, entries)
+
+
+def journal_discard(project: Project) -> None:
+    _journal_write(project, {})
+
+
+def _journal_matches(project: Project, rel: str, digest: str) -> bool:
+    """The path still holds exactly what demon wrote there (or is still gone)."""
+    disk = _read(project, rel)
+    if digest == TOMBSTONE:
+        return disk is None
+    return disk is not None and _sha(disk) == digest
+
+
+def disk_hash(project: Project, rel: str) -> str:
+    disk = _read(project, rel)
+    return TOMBSTONE if disk is None else _sha(disk)
 
 
 def apply(project: Project, plan: SyncPlan, commit: bool = True,
@@ -350,20 +386,28 @@ def apply(project: Project, plan: SyncPlan, commit: bool = True,
     anything is touched the paths are listed in the pending journal
     (`<git-dir>/demon-sync-pending`). The commit takes this run's paths, `also` (paths the
     caller just wrote, e.g. `.demon/mcp.yaml`) and whatever a failed earlier run left in
-    the journal — nothing else, so unrelated work in progress is never swept in. The
+    the journal and is still byte-identical to what it wrote — nothing else, so unrelated work in progress is never swept in. The
     journal is cleared after the commit (at once with commit=False). Reinstalls the git
     hook. Returns the commit hash, or None when nothing was committed."""
     from maxwells_demon.scaffold import install_git_hook
 
-    leftover = journal_read(project)
+    journal = journal_read(project)
+    # A leftover path counts as demon's only while it still holds what demon wrote;
+    # anything else there is the user's work and blocks a committing sync.
+    leftover = {p for p, d in journal.items() if _journal_matches(project, p, d)}
+    foreign = sorted(set(journal) - leftover)
     changed = sorted(plan.write) + plan.delete
-    exempt = set(leftover) | set(also)  # demon's own unfinished writes, not user edits
-    if commit and changed and (dirty := [p for p in _dirty(project, changed)
-                                         if p not in exempt]):
-        raise SyncError("uncommitted changes in files sync would rewrite: "
-                        + ", ".join(dirty) + " (commit or discard them, or use --no-commit)",
-                        dirty[0])
-    journal_add(project, [*changed, *also])
+    exempt = leftover | set(also)
+    if commit and (changed or foreign):
+        dirty = sorted({p for p in _dirty(project, changed) if p not in exempt}
+                       | set(_uncommitted(project, foreign) if foreign else []))
+        if dirty:
+            raise SyncError("uncommitted changes in files sync would rewrite: "
+                            + ", ".join(dirty)
+                            + " (commit or discard them, or use --no-commit)", dirty[0])
+    journal_add(project, {**{p: disk_hash(project, p) for p in also},
+                          **{p: _sha(t.encode("utf-8")) for p, t in plan.write.items()},
+                          **{p: TOMBSTONE for p in plan.delete}})
     for rel in sorted(plan.write):
         if rel != GENERATED:
             _write_atomic(_path(project, rel), plan.write[rel])

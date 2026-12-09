@@ -264,6 +264,31 @@ def test_review_level_and_reviewed_commit(project):
     assert claim_approved(project, "C-0001")
 
 
+def _reviewed_claim(project):
+    _study(project)
+    _claim(project, "measured", source={"study": "S-001"})
+    _commit_all(project)
+    _pass_review(project, "C-0001", "L1")
+
+
+def test_approval_trailer_on_a_tree_changing_commit_does_not_count(project):
+    _reviewed_claim(project)
+    (project.root / "notes.txt").write_text("forged\n", encoding="utf-8")
+    gitutil.commit(project.root, [project.root / "notes.txt"], "work",
+                   {"Demon-Approved": "C-0001"})
+    assert not claim_approved(project, "C-0001")
+    _approval_commit(project, "C-0001")  # empty, as demon approve makes it
+    assert claim_approved(project, "C-0001")
+
+
+def test_signed_approvals_required(project):
+    _reviewed_claim(project)
+    _approval_commit(project, "C-0001")  # unsigned
+    assert claim_approved(project, "C-0001")
+    project.config.require_signed_approvals = True
+    assert not claim_approved(project, "C-0001")
+
+
 def test_approval_before_change_does_not_count(project):
     _study(project)
     c = _claim(project, "measured", source={"study": "S-001"})

@@ -43,6 +43,15 @@ def test_skills_line_optional():
     assert ".claude/skills/<name>/SKILL.md — skill-0, skill-1" in render_block(NAMES, ".claude/skills")
 
 
+def test_block_rules():
+    block = render_block([], None)
+    rules = [ln for ln in block.splitlines() if ln.startswith("- ")]
+    assert "setup: pending" in rules[0] and "yourself" in rules[0]
+    assert "Demon-Role: pi" in block
+    assert ".claude/agents" in block and ".claude/skills" in block
+    assert "(`.claude/`," not in block
+
+
 def test_block_names_required_commands():
     block = render_block([], None)
     for s in ("demon lock", "demon run", "demon approve", "demon check --fast", "demon save",

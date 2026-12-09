@@ -36,7 +36,7 @@ def test_agent_file_front_matter():
     text = r.files[".claude/agents/reviewer.md"]
     assert text.startswith("---\n")
     assert "model: opus\n" in text
-    assert "tools: Read, Grep, Glob, Bash\n" in text
+    assert "tools: Read, Grep, Glob, Bash, Skill\n" in text
     assert "name: reviewer\n" in text
     assert 'description: "Reviews: a study."\n' in text
     assert r.skills_dir == ".claude/skills"
@@ -195,3 +195,19 @@ def test_merges_keep_non_ascii_verbatim():
     existing = '{"note": "Schrödinger — π"}'
     assert "Schrödinger — π" in claude.merge_settings(existing)
     assert "Schrödinger — π" in claude.merge_mcp_json(existing, _mcp(), [])
+
+
+def test_every_agent_may_use_skills():
+    """Claude Code docs: a `tools` allowlist without `Skill` blocks skill invocation."""
+    for caps in (("read",), ("literature-search",), ()):
+        r = _render("claude-code", {"r": _agent(caps=caps)}, mcp=_mcp())
+        line = next(ln for ln in r.files[".claude/agents/r.md"].splitlines()
+                    if ln.startswith("tools:"))
+        assert line.split(": ", 1)[1].split(", ")[-1] == "Skill"
+
+
+def test_footer_points_at_skills_dir():
+    text = _render("claude-code", {"reviewer": _agent()}).files[".claude/agents/reviewer.md"]
+    assert "\nSkills: .claude/skills/<name>/SKILL.md\n" in text
+    g = _render("generic", {"reviewer": _agent()}).files[".agents/skills/role-reviewer/SKILL.md"]
+    assert "\nSkills: .agents/skills/<name>/SKILL.md\n" in g

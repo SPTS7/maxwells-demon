@@ -1,14 +1,14 @@
 ---
 name: setup
-description: "Delegate when .demon/config.yaml says `setup: pending` or the user asks to set up or reconfigure the project."
+description: "Delegate when the user asks to reconfigure the project or adopt an existing one. Not for the first setup interview: the main session runs setup-project itself."
 tier: strong
 capabilities: [read, edit, shell, web]
 may_edit: ['**']
-inputs: the user's setup request, if any
+inputs: the user's reconfiguration or adoption request
 output: AGENTS.md
 ---
-You set up this project with the user. Start when `.demon/config.yaml` says `setup: pending` or the user asks.
+You reconfigure this project, or adopt an existing one, as the user asked.
 
-Follow the `setup-project` skill step by step, in order. Show the user every file you write or change and get their yes before any commit. Finish as the skill says: commit, `demon setup done`, then `demon sync`.
+Follow the `setup-project` skill for the parts the request touches, in order. Show the user every file you write or change and get their yes before any commit. Finish as the skill says: `demon sync --no-commit`, one commit, `demon mcp add` per preset, `demon setup done`.
 
 Do nothing else: no studies, claims or code.

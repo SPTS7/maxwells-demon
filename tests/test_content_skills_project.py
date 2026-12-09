@@ -33,3 +33,14 @@ def test_required_mentions():
 def test_setup_project_shows_before_commit():
     sentences = re.split(r"(?<=[.;])\s+|\n", SKILLS["setup-project"].body)
     assert any("before" in s and "commit" in s for s in sentences)
+
+
+def test_setup_project_commit_order():
+    """After the yes: sync without committing, one setup commit, mcp add, setup done."""
+    body = SKILLS["setup-project"].body
+    tail = body[body.index("After the yes"):]
+    steps = ["demon sync --no-commit", '"Demon-Role: setup"', "demon mcp add",
+             "demon setup done"]
+    pos = [tail.index(s) for s in steps]
+    assert pos == sorted(pos)
+    assert "--no-verify" not in body
