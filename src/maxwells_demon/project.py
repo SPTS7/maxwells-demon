@@ -12,6 +12,8 @@ class Project:
     def __init__(self, root: Path, config: DemonConfig):
         self.root = root
         self.config = config
+        # Set by init_project when the pre-commit hook could not be installed.
+        self.hook_warning: str | None = None
 
     @classmethod
     def find(cls, start: Path) -> "Project":

@@ -165,3 +165,47 @@ def test_cli_init_error_exit_1(project, monkeypatch):
     r = CliRunner().invoke(app, ["init", "proj"])
     assert r.exit_code == 1
     assert "error:" in r.output
+
+
+def test_hook_is_silent_noop_outside_demon_project(tmp_path):
+    from maxwells_demon.scaffold import HOOK
+    root, hooks = _repo_with_hook(tmp_path, HOOK)
+    env = dict(os.environ)
+    env["PATH"] = f"{_stub_demon(tmp_path, 1)}{os.pathsep}{env['PATH']}"
+    r = subprocess.run([str(hooks / "pre-commit")], cwd=root, env=env,
+                       capture_output=True, text=True)
+    assert r.returncode == 0
+    assert r.stdout == "" and r.stderr == ""
+    assert not (tmp_path / "calls").exists()
+
+
+def test_hook_uses_parameter_expansion_not_dirname():
+    from maxwells_demon.scaffold import HOOK
+    assert "${0%/*}" in HOOK and "dirname" not in HOOK
+
+
+def _global_hooks_path(tmp_path, monkeypatch):
+    shared = tmp_path / "shared-hooks"
+    shared.mkdir()
+    cfg = tmp_path / "gitconfig"
+    cfg.write_text(f"[core]\n\thooksPath = {shared}\n")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(cfg))
+    return shared
+
+
+def test_install_refuses_hooks_dir_outside_git_dir(project, tmp_path, monkeypatch):
+    shared = _global_hooks_path(tmp_path, monkeypatch)
+    assert install_git_hook(project) is False
+    assert list(shared.iterdir()) == []
+
+
+def test_cli_init_warns_when_hook_not_installed(tmp_path, monkeypatch):
+    shared = _global_hooks_path(tmp_path, monkeypatch)
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    r = CliRunner().invoke(app, ["init", "proj"])
+    assert r.exit_code == 0, r.output
+    assert "warning: pre-commit hook not installed (" in r.output
+    assert list(shared.iterdir()) == []
+    assert (work / "proj" / ".demon" / "config.yaml").is_file()

@@ -17,10 +17,13 @@ GITATTRIBUTES = "* text=auto eol=lf\n"
 HOOK_MARKER = "# maxwells-demon pre-commit hook"
 HOOK = f"""#!/bin/sh
 {HOOK_MARKER}
-hook_dir=$(dirname "$0")
+hook_dir=${{0%/*}}
 if [ -x "$hook_dir/pre-commit.local" ]; then
     "$hook_dir/pre-commit.local" "$@" || exit $?
 fi
+# git runs hooks from the work-tree root; $PWD is the fallback if git is not on PATH
+top=$(git rev-parse --show-toplevel 2>/dev/null) || top=$PWD
+[ -f "$top/.demon/config.yaml" ] || exit 0
 if ! command -v demon >/dev/null 2>&1; then
     echo "warning: demon not found on PATH; skipping demon check (CI is the backstop)" >&2
     exit 0
@@ -44,23 +47,36 @@ def _write(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8", newline="\n")
 
 
-def install_git_hook(project: Project) -> bool:
-    """Install the pre-commit hook. An existing foreign hook is kept as pre-commit.local
-    and run first. Idempotent. Returns False (touching nothing) if a foreign hook exists
-    and pre-commit.local is already taken."""
-    hooks = Path(gitutil.git(project.root, "rev-parse", "--git-path", "hooks"))
-    if not hooks.is_absolute():
-        hooks = project.root / hooks
+def _abs(project: Project, p: str) -> Path:
+    path = Path(p)
+    return (path if path.is_absolute() else project.root / path).resolve()
+
+
+def _install_git_hook(project: Project) -> str | None:
+    """Install the hook; return None on success, else why nothing was installed."""
+    hooks = _abs(project, gitutil.git(project.root, "rev-parse", "--git-path", "hooks"))
+    git_dir = _abs(project, gitutil.git(project.root, "rev-parse", "--git-common-dir"))
+    if not hooks.is_relative_to(git_dir):
+        # core.hooksPath points elsewhere (often a global dir shared by every repo).
+        return f"hooks directory {hooks} is outside this repository's git directory"
     hooks.mkdir(parents=True, exist_ok=True)
     hook, local = hooks / "pre-commit", hooks / "pre-commit.local"
     if hook.exists():
         if HOOK_MARKER not in hook.read_text(encoding="utf-8", errors="replace"):
             if local.exists():
-                return False
+                return f"a foreign pre-commit hook exists and {local} is already taken"
             hook.rename(local)
     _write(hook, HOOK)
     hook.chmod(hook.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-    return True
+    return None
+
+
+def install_git_hook(project: Project) -> bool:
+    """Install the pre-commit hook. An existing foreign hook is kept as pre-commit.local
+    and run first. Idempotent. Returns False (touching nothing) if a foreign hook exists
+    and pre-commit.local is already taken, or if the hooks directory lies outside the
+    repository's git directory (a shared core.hooksPath)."""
+    return _install_git_hook(project) is None
 
 
 def init_project(path: Path, name: str) -> Project:
@@ -90,5 +106,5 @@ def init_project(path: Path, name: str) -> Project:
     gitutil.commit(root, created, "chore: demon init", {"Demon-Init": __version__},
                    verify=False)  # the scaffold must not trip a pre-existing user hook
     project = Project(root.resolve(), config)
-    install_git_hook(project)
+    project.hook_warning = _install_git_hook(project)
     return project

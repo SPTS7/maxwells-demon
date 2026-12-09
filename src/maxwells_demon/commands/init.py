@@ -15,3 +15,5 @@ def register(app: typer.Typer) -> None:
             typer.echo(f"error: {e}", err=True)
             raise typer.Exit(1)
         typer.echo(f"Initialised demon project at {proj.root}")
+        if proj.hook_warning:
+            typer.echo(f"warning: pre-commit hook not installed ({proj.hook_warning})", err=True)
