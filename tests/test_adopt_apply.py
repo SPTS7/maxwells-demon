@@ -344,15 +344,64 @@ def test_second_apply_refused(applied):
     assert gitutil.head(messy.root) == sha
 
 
-def test_new_ignored_files_fail_and_are_removed(messy):
+def test_ignored_sync_folder_with_user_file_blocks(messy):
     proj = ready(messy, extra={".gitignore": "__pycache__/\n*.pyc\n.venv/\n.claude/skills/\n"})
-    assert ap.plan(proj).blocked == []
+    mine = messy.root / ".claude" / "skills" / "mine" / "SKILL.md"
+    mine.parent.mkdir(parents=True)
+    mine.write_bytes(b"my own skill\n")
     head = gitutil.head(messy.root)
-    before = _files(messy.root)
-    with pytest.raises(AdoptError, match="apply failed, nothing changed: .*ignored"):
+    blocked = ap.plan(proj).blocked
+    assert any("ignored" in b and ".claude/skills/" in b for b in blocked), blocked
+    with pytest.raises(AdoptError, match="refused"):
+        ap.apply(proj)
+    assert gitutil.head(messy.root) == head
+    assert mine.read_bytes() == b"my own skill\n"
+    assert sorted(p.name for p in mine.parent.parent.iterdir()) == ["mine"]
+
+
+def test_ignored_runs_folder_blocks(messy):
+    proj = ready(messy, extra={".gitignore": "__pycache__/\n*.pyc\n.venv/\nstudies/*/runs/\n"})
+    blocked = ap.plan(proj).blocked
+    assert any("ignored" in b and "studies/S-001-decay/runs/.gitkeep" in b for b in blocked), \
+        blocked
+
+
+def _disk(root):
+    """Every file under root except .git, with its bytes: tracked, untracked and ignored."""
+    return {p.relative_to(root).as_posix(): p.read_bytes() for p in sorted(root.rglob("*"))
+            if p.is_file() and ".git" not in p.relative_to(root).parts[:1]}
+
+
+def test_late_failure_restores_every_byte(messy, monkeypatch):
+    from maxwells_demon import index
+    proj = ready(messy)
+    (messy.root / ".venv").mkdir()
+    (messy.root / ".venv" / "keep.txt").write_bytes(b"ignored, mine\n")
+    head = gitutil.head(messy.root)
+    before = _disk(messy.root)
+    dirs_before = sorted(p.relative_to(messy.root).as_posix() for p in messy.root.rglob("*")
+                         if p.is_dir() and ".git" not in p.relative_to(messy.root).parts[:1])
+
+    def boom(project):
+        raise OSError("disk full (simulated)")
+
+    monkeypatch.setattr(index, "write_archive_index", boom)
+    with pytest.raises(AdoptError, match="apply failed, nothing changed in the tree: .*disk full"):
         ap.apply(proj)
     assert gitutil.head(messy.root) == head
     assert gitutil.porcelain_paths(messy.root) == []
-    assert _files(messy.root) == before
-    assert not (messy.root / ".claude" / "skills").exists()
-    assert not (messy.root / "claims").exists()
+    assert _disk(messy.root) == before
+    assert sorted(p.relative_to(messy.root).as_posix() for p in messy.root.rglob("*")
+                  if p.is_dir() and ".git" not in p.relative_to(messy.root).parts[:1]) \
+        == dirs_before
+
+
+def test_plan_reports_git_errors_as_blockers(messy, monkeypatch):
+    from maxwells_demon.adopt import provenance
+    proj = ready(messy)
+
+    def broken(*a, **k):
+        raise gitutil.GitError("git blame failed: simulated")
+
+    monkeypatch.setattr(provenance, "original_commit", broken)
+    assert any("simulated" in b for b in ap.plan(proj).blocked)
