@@ -83,13 +83,15 @@ PLAN3_SKILLS = {
 PLAN2_SKILLS = {"find-papers", "summarize-paper", "literature-review", "cite-check"}
 PHYSICS_PRACTICE_SKILLS = {"validate-code", "discrepancy", "derive"}
 PAPER_SKILLS = {"figure-style"}  # Plan 4 Task 9 folds this into the exact set
+SELF_USE_SKILLS = {"using-demon"}  # Plan 4 Task 9: add to the exact set
 
 
 def test_all_skills_and_six_roles_shipped():
     assert sorted(load_agents()) == sorted(
         ["setup", "researcher", "reviewer", "writer", "librarian", "clerk"])
     # Plan 4 Task 9 restores the exact set and count.
-    assert set(load_skills()) >= PLAN3_SKILLS | PLAN2_SKILLS | PHYSICS_PRACTICE_SKILLS | PAPER_SKILLS
+    assert set(load_skills()) >= (PLAN3_SKILLS | PLAN2_SKILLS | PHYSICS_PRACTICE_SKILLS
+                                  | PAPER_SKILLS | SELF_USE_SKILLS)
     assert len(load_skills()) >= 25
 
 
