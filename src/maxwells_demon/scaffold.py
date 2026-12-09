@@ -3,7 +3,7 @@ import stat
 import subprocess
 from pathlib import Path
 
-from maxwells_demon import __version__, gitutil, state, sync
+from maxwells_demon import __version__, gitutil, migrations, state, sync
 from maxwells_demon.managed import render_block
 from maxwells_demon.resources import data_dir
 from maxwells_demon.frontmatter import write_yaml
@@ -150,7 +150,7 @@ def template_files(name: str) -> dict[str, str]:
 
 def new_config() -> DemonConfig:
     """The config a new project gets."""
-    return DemonConfig(toolkit_version=__version__)
+    return DemonConfig(toolkit_version=__version__, layout=migrations.latest())
 
 
 def _scaffold(root: Path, name: str) -> Project:
