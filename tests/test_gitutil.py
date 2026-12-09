@@ -33,6 +33,8 @@ def test_commit_with_repeated_trailer(project):
     assert msg.count("Demon-Lock:") == 2
     with pytest.raises(GitError):
         gitutil.commit(root, [], "m", {"Demon-Lock": ["ok", "bad\nEvil: x"]}, allow_empty=True)
+    with pytest.raises(GitError):
+        gitutil.commit(root, [], "m", {"Demon-Lock": []}, allow_empty=True)
 
 
 def test_is_ancestor_order(project):

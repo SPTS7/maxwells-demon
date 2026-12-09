@@ -7,7 +7,8 @@ from ruamel.yaml import YAML
 from maxwells_demon import new
 from maxwells_demon.adopt import (ADOPT_DIR, BRANCH, PLAN_BATCH, AdoptError, load_adopt_state,
                                   load_mapping, save_adopt_state)
-from maxwells_demon.model.adopt import (SLUG, AdoptState, Entry, Mapping, Part, SectionRule)
+from maxwells_demon.model.adopt import (SLUG, AdoptState, Entry, Mapping, Part, SectionRule,
+                                        StudyDecl)
 from maxwells_demon.model.config import DemonConfig
 from maxwells_demon.model.study import StudyMeta
 from maxwells_demon.scaffold import new_config, template_files
@@ -278,3 +279,66 @@ def test_messy_repo_shape(messy):
         if path:
             text = (root / path).read_text(encoding="utf-8")
             assert "[@" not in text and "[C-" not in text, path
+
+
+def test_from_alias_only():
+    with pytest.raises(ValidationError, match="from"):
+        Entry(from_="a.md", action="archive", reason="old")
+
+
+@pytest.mark.parametrize("kw,needs", [
+    ({"kind": "claim", "alias": " ", "statement": "s"}, "claim needs alias"),
+    ({"kind": "claim", "alias": "4.1", "statement": ""}, "claim needs statement"),
+    ({"kind": "prereg", "study": "  "}, "prereg needs study"),
+    ({"kind": "note", "to": " "}, "note needs to"),
+])
+def test_blank_required_part_strings_are_missing(kw, needs):
+    with pytest.raises(ValidationError, match=needs):
+        Part(lines=(1, 2), **kw)
+
+
+def test_blank_entry_strings_are_missing():
+    with pytest.raises(ValidationError, match="move needs to"):
+        Entry(**_entry(action="move", to="  "))
+    with pytest.raises(ValidationError, match="from"):
+        Entry(**_entry(**{"from": " "}))
+
+
+def test_strict_types():
+    for bad in ["yes", 1, "true"]:
+        with pytest.raises(ValidationError):
+            Part(kind="amendment", lines=(1, 2), study="S-001", results_seen=bad)
+        with pytest.raises(ValidationError):
+            Entry(**_entry(action="move", to="a/", results_seen=bad))
+    for bad in [(True, 2), ("1", 2), (1.0, 2)]:
+        with pytest.raises(ValidationError):
+            Part(kind="note", lines=bad, to="a.md")
+    assert Part(kind="note", lines=[1, 2], to="a.md").lines == (1, 2)
+
+
+def test_section_rule_unknown_group_rejected():
+    with pytest.raises(ValidationError, match="label"):
+        SectionRule(kind="log", heading=r"^## (?P<date>\S+) (?P<label>.+)")
+    with pytest.raises(ValidationError, match="alias"):
+        SectionRule(kind="decision", heading=r"^## (?P<title>.+) (?P<alias>\d+)")
+
+
+def test_month_and_slug_formats():
+    for bad in ["2025-00", "2025-13", "2025-1"]:
+        with pytest.raises(ValidationError, match="month"):
+            Part(kind="log", lines=(1, 2), month=bad)
+    Part(kind="log", lines=(1, 2), month="2025-12")
+    with pytest.raises(ValidationError, match="slug"):
+        Part(kind="decision", lines=(1, 2), slug="ok\n")
+    with pytest.raises(ValidationError):
+        StudyDecl(id="S-001", slug="ok\n", question="Q-01", why="w")
+
+
+@pytest.mark.parametrize("path", ["/abs/a.md", "C:/x/a.md", "c:a.md", "docs\\a.md"])
+def test_paths_must_be_relative_posix(path):
+    with pytest.raises(ValidationError):
+        Entry(**_entry(**{"from": path}))
+    with pytest.raises(ValidationError):
+        Entry(**_entry(action="move", to=path))
+    with pytest.raises(ValidationError):
+        Part(kind="note", lines=(1, 2), to=path)
