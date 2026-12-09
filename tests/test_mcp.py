@@ -1,7 +1,7 @@
 import pytest
 from typer.testing import CliRunner
 
-from maxwells_demon import mcp, resources
+from maxwells_demon import gitutil, mcp, resources
 from maxwells_demon.checks import run_checks
 from maxwells_demon.cli import app
 from maxwells_demon.model.mcp import McpServer, load_mcp
@@ -74,7 +74,7 @@ def test_cli_add_custom_and_list(project, monkeypatch):
     r = CliRunner().invoke(app, ["mcp", "add", "x", "--command", "uvx x",
                                  "--capability", "literature-search:a,b", "--env", "KEY"])
     assert r.exit_code == 0, r.output
-    assert "added x; run demon sync" in r.output
+    assert "added x" in r.output and "synced" in r.output
     assert load_mcp(project).servers[0].capabilities == {"literature-search": ["a", "b"]}
     r = CliRunner().invoke(app, ["mcp", "list"])
     assert "x" in r.output and "literature-search" in r.output
@@ -86,6 +86,57 @@ def test_cli_add_preset(project, monkeypatch):
     r = CliRunner().invoke(app, ["mcp", "add", name])
     assert r.exit_code == 0, r.output
     assert [s.name for s in load_mcp(project).servers] == [name]
+
+
+def test_cli_preset_with_env_refused(project, monkeypatch):
+    monkeypatch.chdir(project.root)
+    r = CliRunner().invoke(app, ["mcp", "add", "zotero", "--env", "ZOTERO_LOCAL"])
+    assert r.exit_code == 1
+    assert "--env" in r.output and "preset" in r.output
+    assert not (project.root / ".demon" / "mcp.yaml").exists()
+
+
+def test_cli_preset_env_hint(project, monkeypatch):
+    monkeypatch.chdir(project.root)
+    r = CliRunner().invoke(app, ["mcp", "add", "zotero"])
+    assert r.exit_code == 0, r.output
+    assert "ZOTERO_LOCAL" in r.output and "set" in r.output
+    assert "ZOTERO_LOCAL=true" in r.output
+
+
+def test_cli_add_commits_declaration_with_sync(project, monkeypatch):
+    monkeypatch.chdir(project.root)
+    r = CliRunner().invoke(app, ["mcp", "add", "arxiv"])
+    assert r.exit_code == 0, r.output
+    body = gitutil.git(project.root, "log", "-1", "--format=%B")
+    assert "Demon-Sync:" in body
+    changed = gitutil.git(project.root, "show", "--name-only", "--format=", "HEAD").split()
+    assert ".demon/mcp.yaml" in changed and ".mcp.json" in changed
+    assert gitutil.is_clean(project.root)
+
+
+def test_cli_add_sync_error_keeps_declaration(project, monkeypatch):
+    monkeypatch.chdir(project.root)
+    (project.root / ".mcp.json").write_text("{not json", encoding="utf-8")
+    head = gitutil.head(project.root)
+    r = CliRunner().invoke(app, ["mcp", "add", "arxiv"])
+    assert r.exit_code == 1
+    assert ".mcp.json" in r.output and "run demon sync" in r.output
+    assert [s.name for s in load_mcp(project).servers] == ["arxiv"]
+    assert gitutil.head(project.root) == head
+
+
+@pytest.mark.parametrize("os_name,cmd,argv", [
+    ("posix", "run 'a b' --x", ["run", "a b", "--x"]),
+    ("nt", r'"C:\Program Files\srv.exe" --x', [r"C:\Program Files\srv.exe", "--x"]),
+])
+def test_cli_command_split_per_platform(project, monkeypatch, os_name, cmd, argv):
+    from types import SimpleNamespace
+
+    from maxwells_demon.commands import mcp as mcp_cmd
+    monkeypatch.chdir(project.root)
+    monkeypatch.setattr(mcp_cmd, "os", SimpleNamespace(name=os_name))
+    assert mcp_cmd.split_command(cmd) == argv
 
 
 def test_parse_capability_with_and_without_tools():

@@ -311,11 +311,13 @@ def _remove(path: Path, root: Path) -> None:
         parent.rmdir()
 
 
-def apply(project: Project, plan: SyncPlan, commit: bool = True) -> str | None:
+def apply(project: Project, plan: SyncPlan, commit: bool = True,
+          also: tuple[str, ...] = ()) -> str | None:
     """Write (atomically), delete, then record ownership in generated.json last, so a sync
     that fails partway is redone by the next one. Reinstalls the git hook and commits the
-    changed paths plus any managed path left uncommitted. Returns the commit hash, or None
-    when nothing was committed."""
+    changed paths, any managed path left uncommitted, and `also` (paths the caller just
+    wrote, e.g. `.demon/mcp.yaml`, exempt from the dirty check). Returns the commit hash,
+    or None when nothing was committed."""
     from maxwells_demon.scaffold import install_git_hook
 
     changed = sorted(plan.write) + plan.delete
@@ -333,7 +335,7 @@ def apply(project: Project, plan: SyncPlan, commit: bool = True) -> str | None:
     install_git_hook(project)
     if not commit:
         return None
-    pending = _uncommitted(project, sorted(set(changed) | set(plan.managed)))
+    pending = _uncommitted(project, sorted(set(changed) | set(plan.managed) | set(also)))
     if not pending:
         return None
     return gitutil.commit(project.root, [Path(p) for p in pending], "chore: demon sync",

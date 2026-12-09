@@ -1,4 +1,5 @@
 """The whole life cycle, end to end, through the CLI."""
+import json
 import sys
 
 from typer.testing import CliRunner
@@ -7,7 +8,8 @@ from maxwells_demon import gitutil
 from maxwells_demon.approve import approve
 from maxwells_demon.checks.claims import claim_approved
 from maxwells_demon.cli import app
-from maxwells_demon.frontmatter import read_md, write_md
+from maxwells_demon.frontmatter import read_md, read_yaml, write_md
+from maxwells_demon.lock import prereg_hash
 
 
 class FakeTTY:
@@ -41,11 +43,19 @@ def test_full_cycle(project, monkeypatch):
     _commit_all(project, "study: toy prereg")
     demon("lock", "S-001")
 
-    # confirmatory run
+    # a locked amendment before any result
+    amend = sdir / "amendments" / "A-01-2026-12-09.md"
+    amend.parent.mkdir(exist_ok=True)
+    amend.write_text("Read x to four digits.\n", encoding="utf-8", newline="\n")
+    demon("lock", "S-001", "--amendment", str(amend))
+
+    # confirmatory run: records the amendment it ran under
     toy = ("import os,pathlib; "
            "pathlib.Path(os.environ['DEMON_RUN_DIR'], 'x.txt').write_text('1.234')")
     demon("run", "S-001", "--", sys.executable, "-c", toy)
     run_id = next((sdir / "runs").glob("R-*")).name
+    run_meta = json.loads((sdir / "runs" / run_id / "metadata.json").read_text())
+    assert run_meta["amendments"] == [f"A-01:{prereg_hash(amend)}"]
 
     # claim backed by the run
     demon("new", "claim", "x equals 1.234")
@@ -75,6 +85,25 @@ def test_full_cycle(project, monkeypatch):
     _commit_all(project, "paper: demo")
     out = demon("check")
     assert "0 errors" in out
+
+    # close the study: verdict, review, close, human approval
+    (sdir / "verdict.md").write_text("# Verdict\n\nSupported: x = 1.234 as predicted.\n",
+                                     encoding="utf-8", newline="\n")
+    _commit_all(project, "study: toy verdict")
+    demon("study", "analysed", "S-001", "--verdict", "supported")
+    demon("new", "review", "S-001", "--level", "L1")
+    srv = next((sdir / "reviews").glob("RV-*-S-001.md"))
+    smeta, sbody = read_md(srv)
+    smeta["result"] = "passed"
+    write_md(srv, smeta, sbody)
+    _commit_all(project, "review: S-001 passed")
+    demon("study", "reviewed", "S-001")
+    assert "demon approve S-001" in demon("study", "close", "S-001")
+    approve(project, "S-001", stdin=FakeTTY(), input_fn=lambda _: "yes")
+    study = read_yaml(sdir / "study.yaml")
+    assert study["status"] == "closed" and study["verdict"] == "supported"
+    out = demon("check")
+    assert "0 errors" in out and "promotion" not in out
 
     # tampering with the locked prediction is caught
     prereg.write_text(prereg.read_text() + "\nx = 9.99 after all\n", encoding="utf-8", newline="\n")

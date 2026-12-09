@@ -1,12 +1,17 @@
+import os
 import shlex
 from pathlib import Path
 
 import typer
 from pydantic import ValidationError
 
-from maxwells_demon import mcp
+from maxwells_demon import mcp, sync
 from maxwells_demon.model.mcp import McpServer, load_mcp
 from maxwells_demon.project import Project
+from maxwells_demon.versioning import VersionError
+
+# Values a preset's README asks for (mcp.yaml keeps the names only).
+ENV_HINTS = {"ZOTERO_LOCAL": "true"}
 
 
 def _fail(msg: str) -> None:
@@ -16,6 +21,32 @@ def _fail(msg: str) -> None:
 
 def _caps(server: McpServer) -> str:
     return "; ".join(f"{c}:{','.join(t)}" if t else c for c, t in server.capabilities.items())
+
+
+def split_command(command: str) -> list[str]:
+    """Split a launch command as the user's shell would (Windows: keep backslashes)."""
+    if os.name != "nt":
+        return shlex.split(command, posix=True)
+    return [a[1:-1] if len(a) > 1 and a[0] == a[-1] == '"' else a
+            for a in shlex.split(command, posix=False)]
+
+
+def _sync(proj: Project) -> None:
+    """Run the sync and commit it together with the new declaration."""
+    try:
+        plan = sync.build_plan(proj)
+        for path, reason in plan.skipped:
+            typer.echo(f"skipped {path}: {reason}")
+        for note in plan.notes:
+            typer.echo(f"note: configure by hand: {note}")
+        h = sync.apply(proj, plan, also=(sync.MCP_YAML,))
+    except (sync.SyncError, VersionError) as e:
+        typer.echo(f"error: {e}", err=True)
+        typer.echo(f"the server stays declared in {sync.MCP_YAML}; fix the above, "
+                   "then run demon sync", err=True)
+        raise typer.Exit(1)
+    if h is not None:
+        typer.echo(f"synced ({h[:7]})")
 
 
 def register(app: typer.Typer) -> None:
@@ -31,23 +62,32 @@ def register(app: typer.Typer) -> None:
                                              help="<cap>[:tool,tool]; repeatable."),
         env: list[str] = typer.Option([], "--env", help="Env var NAME the server needs."),
     ) -> None:
-        """Add a preset, or a custom server."""
+        """Add a preset, or a custom server; then sync and commit."""
         if any("=" in e for e in env):
             _fail("--env takes a variable name, never a value")
+        preset = command is None and url is None and not capability
+        if preset and env:
+            _fail("--env is for a custom server (--command or --url with --capability); "
+                  "a preset declares its own env vars")
         proj = Project.find(Path.cwd())
         try:
-            if command is None and url is None and not capability:
+            if preset:
                 server = mcp.add_preset(proj, name)
             else:
                 server = McpServer(
                     name=name,
-                    command=shlex.split(command) if command is not None else None,
+                    command=split_command(command) if command is not None else None,
                     url=url, env=env,
                     capabilities=dict(mcp.parse_capability(c) for c in capability))
                 mcp.add_server(proj, server)
         except (mcp.McpError, ValidationError, ValueError) as e:
             _fail(" ".join(str(e).split()))
-        typer.echo(f"added {server.name}; run demon sync")
+        typer.echo(f"added {server.name}")
+        for var in server.env:
+            value = f"={ENV_HINTS[var]}" if var in ENV_HINTS else ""
+            typer.echo(f"you must set {var}{value} in the environment the agent starts from "
+                       "(demon stores only its name)")
+        _sync(proj)
 
     @group.command("list")
     def list_() -> None:
