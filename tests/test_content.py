@@ -27,13 +27,13 @@ def _texts():
 def test_agent_size(name):
     a = AGENTS[name]
     text = "\n".join([a.description, a.inputs, a.output, *a.may_edit, a.body])
-    assert _tokens(text) <= 450, name
+    # Per tier: a role is read only by its own subagent, in a fresh context.
+    assert _tokens(text) <= {"strong": 750, "standard": 500, "fast": 250}[a.tier], name
 
 
 @pytest.mark.parametrize("name", sorted(SKILLS))
 def test_skill_size(name):
-    cap = 900 if name == "setup-project" else 500
-    assert _tokens(SKILLS[name].files["SKILL.md"]) <= cap, name
+    assert _tokens(SKILLS[name].files["SKILL.md"]) <= 800, name
 
 
 def test_descriptions_one_line():

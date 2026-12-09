@@ -5,7 +5,7 @@ needs:
   paper-fulltext: "pdftotext on literature/refs/<key>.pdf"
 ---
 1. `demon refs show <key>`: if it has a summary, update that file; start no other. A key not in the record: `find-papers` first.
-2. Text: `pdftotext -layout literature/refs/<key>.pdf -` (`-f`/`-l` for a page range once the map exists). No `pdftotext`: tell the user to install poppler-utils, stop. No PDF: a `paper-fulltext` server if configured, else the abstract only. Empty text (a scanned PDF): say so, fall back to the abstract only.
+2. Text: `pdftotext -layout literature/refs/<key>.pdf -` (`-f`/`-l` for a page range once the map exists). No `pdftotext`: return under `Ask:` that poppler-utils must be installed, stop. No PDF: a `paper-fulltext` server if configured, else the abstract only. Empty text (a scanned PDF): say so, fall back to the abstract only.
 3. `demon new summary <key> --type <type>` (`--abstract-only` if only the abstract was read). Type: `empirical`, `review`, `theory`, `numerical`, or `preprint` if not peer-reviewed.
 4. Fill the sections. Method by type (empirical: design, sample, measures; review: search, selection; theory: approach, assumptions; numerical: model, algorithm, sizes). Findings: the paper's own numbers, each with page, equation or table. Also definitions and conventions (symbols, signs, units, normalisations), key equations by number, parameter regimes, a map of the full text (section to page), limitations (the authors' and the obvious, or none stated).
 5. Upgrading from the abstract: fill the remaining sections, set `read: full-text`.
