@@ -135,8 +135,8 @@ def verify(root: Path, commit: str, path: str, text: str) -> str | None:
     data = gitutil.show_bytes(root, commit, path)
     if data is None:
         return f"{path} does not exist at commit {commit[:12]}, so it does not contain the text"
-    file_text = data.decode("utf-8", "replace").replace("\r\n", "\n")
-    want = text.replace("\r\n", "\n")
+    file_text = data.decode("utf-8", "replace").removeprefix("\ufeff").replace("\r\n", "\n")
+    want = text.removeprefix("\ufeff").replace("\r\n", "\n")
     if not want.strip() or not _contains_block(file_text, want):
         return f"{path} at commit {commit[:12]} does not contain the text"
     return None

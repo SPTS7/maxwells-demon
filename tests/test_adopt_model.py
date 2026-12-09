@@ -228,8 +228,9 @@ def test_old_study_yaml_and_config_load():
     assert DemonConfig(toolkit_version="0.1.0").layout == 0
     s = StudyMeta(id="S-001", slug="x", question="Q-01", status="on-hold",
                   imported={"path": "LEDGER.md", "commit": "abc",
-                            "amendments": {"A-01": "def"}})
-    assert s.imported.amendments == {"A-01": "def"}
+                            "amendments": {"A-01": {"commit": "def", "path": "A1.md"}}})
+    assert s.imported.amendments["A-01"].commit == "def"
+    assert s.imported.amendments["A-01"].path == "A1.md"
 
 
 def test_template_files_and_new_config(tmp_path, monkeypatch):
