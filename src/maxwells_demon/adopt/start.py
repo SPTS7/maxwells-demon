@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 from pathlib import Path
 
 from maxwells_demon import gitutil
-from maxwells_demon.adopt import ADOPT_DIR, BRANCH, MAPPING_FILE, STATE_FILE, AdoptError
+from maxwells_demon.adopt import (ADOPT_DIR, BRANCH, MAPPING_FILE, STATE_FILE, AdoptError,
+                                  save_adopt_state)
 from maxwells_demon.frontmatter import write_yaml
 from maxwells_demon.model.adopt import AdoptState
 from maxwells_demon.project import Project
@@ -18,7 +20,7 @@ MAPPING_TEMPLATE = """\
 # exact path wins, else the first whose glob matches. Check with: demon adopt status
 version: 1
 name: {name}
-status_map: {{}}          # old status label -> exact|measured|literature|open|refuted (unlisted -> open)
+status_map: {{}}          # old status label -> exact|measured|open|refuted (unlisted -> open)
 questions: []            # - {{id: Q-01, question: "...", status: open}}
 studies: []              # - {{id: S-001, slug: decay, question: Q-01, status: on-hold, why: "one line"}}
 batches: []
@@ -100,9 +102,8 @@ def start(path: Path) -> Project:
         config = new_config()
         (root / ADOPT_DIR).mkdir(parents=True)
         write_yaml(root / ".demon" / "config.yaml", config.model_dump())
-        write_yaml(root / STATE_FILE, AdoptState(base=base, branch=BRANCH,
-                                                 from_branch=from_branch).model_dump())
-        (root / MAPPING_FILE).write_text(MAPPING_TEMPLATE.format(name=root.resolve().name),
+        save_adopt_state(root, AdoptState(base=base, branch=BRANCH, from_branch=from_branch))
+        (root / MAPPING_FILE).write_text(MAPPING_TEMPLATE.format(name=json.dumps(root.resolve().name)),
                                          encoding="utf-8", newline="\n")
         gitutil.commit(root, [Path(".demon/config.yaml"), Path(STATE_FILE), Path(MAPPING_FILE)],
                        "adopt: start", {"Demon-Adopt": "start"}, verify=False)

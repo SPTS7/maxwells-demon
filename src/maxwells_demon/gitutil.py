@@ -129,10 +129,11 @@ def commit(
 def porcelain_paths(root: Path, *args: str) -> list[str]:
     """Paths `git status --porcelain -z -uall` reports. Parsed from unstripped NUL-separated
     output: gitutil.git() strips stdout, which eats the leading space of " M <path>"."""
-    proc = _run(root, "status", "--porcelain", "-z", "-uall", *args)
+    proc = subprocess.run(["git", "status", "--porcelain", "-z", "-uall", *args], cwd=root,
+                          capture_output=True)
     if proc.returncode != 0:
-        raise GitError(f"git status failed: {proc.stderr.strip()}")
-    fields = proc.stdout.split("\0")
+        raise GitError(f"git status failed: {proc.stderr.decode(errors='replace').strip()}")
+    fields = proc.stdout.decode("utf-8", errors="surrogateescape").split("\0")
     out: list[str] = []
     i = 0
     while i < len(fields):

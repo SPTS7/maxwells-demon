@@ -199,3 +199,31 @@ def test_drift_lists_deleted_and_odd_names(messy):
     (messy.root / "new é.txt").write_text("u\n")
     assert sorted(inv.drift(proj, state)) == [
         "docs/Notas de reunião/résumé final.md", "new é.txt"]
+
+
+@pytest.mark.parametrize("name", ["2024", "null", "#x", "[draft]", "a: b", "true", "it's \"q\""])
+def test_awkward_folder_names_round_trip(tmp_path, monkeypatch, name):
+    from messy_repo import build_messy_repo
+    for k, v in (("NAME", "Test"), ("EMAIL", "test@example.com")):
+        monkeypatch.setenv(f"GIT_AUTHOR_{k}", v)
+        monkeypatch.setenv(f"GIT_COMMITTER_{k}", v)
+    m = build_messy_repo(tmp_path / name)
+    proj = st.start(m.root)
+    assert load_mapping(proj).name == name
+
+
+def test_template_does_not_offer_literature():
+    assert "literature" not in st.MAPPING_TEMPLATE.splitlines()[4]
+
+
+def test_porcelain_paths_keeps_non_utf8_names(messy):
+    if not hasattr(__import__("os"), "fsencode"):
+        pytest.skip()
+    import os, sys
+    if sys.platform == "win32":
+        pytest.skip("non-UTF-8 names need a POSIX file system")
+    bad = os.fsencode(str(messy.root)) + b"/bad\xff.txt"
+    with open(bad, "wb") as f:
+        f.write(b"x")
+    paths = gitutil.porcelain_paths(messy.root)
+    assert paths == [os.fsdecode(b"bad\xff.txt")]
