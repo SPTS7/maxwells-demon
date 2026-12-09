@@ -42,3 +42,9 @@ def test_no_role_mentions_running_approve_itself():
             if "demon approve" in sentence:
                 low = sentence.lower()
                 assert "never" in low or "user" in low, f"{name}: {sentence}"
+
+
+def test_roles_that_run_demon_have_shell():
+    for name, a in AGENTS.items():
+        if "demon " in a.body:
+            assert "shell" in a.capabilities, name

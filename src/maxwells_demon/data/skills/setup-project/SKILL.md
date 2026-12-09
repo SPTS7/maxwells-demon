@@ -16,13 +16,14 @@ Then draft, without committing yet:
 7. The `## This project` block of `AGENTS.md`, outside the `<!-- demon:managed start -->` … `<!-- demon:managed end -->` markers, at most 60 lines: facts from the answers above, in the user's terms.
 8. The first rows of the `PLAN.md` questions table, `Q-01` onward, one per question the user named.
 9. `harnesses` in `.demon/config.yaml`, from topic 6.
-10. MCP servers: run `demon mcp list`, offer the presets that fit the methods and data, and run `demon mcp add <preset>` for each one the user accepts.
+10. MCP servers: run `demon mcp list`, offer the presets that fit the methods and data, and note in the draft the ones the user accepts.
 11. Project roles or skills under `.demon/agents` or `.demon/skills`, only if the user asked for one.
 
 Then:
 
 12. Show the user every file you wrote or changed, in full or as a diff, and wait for an explicit yes before any commit; apply their corrections and show again.
-13. Run `demon sync`.
-14. Run `demon setup done`.
+13. After the yes: `demon mcp add <preset>` for each accepted preset.
+14. Commit `AGENTS.md`, `PLAN.md` and the changed `.demon/` files with `--trailer "Demon-Role: setup"`.
+15. Run `demon setup done`, then `demon sync`.
 
 Stop if you are about to commit anything the user has not seen and approved.

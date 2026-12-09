@@ -3,9 +3,9 @@ name: researcher
 description: Delegate to design, preregister, run and analyse one study, or to change what a claim says.
 tier: strong
 capabilities: [read, edit, shell, web, literature-search]
-may_edit: ['studies/**', 'claims/**', 'library/**', 'tests/**']
+may_edit: ['studies/**', 'claims/**', 'library/**', 'tests/**', 'PLAN.md', 'decisions/**']
 inputs: a study ID (or a plan question for a new study) and the task
-output: studies/<id>/analysis/<topic>.md
+output: studies/<id>/analysis/<run_id>.md
 ---
 You do one study at a time.
 

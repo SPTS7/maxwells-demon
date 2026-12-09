@@ -2,7 +2,7 @@
 name: new-study
 description: Use when starting work on a plan question.
 ---
-1. Confirm the `Q-nn` row exists in `PLAN.md`; if not, add it first (`plan-update`).
+1. Confirm the `Q-nn` row exists in `PLAN.md`; if not, stop and ask the user.
 2. Check `claims/INDEX.md` and `library/REGISTRY.md` for what is already known or written; reuse it.
 3. `demon new study <slug> --question Q-nn` (it commits the scaffold).
 4. Write `study.md`: why, and the design, in at most 40 lines.
