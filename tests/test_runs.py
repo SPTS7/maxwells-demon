@@ -155,3 +155,46 @@ def test_cli(project, locked, counter, monkeypatch):
     assert r.exit_code == 0, r.output
     r = CliRunner().invoke(app, ["run", "S-009", "--", *CMD])
     assert r.exit_code == 1 and "error:" in r.output
+
+
+def test_other_study_never_hits_this_studys_cache(project, counter):
+    ids = []
+    for slug in ("one", "two"):
+        sdir = new_study(project, slug, "Q-01")
+        body = "\n".join(f"## {h}\n\nsame\n" for h in PREREG_HEADINGS)
+        (sdir / "prereg.md").write_text(body, encoding="utf-8", newline="\n")
+        gitutil.commit(project.root, [sdir], f"fill {slug}", {})
+    lock_study(project, "S-001")
+    first = run_study(project, "S-001", CMD)
+    lock_study(project, "S-002")
+    second = run_study(project, "S-002", CMD)
+    assert _count(counter) == 2
+    assert second.cache_hit_of is None and second.study == "S-002"
+    assert first.cache_key != second.cache_key
+
+
+def test_dirty_exploratory_never_uses_cache(project, study, counter):
+    script = project.root / "s.py"
+    script.write_text("import os,pathlib\npathlib.Path(os.environ['COUNTER']).open('a').write('x')\n")
+    cmd = [sys.executable, "s.py"]
+    run_study(project, "S-001", cmd, exploratory=True)
+    script.write_text("import os,pathlib\npathlib.Path(os.environ['COUNTER']).open('a').write('xy')\n")
+    meta = run_study(project, "S-001", cmd, exploratory=True)
+    assert _count(counter) == 3 and meta.cache_hit_of is None and meta.dirty
+    assert cache.lookup(project, meta.cache_key) is None
+
+
+def test_commit_failure_rolls_back(project, locked, counter):
+    hook = project.root / ".git" / "hooks" / "pre-commit"
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+    before = (locked / "study.yaml").read_bytes()
+    with pytest.raises(RunError):
+        run_study(project, "S-001", CMD)
+    assert (locked / "study.yaml").read_bytes() == before
+    assert [p for p in (locked / "runs").iterdir() if p.name.startswith("R-")] == []
+    assert not project.store_dir.exists() or list(project.store_dir.iterdir()) == []
+    assert gitutil.is_clean(project.root)
+    assert not (project.root / ".demon" / "cache" / "index.jsonl").exists()
+    hook.unlink()
+    assert run_study(project, "S-001", CMD).cache_hit_of is None

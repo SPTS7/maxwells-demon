@@ -81,16 +81,21 @@ def run_study(project: Project, study_id: str, command: list[str],
     params = read_yaml(params_path) if params_path.is_file() else {}
     seed = params.get("seed")
     code_commit = gitutil.head(root)
-    key = cache.cache_key(project, command, params, lock_hash)
+    env_digest = cache.env_hash(project)
+    key = cache.cache_key(project, command, params, lock_hash, study_id, env_digest)
     mode = "exploratory" if exploratory else "confirmatory"
     store = project.store_dir / key
     large = project.config.large_file_bytes
     started = _now()
 
-    hit = None if no_cache else cache.lookup(project, key)
+    # A dirty tree can't be keyed reliably (untracked files, binary edits): never
+    # look up or record; a false hit is worse than a rerun.
+    use_cache = not no_cache and not dirty
+    hit = cache.lookup(project, key) if use_cache else None
     # Defence in depth: provenance must match whatever the key says, and the
     # stored bytes must still be the ones that were recorded.
     if hit is not None and (hit.lock_hash != lock_hash or hit.mode != mode
+                            or hit.study != study_id
                             or _hash_outputs(store) != hit.outputs):
         hit = None
 
@@ -127,7 +132,7 @@ def run_study(project: Project, study_id: str, command: list[str],
     meta = RunMetadata(
         run_id=run_id, study=study_id, mode=mode, command=list(command), params=params,
         seed=seed if isinstance(seed, int) else None, commit=code_commit, dirty=dirty,
-        env_hash=cache.env_hash(project), lock_hash=lock_hash, cache_key=key,
+        env_hash=env_digest, lock_hash=lock_hash, cache_key=key,
         cache_hit_of=hit.run_id if hit is not None else None,
         started=started, finished=_now(), exit_code=exit_code,
         outputs=outputs, stored_only=big)
@@ -135,22 +140,39 @@ def run_study(project: Project, study_id: str, command: list[str],
         json.dumps(meta.model_dump(mode="json"), indent=2) + "\n",
         encoding="utf-8", newline="\n")
 
-    if tmp is not None:
-        if exit_code == 0:
-            if store.exists():
-                shutil.rmtree(store)
-            tmp.rename(store)
-            cache.record(project, meta)
-        else:
-            shutil.rmtree(tmp, ignore_errors=True)
-
     paths = [rdir]
+    original_study_yaml: bytes | None = None
     if not exploratory and study.status == "preregistered":
+        original_study_yaml = meta_path.read_bytes()
         data = read_yaml(meta_path)
         data["status"] = "running"
         write_yaml(meta_path, data)
         paths.append(meta_path)
-    gitutil.commit(root, paths, f"run: {study_id} {run_id}", {TRAILER: run_id})
+    try:
+        gitutil.commit(root, paths, f"run: {study_id} {run_id}", {TRAILER: run_id})
+    except gitutil.GitError as e:
+        if original_study_yaml is not None:
+            meta_path.write_bytes(original_study_yaml)
+        try:
+            gitutil.git(root, "reset", "-q", "--", *[str(p) for p in paths])
+        except gitutil.GitError:
+            pass
+        shutil.rmtree(rdir, ignore_errors=True)
+        if tmp is not None:
+            shutil.rmtree(tmp, ignore_errors=True)
+        raise RunError(f"could not commit run {run_id}: {e}") from e
+
+    if tmp is not None:
+        if exit_code != 0:
+            shutil.rmtree(tmp, ignore_errors=True)
+        elif dirty:
+            # Kept for stored_only files, but never a cache entry.
+            tmp.rename(project.store_dir / f"{key}.dirty-{run_id}")
+        else:
+            if store.exists():
+                shutil.rmtree(store)
+            tmp.rename(store)
+            cache.record(project, meta)
     if exit_code != 0:
         raise RunError(f"command exited with status {exit_code} (run {run_id})")
     return meta

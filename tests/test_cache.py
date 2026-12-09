@@ -11,29 +11,43 @@ def _meta(key, exit_code=0, run_id="R-1"):
 
 
 def test_key_is_stable_and_sensitive(project):
-    k = cache.cache_key(project, ["a"], {"x": 1}, None)
-    assert k == cache.cache_key(project, ["a"], {"x": 1}, None)
-    assert k != cache.cache_key(project, ["b"], {"x": 1}, None)
-    assert k != cache.cache_key(project, ["a"], {"x": 2}, None)
-    assert k != cache.cache_key(project, ["a"], {"x": 1}, "deadbeef")
+    k = cache.cache_key(project, ["a"], {"x": 1}, None, "S-001")
+    assert k == cache.cache_key(project, ["a"], {"x": 1}, None, "S-001")
+    assert k != cache.cache_key(project, ["b"], {"x": 1}, None, "S-001")
+    assert k != cache.cache_key(project, ["a"], {"x": 2}, None, "S-001")
+    assert k != cache.cache_key(project, ["a"], {"x": 1}, "deadbeef", "S-001")
+    assert k != cache.cache_key(project, ["a"], {"x": 1}, None, "S-002")
 
 
-def test_key_sensitive_to_tracked_code_and_dirty_edits(project):
+def test_key_sensitive_to_committed_code(project):
     root = project.root
     f = root / "library" / "m.py"
     f.write_text("a=1\n", encoding="utf-8")
     gitutil.commit(root, [f], "m", {})
-    k1 = cache.cache_key(project, ["a"], {}, None)
-    f.write_text("a=2\n", encoding="utf-8")  # uncommitted edit must change the key
-    k2 = cache.cache_key(project, ["a"], {}, None)
-    assert k1 != k2
+    k1 = cache.cache_key(project, ["a"], {}, None, "S-001")
+    f.write_text("a=2\n", encoding="utf-8")
     gitutil.commit(root, [f], "m2", {})
-    assert cache.cache_key(project, ["a"], {}, None) != k1
+    assert cache.cache_key(project, ["a"], {}, None, "S-001") != k1
 
 
 def test_env_hash_prefers_uv_lock(project):
     (project.root / "uv.lock").write_bytes(b"lock")
+    (project.root / "pyproject.toml").write_bytes(b"x")
     assert cache.env_hash(project) == hashlib.sha256(b"lock").hexdigest()
+
+
+def test_env_hash_falls_back_to_pyproject_and_requirements(project):
+    root = project.root
+    (root / "pyproject.toml").write_bytes(b"P")
+    assert cache.env_hash(project) == hashlib.sha256(b"P").hexdigest()
+    (root / "requirements-dev.txt").write_bytes(b"R")
+    assert cache.env_hash(project) == hashlib.sha256(b"PR").hexdigest()
+
+
+def test_env_hash_last_resort_is_interpreter_packages(project):
+    h = cache.env_hash(project)
+    assert h != hashlib.sha256(b"").hexdigest()
+    assert h == cache.env_hash(project)
 
 
 def test_lookup_needs_record_success_and_store_dir(project):

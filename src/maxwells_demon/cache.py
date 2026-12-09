@@ -9,8 +9,8 @@ prediction was locked can never be reused as confirmation of it.
 from __future__ import annotations
 
 import hashlib
+import importlib.metadata
 import json
-import subprocess
 import sys
 from pathlib import Path
 
@@ -24,29 +24,36 @@ def _sha(data: bytes) -> str:
 
 
 def env_hash(project: Project) -> str:
-    lock = project.root / "uv.lock"
+    """Hash of the declared environment: uv.lock if present; else pyproject.toml
+    plus any requirements*.txt; else the Python version and installed packages
+    of the current interpreter. Never an empty or failed output."""
+    root = project.root
+    lock = root / "uv.lock"
     if lock.is_file():
         return _sha(lock.read_bytes())
-    proc = subprocess.run([sys.executable, "-m", "pip", "freeze"],
-                          capture_output=True, cwd=project.root)
-    return _sha(proc.stdout)
+    files = [root / "pyproject.toml", *sorted(root.glob("requirements*.txt"))]
+    present = [f for f in files if f.is_file()]
+    if present:
+        return _sha(b"".join(f.read_bytes() for f in present))
+    pkgs = sorted({f"{d.metadata['Name']}=={d.version}"
+                   for d in importlib.metadata.distributions()
+                   if d.metadata["Name"]})
+    return _sha("\n".join([sys.version, *pkgs]).encode("utf-8"))
 
 
 def cache_key(project: Project, command: list[str], params: dict,
-              lock_hash: str | None) -> str:
-    tree = gitutil.tracked_tree(project.root, project.config.cache_exclude)
-    payload: dict = {
+              lock_hash: str | None, study_id: str, env: str | None = None) -> str:
+    """Key over command, params, study, lock, tracked tree and environment.
+
+    Callers must not use the cache when the working tree is dirty."""
+    payload = {
         "command": command,
         "params": params,
+        "study": study_id,
         "lock_hash": lock_hash,
-        "tree": tree,
-        "env": env_hash(project),
+        "tree": gitutil.tracked_tree(project.root, project.config.cache_exclude),
+        "env": env if env is not None else env_hash(project),
     }
-    if not gitutil.is_clean(project.root):
-        # tracked_tree reads the index; fold in uncommitted edits to tracked
-        # files (best effort for exploratory runs; untracked files are not
-        # covered, but confirmatory runs require a clean tree anyway).
-        payload["worktree"] = _sha(gitutil.git(project.root, "diff", "HEAD").encode("utf-8"))
     blob = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
     return _sha(blob.encode("utf-8"))
 
