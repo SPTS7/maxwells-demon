@@ -9,6 +9,13 @@ class Amendment(BaseModel):
     results_seen: bool
 
 
+class Imported(BaseModel):
+    """Where an adopted study's preregistration came from in the old repository."""
+    path: str  # old path of the preregistration text
+    commit: str  # original commit of the preregistration text
+    amendments: dict[str, str] = Field(default_factory=dict)  # A-nn -> original commit
+
+
 class StudyMeta(BaseModel):
     id: str
     slug: str
@@ -19,3 +26,4 @@ class StudyMeta(BaseModel):
     lock_hash: str | None = None
     amendments: list[Amendment] = Field(default_factory=list)
     verdict: Literal["supported", "refuted", "inconclusive", "exploratory"] | None = None
+    imported: Imported | None = None

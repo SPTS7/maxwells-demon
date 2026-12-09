@@ -92,22 +92,26 @@ def commit(
     root: Path,
     paths: list[Path],
     subject: str,
-    trailers: dict[str, str],
+    trailers: dict[str, str | list[str]],
     allow_empty: bool = False,
     sign: bool = False,
     verify: bool = True,
 ) -> str:
-    """Commit only `paths`. With no paths, nothing may already be staged."""
-    for k, v in trailers.items():
-        if "\n" in k or "\n" in v or ":" in k or any(c.isspace() for c in k):
-            raise GitError(f"invalid trailer {k!r}: {v!r}")
+    """Commit only `paths`. With no paths, nothing may already be staged. A trailer value
+    that is a list is written as one trailer line per item."""
+    lines: list[str] = []
+    for k, vs in trailers.items():
+        for v in ([vs] if isinstance(vs, str) else vs):
+            if "\n" in k or "\n" in v or ":" in k or any(c.isspace() for c in k):
+                raise GitError(f"invalid trailer {k!r}: {v!r}")
+            lines.append(f"{k}: {v}")
     if paths:
         git(root, "add", "--", *[str(p) for p in paths])
     elif _run(root, "diff", "--cached", "--quiet").returncode != 0:
         raise GitError("refusing path-less commit: changes are already staged")
     args = ["commit", "-q", "-m", subject]
-    if trailers:
-        args += ["-m", "\n".join(f"{k}: {v}" for k, v in trailers.items())]
+    if lines:
+        args += ["-m", "\n".join(lines)]
     if allow_empty:
         args.append("--allow-empty")
     if sign:

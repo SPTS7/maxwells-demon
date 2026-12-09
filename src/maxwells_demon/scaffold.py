@@ -134,23 +134,36 @@ def init_project(path: Path, name: str) -> Project:
         raise InitError(f"init failed, nothing was created: {detail}") from e
 
 
+def template_files(name: str) -> dict[str, str]:
+    """The texts init writes for AGENTS.md, CLAUDE.md, STATE.md and PLAN.md."""
+    tpl = data_dir() / "templates" / "project"
+    values = {"name": name, "block": render_block([], None),
+              "sections": "\n".join(f"## {h}\n" for h in (*state.AUTO, *state.MANUAL))}
+    out: dict[str, str] = {}
+    for fname in ("AGENTS.md", "CLAUDE.md", "STATE.md", "PLAN.md"):
+        text = (tpl / fname).read_text(encoding="utf-8")
+        for k, v in values.items():
+            text = text.replace("{" + k + "}", v)
+        out[fname] = text
+    return out
+
+
+def new_config() -> DemonConfig:
+    """The config a new project gets."""
+    return DemonConfig(toolkit_version=__version__)
+
+
 def _scaffold(root: Path, name: str) -> Project:
     root.mkdir(parents=True, exist_ok=True)
     for d in DIRS:
         (root / d).mkdir(parents=True, exist_ok=True)
         if not any((root / d).iterdir()):
             _write(root / d / ".gitkeep", "")
-    tpl = data_dir() / "templates" / "project"
-    values = {"name": name, "block": render_block([], None),
-              "sections": "\n".join(f"## {h}\n" for h in (*state.AUTO, *state.MANUAL))}
-    for fname in ("AGENTS.md", "CLAUDE.md", "STATE.md", "PLAN.md"):
-        text = (tpl / fname).read_text(encoding="utf-8")
-        for k, v in values.items():
-            text = text.replace("{" + k + "}", v)
+    for fname, text in template_files(name).items():
         _write(root / fname, text)
     _write(root / ".gitignore", GITIGNORE)
     _write(root / ".gitattributes", GITATTRIBUTES)
-    config = DemonConfig(toolkit_version=__version__)
+    config = new_config()
     write_yaml(root / ".demon" / "config.yaml", config.model_dump())
     if not (root / ".git").exists():
         _git(root, "init", "-b", "main")
