@@ -3,6 +3,7 @@ from pathlib import Path
 import typer
 
 from maxwells_demon import new as creators
+from maxwells_demon.gitutil import GitError
 from maxwells_demon.project import Project
 
 
@@ -13,7 +14,7 @@ def register(app: typer.Typer) -> None:
     def _out(project: Project, make) -> None:
         try:
             path = make()
-        except creators.NewError as e:
+        except (creators.NewError, GitError) as e:
             typer.echo(f"error: {e}", err=True)
             raise typer.Exit(1)
         typer.echo(f"created {path.relative_to(project.root).as_posix()}")

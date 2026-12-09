@@ -3,6 +3,7 @@ from pathlib import Path
 import typer
 
 from maxwells_demon import lock as locking
+from maxwells_demon.gitutil import GitError
 from maxwells_demon.project import Project
 
 
@@ -21,7 +22,7 @@ def register(app: typer.Typer) -> None:
                 h = locking.lock_study(proj, study_id)
             else:
                 h = locking.lock_amendment(proj, study_id, amendment, results_seen)
-        except locking.LockError as e:
+        except (locking.LockError, GitError) as e:
             typer.echo(f"error: {e}", err=True)
             raise typer.Exit(1)
         typer.echo(f"locked {study_id}: {h}")

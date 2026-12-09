@@ -141,3 +141,27 @@ def test_next_id_ignores_non_record_files(project):
     ids = scan_ids(project)
     assert "C-0015" not in ids and "C-15" not in ids and "S-099" not in ids
     assert "RV-050" not in ids and "C-0040" not in ids and "S-007" in ids
+
+
+def test_malformed_config_clean_error(project, monkeypatch):
+    (project.root / ".demon" / "config.yaml").write_text("budgets: [unclosed\n")
+    r = _cli(project, monkeypatch, "status")
+    assert r.exit_code != 0 and "error:" in r.output and "config.yaml" in r.output
+    (project.root / ".demon" / "config.yaml").write_text("setup: maybe\n")
+    r = _cli(project, monkeypatch, "check")
+    assert r.exit_code != 0 and "error:" in r.output and "config.yaml" in r.output
+
+
+def test_git_errors_are_clean_in_new_review_and_lock(project, monkeypatch):
+    from maxwells_demon import gitutil
+    sdir = new_study(project, "x", "Q-01")
+    (sdir / "prereg.md").write_text("\n".join(f"{h}\n\ntext\n" for h in HEADINGS))
+
+    def broken(*a, **k):
+        raise gitutil.GitError("git status failed: simulated")
+
+    monkeypatch.setattr(gitutil, "git", broken)
+    r = _cli(project, monkeypatch, "new", "review", "S-001", "--level", "L1")
+    assert r.exit_code == 1 and "error:" in r.output and "simulated" in r.output
+    r = _cli(project, monkeypatch, "lock", "S-001")
+    assert r.exit_code == 1 and "error:" in r.output and "simulated" in r.output

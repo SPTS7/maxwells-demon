@@ -6,7 +6,8 @@ import typer
 from typer.core import TyperGroup
 
 from maxwells_demon import __version__, commands
-from maxwells_demon.project import NotAProject
+from maxwells_demon.gitutil import GitError
+from maxwells_demon.project import ConfigError, NotAProject
 
 
 class _DemonGroup(TyperGroup):
@@ -16,6 +17,12 @@ class _DemonGroup(TyperGroup):
         except NotAProject as e:
             typer.echo(f"error: not a maxwells-demon project ({e})", err=True)
             sys.exit(2)
+        except ConfigError as e:
+            typer.echo(f"error: {e}", err=True)
+            sys.exit(2)
+        except GitError as e:  # last resort: a git failure is an error, not a traceback
+            typer.echo(f"error: {e}", err=True)
+            sys.exit(1)
 
 
 app = typer.Typer(cls=_DemonGroup, help="Maxwell's demon: enforce the scientific method.", no_args_is_help=True)

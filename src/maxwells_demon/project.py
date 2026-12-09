@@ -8,6 +8,10 @@ class NotAProject(Exception):
     pass
 
 
+class ConfigError(Exception):
+    """.demon/config.yaml exists but cannot be read or validated."""
+
+
 class Project:
     def __init__(self, root: Path, config: DemonConfig):
         self.root = root
@@ -21,7 +25,13 @@ class Project:
         for d in [start, *start.parents]:
             cfg = d / ".demon" / "config.yaml"
             if cfg.is_file():
-                return cls(d, DemonConfig(**read_yaml(cfg)))
+                try:
+                    data = read_yaml(cfg)
+                    if not isinstance(data, dict):
+                        raise ValueError("not a mapping")
+                    return cls(d, DemonConfig(**data))
+                except Exception as e:  # YAML or validation error: report, never a traceback
+                    raise ConfigError(f"malformed {cfg}: {' '.join(str(e).split())}") from e
         raise NotAProject(f"no .demon/config.yaml found at or above {start}")
 
     @property
