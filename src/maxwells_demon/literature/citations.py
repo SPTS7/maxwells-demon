@@ -1,4 +1,4 @@
-"""Who cites what: `[@key]` in Markdown, `\\cite{key}` in LaTeX, `source:` in claims."""
+"""Who cites what: `[@key]` in Markdown and `source:` in claims. Markdown only."""
 import re
 
 from maxwells_demon.checks.records import Record, load_records, markdown_files, rel
@@ -10,33 +10,26 @@ _FENCE = re.compile(r"^[ \t]*(```|~~~).*?(?:^[ \t]*\1[^\n]*$|\Z)", re.M | re.S)
 _SPAN = re.compile(r"(`+)(?:(?!\1).)+?\1", re.S)
 _BRACKET = re.compile(r"\[([^\[\]]*)\]")
 _KEY = re.compile(r"(?<![A-Za-z0-9_])@([a-z][a-z0-9]*\d{4}[a-z0-9]*)")
-_TEX = re.compile(r"\\[A-Za-z]*cite[A-Za-z]*\*?(?:\[[^\]]*\])*\{([^}]*)\}")
 _GENERATED = {"literature/WANTED.md", "literature/summaries/INDEX.md"}
 
 
-def cited_keys(text: str, tex: bool = False) -> list[str]:
+def cited_keys(text: str) -> list[str]:
     found: list[str] = []
-    if tex:
-        for m in _TEX.finditer(text):
-            found.extend(k.strip() for k in m.group(1).split(",") if k.strip())
-    else:
-        text = _SPAN.sub(" ", _FENCE.sub(" ", text))
-        for b in _BRACKET.finditer(text):
-            found.extend(_KEY.findall(b.group(1)))
+    text = _SPAN.sub(" ", _FENCE.sub(" ", text))
+    for b in _BRACKET.finditer(text):
+        found.extend(_KEY.findall(b.group(1)))
     return list(dict.fromkeys(found))
 
 
 def scan(project: Project) -> dict[str, list[str]]:
-    files = [(p, False) for p in markdown_files(project)
-             if rel(project, p) not in _GENERATED]
-    files += [(p, True) for p in sorted((project.root / "papers").rglob("*.tex"))]
+    files = [p for p in markdown_files(project) if rel(project, p) not in _GENERATED]
     out: dict[str, set[str]] = {}
-    for p, is_tex in files:
+    for p in files:
         try:
             text = p.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
-        for key in cited_keys(text, tex=is_tex):
+        for key in cited_keys(text):
             out.setdefault(key, set()).add(rel(project, p))
     return {k: sorted(v) for k, v in out.items()}
 
