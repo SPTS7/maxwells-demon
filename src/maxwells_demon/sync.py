@@ -315,11 +315,13 @@ def apply(project: Project, plan: SyncPlan, commit: bool = True,
           also: tuple[str, ...] = ()) -> str | None:
     """Write (atomically), delete, then record ownership in generated.json last, so a sync
     that fails partway is redone by the next one. Reinstalls the git hook and commits the
-    changed paths, any managed path left uncommitted, and `also` (paths the caller just
-    wrote, e.g. `.demon/mcp.yaml`, exempt from the dirty check). Returns the commit hash,
-    or None when nothing was committed."""
+    changed paths plus any managed path left uncommitted. Returns the commit hash, or None
+    when nothing was committed. `also`: paths the caller just wrote (e.g. `.demon/mcp.yaml`)
+    that belong in the same commit."""
     from maxwells_demon.scaffold import install_git_hook
 
+    also = tuple(rel for rel in also if rel not in plan.write and gitutil.git(
+        project.root, "status", "--porcelain", "--", rel))  # new or modified
     changed = sorted(plan.write) + plan.delete
     if commit and changed and (dirty := _dirty(project, changed)):
         raise SyncError("uncommitted changes in files sync would rewrite: "
@@ -335,10 +337,10 @@ def apply(project: Project, plan: SyncPlan, commit: bool = True,
     install_git_hook(project)
     if not commit:
         return None
-    pending = _uncommitted(project, sorted(set(changed) | set(plan.managed) | set(also)))
+    pending = _uncommitted(project, sorted(set(changed) | set(plan.managed))) + list(also)
     if not pending:
         return None
-    return gitutil.commit(project.root, [Path(p) for p in pending], "chore: demon sync",
+    return gitutil.commit(project.root, [Path(p) for p in sorted(set(pending))], "chore: demon sync",
                           {"Demon-Sync": maxwells_demon.__version__}, verify=False)
 
 
