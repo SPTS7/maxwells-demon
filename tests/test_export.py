@@ -153,6 +153,8 @@ def test_strip_keeps_crlf_and_copies_binary_unchanged(project, tmp_path):
     (rec.dir / "manuscript" / "old.tex").write_bytes(tex.encode())
     with (project.root / ".gitattributes").open("a", encoding="utf-8", newline="\n") as f:
         f.write("papers/paper-a/manuscript/old.tex -text\n")
+    with (rec.dir / "manuscript" / "main.md").open("a", encoding="utf-8", newline="\n") as f:
+        f.write("\n!include crlf.md\n")
     commit_all(project, "manuscript: binaries")
     l2_review(project, rec.slug)
     assert gitutil.is_clean(project.root)

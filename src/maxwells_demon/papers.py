@@ -1,7 +1,7 @@
 """Papers in `papers/<slug>/`: loading (never raises) and manuscript scanning.
 
-Manuscripts are Markdown only (`manuscript/**/*.md`); LaTeX conversion happens outside
-demon. Cite keys use the one key grammar of `literature.citations` (`[@key]`)."""
+Manuscripts are Markdown only (`manuscript/**/*.md`); `demon export` writes a LaTeX draft
+converted from them. Cite keys use the one key grammar of `literature.citations` (`[@key]`)."""
 import posixpath
 import re
 from dataclasses import dataclass
@@ -96,6 +96,19 @@ def manuscript_files(rec: PaperRecord) -> list[ManuscriptFile]:
             continue
         out.append(ManuscriptFile(p, p.relative_to(root).as_posix(), text))
     return out
+
+
+def latex_sources(rec: PaperRecord) -> dict[str, str]:
+    """Each manuscript `.md` (posix path relative to `manuscript/`) mapped to its text."""
+    prefix = rec.dir.relative_to(rec.dir.parent.parent).as_posix() + "/manuscript/"
+    return {f.rel[len(prefix):]: f.text for f in manuscript_files(rec)}
+
+
+def figure_outputs(rec: PaperRecord) -> dict[str, str]:
+    """`{fig.output: name}` for the declared figures."""
+    if rec.model is None:
+        return {}
+    return {f.output: name for name, f in rec.model.figures.items()}
 
 
 def manuscript_problems(rec: PaperRecord) -> tuple[list[str], list[str]]:

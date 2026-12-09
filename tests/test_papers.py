@@ -244,7 +244,7 @@ def test_paperkit_builds_closed_approved_study(project):
     cid = approved_claim(project, sid, run_id)
     assert study_approved(project, sid) and claim_approved(project, cid)
     rec = make_paper(project, studies=[sid], claims=[cid],
-                     files={"manuscript/main.md": f"x = 1.234 [{cid}]\n"}, title="T")
+                     files={"manuscript/main.md": f"# T\n\nx = 1.234 [{cid}]\n"}, title="T")
     assert rec.model.studies == [sid] and rec.model.claims == [cid] and rec.model.title == "T"
     assert gitutil.is_clean(project.root)
     errors = [f for f in run_checks(project) if f.level == "error"]
