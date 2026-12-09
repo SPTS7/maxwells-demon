@@ -96,6 +96,7 @@ runs for you.
 5. Review and merge the branch yourself. Nothing is deleted: originals of split files go to `archive/`, old IDs live on as claim aliases (`demon alias <old-id>`).
 
 Apply installs demon's git pre-commit hook on the branch; the hook does nothing on branches without `.demon/`. LaTeX files move as opaque files; only Markdown is parsed.
+Until apply has run, the repository has no agent hooks: the guards are `demon adopt approve`'s terminal check (an interactive terminal and a typed `yes`) and the `adopt-project` skill.
 
 ## Upgrading
 

@@ -36,9 +36,10 @@ APPROVE_RE = re.compile(
 APPROVE_MSG = ("demon approve is for the user only. Tell the user to run it in their own terminal. "
                "(This check matches the text of the command, so it also stops a command that only "
                "mentions it, such as an echo; rephrase that one.)")
-TRAILER_RE = re.compile(r"demon-approve[dr]", re.IGNORECASE)
-TRAILER_MSG = ("Demon-Approved / Demon-Approver trailers are written only by demon approve, "
-               "which is for the user only. Tell the user to run it in their own terminal. "
+TRAILER_RE = re.compile(r"demon-approve[dr]|demon-adopt\s*[:=]\s*approved", re.IGNORECASE)
+TRAILER_MSG = ("Demon-Approved / Demon-Approver trailers are written only by demon approve, and "
+               "Demon-Adopt: approved only by demon adopt approve; both are for the user only. "
+               "Tell the user to run it in their own terminal. "
                "(This check matches the text of the command; to list approvals use "
                "git log --grep='^approve: '.)")
 STOP_HEAD ="demon check --fast fails; fix before stopping:"

@@ -171,3 +171,25 @@ def test_hook_blocks_adopt_approve(cmd):
                                  "demon adopt outline approve.md"])
 def test_hook_allows_other_adopt_commands(cmd):
     assert not APPROVE_RE.search(cmd)
+
+
+def _bash(project, cmd):
+    from maxwells_demon import hooks
+    return hooks.pre_tool_use({"cwd": str(project.root), "tool_name": "Bash",
+                               "tool_input": {"command": cmd}})
+
+
+@pytest.mark.parametrize("cmd", [
+    'git commit --allow-empty -m "adopt: approve B1" --trailer "Demon-Adopt: approved B1"',
+    "git commit -m x -m 'demon-adopt:approved B2'",
+    'git commit --trailer "Demon-Adopt=approved B1" -m x',
+    "printf 'DEMON-ADOPT:  approved B3' > msg"])
+def test_hook_blocks_forged_adopt_approval_trailer(project, cmd):
+    code, out, err = _bash(project, cmd)
+    assert code == 2 and "Demon-Adopt: approved" in err and "demon adopt approve" in err
+
+
+@pytest.mark.parametrize("cmd", ["git log --grep='Demon-Adopt: start'",
+                                 'git commit -m x --trailer "Demon-Adopt: applied"'])
+def test_hook_allows_other_adopt_trailers(project, cmd):
+    assert _bash(project, cmd) == (0, "", "")
