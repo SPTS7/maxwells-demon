@@ -82,6 +82,7 @@ def commit(
     trailers: dict[str, str],
     allow_empty: bool = False,
     sign: bool = False,
+    verify: bool = True,
 ) -> str:
     """Commit only `paths`. With no paths, nothing may already be staged."""
     for k, v in trailers.items():
@@ -98,6 +99,8 @@ def commit(
         args.append("--allow-empty")
     if sign:
         args.append("-S")
+    if not verify:
+        args.append("--no-verify")
     if paths:
         args += ["--", *[str(p) for p in paths]]
     git(root, *args)

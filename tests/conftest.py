@@ -13,6 +13,8 @@ def project(tmp_path, monkeypatch) -> Project:
     monkeypatch.setenv("GIT_COMMITTER_NAME", "Test")
     monkeypatch.setenv("GIT_COMMITTER_EMAIL", "test@example.com")
     proj = init_project(tmp_path / "proj", "proj")
+    # Tests commit deliberate violations; the hook is exercised in test_hook.py.
+    (proj.root / ".git" / "hooks" / "pre-commit").unlink()
     plan = proj.root / "PLAN.md"
     with plan.open("a", encoding="utf-8", newline="\n") as f:
         f.write("| Q-01 | test question | active | |\n")
