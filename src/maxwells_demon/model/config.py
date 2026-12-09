@@ -1,0 +1,30 @@
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+
+class Budgets(BaseModel):
+    agents_md_tokens: int = 2500
+    state_lines: int = 60
+    plan_lines: int = 300
+    skill_tokens: int = 1500
+    role_tokens: int = 1000
+
+
+class ReviewPolicy(BaseModel):
+    promotion_level: Literal["L1", "L2"] = "L1"
+    external_level: Literal["L1", "L2"] = "L2"
+
+
+class DemonConfig(BaseModel):
+    toolkit_version: str
+    setup: Literal["pending", "done"] = "pending"
+    budgets: Budgets = Field(default_factory=Budgets)
+    review: ReviewPolicy = Field(default_factory=ReviewPolicy)
+    require_signed_approvals: bool = False
+    auto_fetch_open_access: bool = False
+    store: str = ".demon/store"
+    cache_exclude: list[str] = Field(default_factory=lambda: [
+        "studies/*/runs/**", "studies/*/reviews/**", "log/**",
+        "archive/**", "literature/**", "**/*.md"])
+    large_file_bytes: int = 1_000_000
