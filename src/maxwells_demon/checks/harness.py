@@ -15,6 +15,8 @@ def sync_current(project) -> list[Finding]:
         return []
     try:
         stale = sync.stale(project)
-    except (sync.SyncError, versioning.VersionError) as e:
-        return [Finding("error", "sync-current", "", str(e))]
+    except sync.SyncError as e:
+        return [Finding("error", "sync-current", e.path or sync.GENERATED, str(e))]
+    except versioning.VersionError as e:
+        return [Finding("error", "sync-current", sync.CONFIG, str(e))]
     return [Finding("error", "sync-current", p, "run demon sync") for p in stale]

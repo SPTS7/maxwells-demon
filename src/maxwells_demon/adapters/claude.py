@@ -104,24 +104,56 @@ def _is_demon(item) -> bool:
             and item["command"].startswith(_DEMON_PREFIX))
 
 
-def merge_settings(existing: str | None) -> str:
-    data = _load_object(existing)
+def _hooks(data: dict) -> dict:
     hooks = data.get("hooks", {})
     if not isinstance(hooks, dict):
         raise ValueError("'hooks' is not an object")
+    return hooks
+
+
+def _without_demon(hooks: dict, event: str) -> list:
+    groups = hooks.get(event, [])
+    if not isinstance(groups, list):
+        raise ValueError(f"hooks.{event} is not a list")
+    kept = []
+    for g in groups:
+        if isinstance(g, dict) and isinstance(g.get("hooks"), list):
+            inner = [h for h in g["hooks"] if not _is_demon(h)]
+            if len(inner) != len(g["hooks"]):
+                if not inner:
+                    continue
+                g = {**g, "hooks": inner}
+        kept.append(g)
+    return kept
+
+
+def strip_settings(existing: str | None) -> str | None:
+    """Remove demon's hook entries (for a dropped harness); None when there is no file."""
+    if existing is None:
+        return None
+    data = _load_object(existing)
+    hooks = _hooks(data)
+    changed = False
+    for event in HOOK_COMMANDS:
+        if event not in hooks:
+            continue
+        kept = _without_demon(hooks, event)
+        if kept != hooks[event]:
+            changed = True
+            if kept:
+                hooks[event] = kept
+            else:
+                del hooks[event]
+    if changed and not hooks:
+        del data["hooks"]
+    return _dump(data)
+
+
+def merge_settings(existing: str | None) -> str:
+    data = _load_object(existing)
+    hooks = _hooks(data)
     for event, command in HOOK_COMMANDS.items():
-        groups = hooks.get(event, [])
-        if not isinstance(groups, list):
-            raise ValueError(f"hooks.{event} is not a list")
-        kept = []
-        for g in groups:
-            if isinstance(g, dict) and isinstance(g.get("hooks"), list):
-                inner = [h for h in g["hooks"] if not _is_demon(h)]
-                if len(inner) != len(g["hooks"]):
-                    if not inner:
-                        continue
-                    g = {**g, "hooks": inner}
-            kept.append(g)
+        kept = _without_demon(hooks, event)
         group: dict = {"hooks": [{"type": "command", "command": command}]}
         if event == "PreToolUse":
             group = {"matcher": PRETOOL_MATCHER, **group}

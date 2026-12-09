@@ -30,6 +30,10 @@ def register(app: typer.Typer) -> None:
         except (sync.SyncError, VersionError) as e:
             typer.echo(f"error: {e}", err=True)
             raise typer.Exit(1)
+        except OSError as e:  # a partial sync is completed by the next run
+            typer.echo(f"error: sync stopped partway ({e}); fix the cause and run demon sync "
+                       "again to finish", err=True)
+            raise typer.Exit(1)
         if h is not None:
             typer.echo(f"synced ({h[:7]})")
         elif no_commit and (plan.write or plan.delete):

@@ -393,6 +393,137 @@ def test_sync_current_errors_on_sync_error(proj):
     _write(proj.root / ".claude/settings.json", "{bad")
     (f,) = _sync_findings(proj)
     assert f.level == "error" and ".claude/settings.json" in f.message
+    assert f.path == ".claude/settings.json"
+
+
+def test_sync_current_error_without_named_file_points_at_generated_json(proj):
+    _write(proj.root / ".demon/generated.json", "[]")
+    (f,) = _sync_findings(proj)
+    assert f.level == "error" and f.path == ".demon/generated.json"
+
+
+def _set_harnesses(p, names):
+    cfg = p.root / ".demon/config.yaml"
+    data = read_yaml(cfg)
+    data["harnesses"] = names
+    write_yaml(cfg, data)
+    p.config.harnesses = names
+
+
+def _deny(*a, **k):
+    raise PermissionError("simulated: permission denied")
+
+
+def test_failed_delete_is_completed_by_rerun(proj, monkeypatch):
+    add_extra_skill(proj, "extra")
+    run_sync(proj)
+    shutil.rmtree(proj.root / ".demon/skills/extra")
+    add_extra_skill(proj, "more")
+    real = sync._remove
+    monkeypatch.setattr(sync, "_remove", _deny)
+    before = head(proj)
+    r = cli(proj, monkeypatch)
+    assert r.exit_code == 1, r.output
+    assert "error:" in r.output and "permission denied" in r.output
+    assert "Traceback" not in r.output
+    assert head(proj) == before
+    monkeypatch.setattr(sync, "_remove", real)
+    r = cli(proj, monkeypatch)
+    assert r.exit_code == 0 and "synced (" in r.output, r.output
+    assert git(proj, "status", "--porcelain") == ""
+    assert not (proj.root / ".claude/skills/extra").exists()
+    assert (proj.root / ".claude/skills/more/SKILL.md").is_file()
+    files = generated(proj)["files"]
+    assert ".claude/skills/more/SKILL.md" in files and ".claude/skills/extra/SKILL.md" not in files
+
+
+def test_failed_commit_is_completed_by_rerun(proj, monkeypatch):
+    from maxwells_demon.gitutil import GitError
+    add_extra_skill(proj)
+    real = sync.gitutil.commit
+
+    def boom(*a, **k):
+        raise GitError("simulated commit failure")
+
+    monkeypatch.setattr(sync.gitutil, "commit", boom)
+    with pytest.raises(GitError):
+        run_sync(proj)
+    monkeypatch.setattr(sync.gitutil, "commit", real)
+    assert sync.build_plan(proj).write == {}
+    assert run_sync(proj) is not None
+    assert git(proj, "status", "--porcelain") == ""
+    assert ".claude/skills/extra/SKILL.md" in git(proj, "show", "--name-only", "--format=", "HEAD")
+
+
+def test_writes_are_atomic(proj, monkeypatch):
+    import os
+    add_extra_skill(proj)
+    original = read(proj, "AGENTS.md")
+
+    def fail_replace(src, dst):
+        raise OSError("simulated replace failure")
+
+    monkeypatch.setattr(os, "replace", fail_replace)
+    with pytest.raises(OSError):
+        run_sync(proj)
+    assert read(proj, "AGENTS.md") == original
+    assert not (proj.root / ".claude/skills/extra/SKILL.md").exists()
+    assert not [p for p in proj.root.rglob("*.demon-tmp*")]
+
+
+def test_semantically_equal_json_is_left_alone(proj):
+    add_server(proj, _server())
+    commit_all(proj)
+    run_sync(proj)
+    for rel in (".claude/settings.json", ".mcp.json"):
+        data = json.loads(read(proj, rel))
+        data["note"] = "café"
+        _write(proj.root / rel, json.dumps(data, indent=4, ensure_ascii=True))
+    commit_all(proj)
+    before = {rel: read(proj, rel) for rel in (".claude/settings.json", ".mcp.json")}
+    plan = sync.build_plan(proj)
+    assert ".claude/settings.json" not in plan.write and ".mcp.json" not in plan.write
+    assert _sync_findings(proj) == []
+    assert run_sync(proj) is None
+    assert {rel: read(proj, rel) for rel in before} == before
+
+
+def test_dropped_harness_strips_demon_hooks_and_servers(proj):
+    user_hook = {"matcher": "Bash", "hooks": [{"type": "command", "command": "echo hi"}]}
+    _write(proj.root / ".claude/settings.json",
+           json.dumps({"model": "opus", "hooks": {"PreToolUse": [user_hook]}}))
+    _write(proj.root / ".mcp.json", json.dumps({"mcpServers": {"mine": {"command": "x"}}}))
+    add_server(proj, _server())
+    commit_all(proj)
+    run_sync(proj)
+    _set_harnesses(proj, ["generic"])
+    commit_all(proj)
+    run_sync(proj)
+    s = json.loads(read(proj, ".claude/settings.json"))
+    assert s == {"model": "opus", "hooks": {"PreToolUse": [user_hook]}}
+    assert json.loads(read(proj, ".mcp.json"))["mcpServers"] == {"mine": {"command": "x"}}
+    assert generated(proj)["mcp_servers"] == ["arxiv"]
+    assert git(proj, "status", "--porcelain") == ""
+    _set_harnesses(proj, ["claude-code"])
+    commit_all(proj)
+    run_sync(proj)
+    assert set(json.loads(read(proj, ".mcp.json"))["mcpServers"]) == {"mine", "arxiv"}
+    assert "demon hook stop" in read(proj, ".claude/settings.json")
+
+
+def test_reenabled_harness_reports_user_edit_left_in_place(proj):
+    _write(proj.root / ".claude/agents/reviewer.md", "my edit\n")
+    _set_harnesses(proj, ["generic"])
+    commit_all(proj)
+    plan = sync.build_plan(proj)
+    assert (".claude/agents/reviewer.md", "modified since generated; left in place") in plan.skipped
+    sync.apply(proj, plan)
+    _set_harnesses(proj, ["claude-code"])
+    commit_all(proj)
+    plan = sync.build_plan(proj)
+    assert (".claude/agents/reviewer.md", "left in place when harness was dropped") in plan.skipped
+    sync.apply(proj, plan)
+    assert read(proj, ".claude/agents/reviewer.md") == "my edit\n"
 
 
 def test_sync_current_silent_on_version_mismatch(proj, monkeypatch):
