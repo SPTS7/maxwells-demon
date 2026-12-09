@@ -18,6 +18,7 @@ from maxwells_demon.export import (
     MANIFEST, ExportError, build_export, export_paper, library_closure)
 from maxwells_demon.figures import make_figure
 from maxwells_demon.frontmatter import read_yaml
+from maxwells_demon.new import new_study
 
 # Concatenates the bytes of every listed output (runs in declared order, files sorted).
 SCRIPT = (
@@ -730,6 +731,45 @@ def test_run_code_respects_exclusions(project, tmp_path):
     for rel in (f"studies/{folder}/notes/n.py", f"studies/{folder}/reviews/r.py",
                 "CLAIMS.md", "papers/paper-a/manuscript/main.md"):
         assert rel in w, rel
+
+
+def test_run_code_never_from_any_notes_or_reviews(project, tmp_path):
+    other = new_study(project, "other", "Q-01")  # S-001, never listed by the paper
+    _write(project, f"studies/{other.name}/notes/n.py", "x = 1\n")
+    _write(project, "scripts/sim.py", RUN_CODE)
+    make_paper(project, "other")
+    _write(project, "papers/other/reviews/x.py", "x = 1\n")
+    commit_all(project, "notes of an unlisted study")
+    unlisted = f"studies/{other.name}/notes/n.py"
+    rec, sid, rid = _one_run_paper(project, [
+        sys.executable, "scripts/sim.py", unlisted, "papers/other/reviews/x.py"])
+    assert sid != "S-001"
+    plan = build_export(project, rec.slug, tmp_path / "o")
+    files = plan.manifest["files"]
+    assert unlisted not in files and "papers/other/reviews/x.py" not in files
+    [w] = [w for w in plan.warnings if w.startswith("run code")]
+    assert unlisted in w and "papers/other/reviews/x.py" in w
+
+
+def test_symlinked_library_import_warned(project, tmp_path):
+    outside = tmp_path / "outside.py"
+    outside.write_text("X = 1\n", encoding="utf-8")
+    link = project.root / "library" / "ext.py"
+    link.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.symlink(outside, link)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks not available")
+    commit_all(project, "a linked library module")
+    rec, sid, *_ = _paper(project)
+    _write(project, f"studies/{_folder(project, sid)}/analysis.py", "import library.ext\n")
+    commit_all(project, "analysis")
+    l2_review(project, rec.slug)
+    plan = build_export(project, rec.slug, tmp_path / "o")
+    assert "library/ext.py" not in plan.manifest["files"]
+    assert "library/ext.py" not in plan.manifest["library"]
+    assert ("not exported (a symlink, or outside the project): library/ext.py"
+            in plan.warnings)
 
 
 def test_not_tracked_warning_skips_interpreter_and_directories(project):

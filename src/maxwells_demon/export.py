@@ -109,7 +109,9 @@ def _candidates(lib: Path, src: Path, node: ast.AST) -> list[Path]:
     return found
 
 
-def library_closure(project: Project, entries: list[Path]) -> list[str]:
+def library_closure(project: Project, entries: list[Path],
+                    skipped: list[str] | None = None,
+                    links: frozenset[str] | set[str] = frozenset()) -> list[str]:
     """Sorted posix paths of the tracked `library/` files the `entries` import,
     transitively, with the `__init__.py` of every package above each of them."""
     root = project.root
@@ -121,7 +123,13 @@ def library_closure(project: Project, entries: list[Path]) -> list[str]:
             r = Path(os.path.normpath(p)).relative_to(root).as_posix()
         except ValueError:
             return None
-        return r if r in tracked and not _linked(root, r) else None
+        if r not in tracked:
+            return None
+        if r in links or _linked(root, r):
+            if skipped is not None:
+                skipped.append(r)  # a symlink or outside the project: never followed
+            return None
+        return r
 
     found: set[str] = set()
     todo = [(e, e.relative_to(root).as_posix()) for e in entries]
@@ -498,7 +506,8 @@ def build_export(project: Project, slug: str, out: Path, include: list[str] = ()
         parts = p.split("/")
         in_study = any(p.startswith(f"{f}/") for f in folders.values())
         if (p in generated
-                or (in_study and len(parts) > 3 and parts[2] in ("notes", "reviews"))
+                or (parts[0] in ("studies", "papers") and len(parts) > 3
+                    and parts[2] in ("notes", "reviews"))
                 or (parts[0] == "papers" and "manuscript" in parts[2:3])
                 or not (p.endswith(".py") or parts[0] == "library" or in_study)):
             excluded.append(p)
@@ -521,7 +530,7 @@ def build_export(project: Project, slug: str, out: Path, include: list[str] = ()
                if d.endswith(".py") and d.split("/")[0] in ("studies", "figures")
                and not _RUN_OUTPUT.match(d) and _inside(src, root)]
     entries += [root.joinpath(*p.split("/")) for p in code if p.endswith(".py")]
-    library = sorted(set(library_closure(project, entries))
+    library = sorted(set(library_closure(project, entries, skipped_links, links))
                      | {p for p in code if p.startswith("library/")})
     for p in library:
         copy(p, p)
