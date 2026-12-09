@@ -200,3 +200,31 @@ def test_add_dedupes_wanted_by_and_leaves_no_tmp(project):
     key = _add(project, wanted_by=["S-001", "S-001"])
     assert store.load_refs(project)[key].wanted_by == ["S-001"]
     assert not list(store.refs_path(project).parent.glob("*.tmp"))
+
+
+
+def test_save_refs_removes_tmp_when_write_fails(project, monkeypatch):
+    key = _add(project)
+    refs = store.load_refs(project)
+
+    def broken(path, data):
+        path.write_text("partial", encoding="utf-8")
+        raise OSError("disk full")
+    monkeypatch.setattr(store, "write_yaml", broken)
+    with pytest.raises(OSError):
+        store.save_refs(project, refs)
+    assert not list(store.refs_path(project).parent.glob("*.tmp"))
+    assert key in store.load_refs(project)
+
+
+def test_add_ref_error_says_invalid_reference_without_file_prefix(project):
+    with pytest.raises(RefsError) as e:
+        _add(project, doi=None)
+    assert str(e.value).startswith("invalid reference: ")
+
+
+
+def test_network_is_refused_in_every_test():
+    import urllib.request
+    with pytest.raises(AssertionError, match="network"):
+        urllib.request.urlopen("https://example.org/", timeout=1)

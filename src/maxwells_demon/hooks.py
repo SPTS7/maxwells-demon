@@ -58,7 +58,11 @@ def session_start(payload: dict, project: Project | None = None) -> tuple[int, s
         parts.append(SETUP_PENDING)
     state = proj.root / "STATE.md"
     if state.is_file():  # STATE.md already lists studies, approvals and decisions
-        parts += [checks_line(proj), "",
+        from maxwells_demon.literature.refresh import status_line
+        parts.append(checks_line(proj))
+        if (lit := status_line(proj)) is not None:
+            parts.append(lit)
+        parts += ["",
                   state.read_text(encoding="utf-8", errors="replace").rstrip("\n")]
     else:
         parts.append(status_text(proj))

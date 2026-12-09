@@ -113,7 +113,7 @@ def _entry(key: str, r: Ref) -> str:
         ("author", " and ".join(r.authors)), ("title", r.title), ("year", str(r.year))]
     if r.venue:
         computed.append((_VENUE_FIELD[r.kind], r.venue))
-    extras = {re.sub(r"[^A-Za-z0-9_-]", "", n): v for n, v in r.bib.items()}
+    extras = {re.sub(r"[^A-Za-z0-9_-]", "", n).lower(): v for n, v in r.bib.items()}
     extras.pop("", None)
     tail: list[tuple[str, str]] = []
     if r.ids.doi:

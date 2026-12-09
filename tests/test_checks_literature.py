@@ -275,3 +275,27 @@ def test_rules_are_fast(project):
     assert {f.rule for f in _lit(project, fast=True)} == {"literature-generated", "citations"}
     fast = {name for name, is_fast, _ in registered if is_fast}
     assert fast >= RULES
+
+
+
+def test_summary_ids_must_match_refs_yaml(project):
+    key = _add(project)
+    path = _summary(project, key)
+    _set(project, key, status="summarized")
+    meta, body = read_md(path)
+    meta["ids"] = {"doi": "10.9999/other"}
+    write_md(path, dict(meta), body)
+    out = _msgs(_lit(project), "literature")
+    assert ("error", f"literature/summaries/{key}.md",
+            f"ids.doi 10.9999/other differs from literature/refs.yaml ({DOI})") in out
+
+
+def test_summary_without_ids_or_with_matching_ids_is_clean(project):
+    key = _add(project)
+    path = _summary(project, key)
+    _set(project, key, status="summarized")
+    assert not [f for f in _lit(project) if "ids." in f.message]
+    meta, body = read_md(path)
+    meta["ids"] = {}
+    write_md(path, dict(meta), body)
+    assert not [f for f in _lit(project) if "ids." in f.message]

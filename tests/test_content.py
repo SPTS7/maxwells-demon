@@ -55,3 +55,21 @@ def test_no_mcp_tool_names_in_shipped_text():
 def test_no_return_contract_in_shipped_text():
     for where, text in _texts():
         assert RETURN_CONTRACT not in text, where
+
+
+
+def _nested_parens(text: str) -> bool:
+    depth = 0
+    for c in text:
+        if c == "(":
+            depth += 1
+            if depth > 1:
+                return True
+        elif c == ")":
+            depth = max(depth - 1, 0)
+    return False
+
+
+def test_claim_skill_has_no_nested_parentheses():
+    text = SKILLS["claim"].files["SKILL.md"]
+    assert not any(_nested_parens(line) for line in text.splitlines())

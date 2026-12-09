@@ -70,6 +70,19 @@ def test_session_start_setup_pending_line_first(project):
         "this conversation (it interviews the user; do not delegate it).")
 
 
+def test_session_start_with_state_shows_literature_line(project):
+    from maxwells_demon.literature import store
+    _set_setup(project, "done")
+    (project.root / "STATE.md").write_text("# State\n", encoding="utf-8")
+    store.add_ref(project, title="Some paper", authors=["Doe, Jane"], year=1999,
+                  why="background", arxiv="2101.00001", priority="high")
+    _, out, _ = hooks.session_start({"cwd": str(project.root)})
+    lines = out.splitlines()
+    assert lines[0].startswith("Checks (fast):")
+    assert lines[1] == "literature: 1 wanted, 1 high (literature/WANTED.md)"
+    assert lines[2:4] == ["", "# State"]
+
+
 def test_session_start_truncates_long_state(project):
     _set_setup(project, "done")
     (project.root / "STATE.md").write_text("x" * 50 + "\n" + "line\n" * 5000,

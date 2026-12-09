@@ -116,3 +116,10 @@ def test_render_is_deterministic():
     items = [(f"k{i}2000x", mk(priority=p)) for i, p in enumerate(["low", "high", "medium", "high"])]
     a, b = dict(items), dict(random.Random(1).sample(items, len(items)))
     assert render_bib(a) == render_bib(b) and render_wanted(a) == render_wanted(b)
+
+
+
+def test_bib_extra_names_are_lowercased_before_override():
+    out = render_bib({"a2000x": mk(venue="J", bib={"Journal": "Other", "Volume": "7"})})
+    assert "journal = {Other}" in out and "Journal" not in out
+    assert out.lower().count("journal") == 1 and "volume = {7}" in out

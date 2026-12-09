@@ -63,7 +63,7 @@ Upgrade with `uv tool upgrade maxwells-demon`. From a local checkout: `uv tool i
 | `demon mcp add <preset>` | Declare an MCP server (or a custom one: `--command`/`--url`, `--capability`), then sync |
 | `demon mcp list` | Declared servers and available presets |
 | `demon refs [--commit]` | File PDFs dropped in `literature/refs/`, settle statuses, regenerate `WANTED.md`, `references.bib`, `summaries/INDEX.md` |
-| `demon refs add\|want\|show <…>` | Add a reference (the command makes the key), record who wants it, show one |
+| `demon refs add --title … \| want <key> \| show <key>` | Add a reference (the command makes the key), record who wants it, show one |
 | `demon refs fetch [<key>…]` | Download open-access arXiv PDFs (only with `auto_fetch_open_access: true`) |
 
 ## Literature
@@ -72,7 +72,8 @@ Agents list the papers they need in `literature/WANTED.md` (`demon refs add`, ne
 Download them into `literature/refs/` under any name and run `demon refs --commit`: each PDF is
 renamed to its key by DOI, arXiv ID or title, and the record and summary index are regenerated.
 Agents read `literature/summaries/INDEX.md`, then a summary, and the full text only when needed;
-they cite as `[@<key>]`, and `demon check` flags unknown keys. PDFs are git-ignored. Matching by
+they cite as `[@<key>]` in Markdown, and `demon check` flags unknown keys.
+`literature/references.bib` is generated for pandoc / reference managers. PDFs are git-ignored. Matching by
 content needs `pdftotext` (poppler-utils); without it files are matched by name only. Set
 `auto_fetch_open_access: true` in `.demon/config.yaml` to let `demon refs fetch` download arXiv
 papers. The `summarize-paper` skill is adapted from academic-article-summarizer (MIT); see

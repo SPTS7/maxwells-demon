@@ -119,6 +119,8 @@ def _cycle(root, monkeypatch):
 
     # read in full: summarized, and the commit carries the counts
     _fill(summary, HEADINGS, "full-text")
+    demon("refs", "--commit", expect=1)  # the summary itself is not committed yet
+    gitutil.commit(root, [summary], "summary", {})
     out = demon("refs", "--commit")
     assert "committed" in out, out
     assert _status(root) == "summarized"

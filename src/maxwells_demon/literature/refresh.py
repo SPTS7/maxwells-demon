@@ -20,6 +20,7 @@ from maxwells_demon.project import Project
 GENERATED = ("literature/WANTED.md", "literature/references.bib",
              "literature/summaries/INDEX.md")
 REFS = "literature/refs.yaml"
+SUMMARIES = "literature/summaries"
 STATUSES = ("wanted", "have", "summarized")
 SUBJECT = "refs: update literature record"
 TRAILER = "Demon-Refs"
@@ -62,6 +63,7 @@ def _write_if_changed(path: Path, text: str) -> bool:
 
 def refresh(project: Project, extract: Callable[[Path], str] | None = None) -> RefsReport:
     refs = load_refs(project)  # a RefsError stops everything before any rename or write
+    pdf_dir(project).mkdir(parents=True, exist_ok=True)  # where the user drops PDFs
     got = pdfs.intake(project, refs, extract)  # None -> pdfs.first_pages, looked up now
     reads = _full_text(project)
     report = RefsReport(renamed=got.renamed, unmatched=got.unmatched)
@@ -119,6 +121,11 @@ def commit(project: Project, report: RefsReport) -> str | None:
     paths = [root / rel for rel in rels if rel in changed]
     if not paths:
         return None
+    # A `summarized` status or INDEX.md row for a summary not in HEAD breaks every clone.
+    pending = [p for p in gitutil.porcelain_paths(root, "--", SUMMARIES)
+               if p != GENERATED[2]]
+    if pending:
+        raise RefsCommitError(f"commit these summaries first: {', '.join(sorted(pending))}")
     errors = _literature_errors(project)
     if errors:
         raise RefsCommitError("literature checks fail; fix these first, nothing "
@@ -155,12 +162,13 @@ def _status_line(project: Project) -> str | None:
            if folder.is_dir() else 0)
     parts = []
     if wanted:
-        parts.append(f"{len(wanted)} wanted ({high} high)" if high else f"{len(wanted)} wanted")
+        parts.append(f"{len(wanted)} wanted{f', {high} high' if high else ''} "
+                     "(literature/WANTED.md)")
     if due:
-        parts.append(f"{due} to summarise")
-    if new:
-        parts.append(f"{new} new file(s) in literature/refs")
+        parts.append(f"{due} to summarise (summarize-paper)")
+    if new:  # dropped but not filed: unmatched, or demon refs not run yet
+        parts.append(f"{new} unmatched file(s) in literature/refs (see demon refs)")
     if not parts:
         return None
-    return f"literature: {', '.join(parts)} — run demon refs"
+    return f"literature: {', '.join(parts)}"
 

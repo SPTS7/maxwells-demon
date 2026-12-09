@@ -89,8 +89,11 @@ def save_refs(project: Project, refs: dict[str, Ref]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     data = {k: refs[k].model_dump(exclude_defaults=True) for k in sorted(refs)}
     tmp = path.with_name(path.name + ".tmp")
-    write_yaml(tmp, data)
-    os.replace(tmp, path)
+    try:
+        write_yaml(tmp, data)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def _fold(s: str) -> str:
@@ -155,7 +158,7 @@ def add_ref(project: Project, *, title: str, authors: list[str], year: int, why:
             "wanted_by": list(dict.fromkeys(wanted_by)), "priority": priority,
             "added": date.today()})
     except ValidationError as e:
-        raise RefsError(_msg(f"invalid reference: {_one_error(e)}")) from e
+        raise RefsError(" ".join(f"invalid reference: {_one_error(e)}".split())) from e
     if key is None:
         key = make_key(ref.authors, ref.year, ref.title, set(refs))
     refs[key] = ref

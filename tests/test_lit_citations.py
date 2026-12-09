@@ -24,9 +24,8 @@ def test_not_citations(text):
     assert c.cited_keys(text) == []
 
 
-def test_tex_cite_variants():
-    t = r"\cite{a1999x, b2001y} \citep[p.~3]{a1999x} \parencite*{c2002z} \nocite{d2003w}"
-    assert c.cited_keys(t, tex=True) == ["a1999x", "b2001y", "c2002z", "d2003w"]
+def test_latex_cite_is_not_a_citation():
+    assert c.cited_keys(r"\cite{a1999x, b2001y} \citep[p.~3]{c2002z}") == []
 
 
 def _w(project, rel, text):
@@ -43,10 +42,10 @@ def test_scan_skips_generated_literature_files_and_claims_dir(project):
     assert c.scan(project) == {"a1999x": ["notes.md"]}
 
 
-def test_scan_reads_tex_under_papers(project):
-    _w(project, "papers/p1/main.tex", r"\cite{a1999x}")
-    (project.root / "papers/p1/bad.tex").write_bytes(b"\xff\xfe\x00")
-    assert c.scan(project) == {"a1999x": ["papers/p1/main.tex"]}
+def test_scan_reads_markdown_only(project):
+    _w(project, "papers/p1/main.tex", r"\cite{a1999x} [@b2001y]")
+    _w(project, "papers/p1/draft.md", "[@c2002z]")
+    assert c.scan(project) == {"c2002z": ["papers/p1/draft.md"]}
 
 
 def test_resolve_by_ref_doi_arxiv():
@@ -73,7 +72,7 @@ def test_literature_claim_without_source_listed_unresolved(project):
 def test_used_by_lists_study_paper_and_claim(project):
     refs = {"a1999x": _ref(doi="10.1000/abc")}
     _w(project, "studies/S-001-foo/notes.md", "[@a1999x]")
-    _w(project, "papers/p1/main.tex", r"\cite{a1999x}")
+    _w(project, "papers/p1/draft.md", "[@a1999x]")
     _w(project, "papers/note.md", "[@a1999x]")
     _claim(project, 3, "literature", {"doi": "10.1000/ABC"})
     assert c.used_by(project, refs, "a1999x") == [
