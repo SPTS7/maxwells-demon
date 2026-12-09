@@ -210,11 +210,15 @@ def _dirty(project: Project, paths: list[str]) -> list[str]:
     return sorted({p for p in out.split("\0") if p} & set(paths))
 
 
-def apply(project: Project, plan: SyncPlan, commit: bool = True) -> str | None:
+def apply(project: Project, plan: SyncPlan, commit: bool = True,
+          also: tuple[str, ...] = ()) -> str | None:
     """Write and delete what the plan says, reinstall the git hook, and commit exactly the
-    changed paths. Returns the commit hash, or None when nothing was committed."""
+    changed paths, plus `also` (paths the caller just wrote, e.g. `.demon/mcp.yaml`, that
+    belong in the same commit). Returns the commit hash, or None when nothing was committed."""
     from maxwells_demon.scaffold import install_git_hook
 
+    also = tuple(rel for rel in also if rel not in plan.write and gitutil.git(
+        project.root, "status", "--porcelain", "--", rel))  # new or modified
     changed = sorted(plan.write) + plan.delete
     if commit and changed and (dirty := _dirty(project, changed)):
         raise SyncError("uncommitted changes in files sync would rewrite: "
@@ -231,12 +235,12 @@ def apply(project: Project, plan: SyncPlan, commit: bool = True) -> str | None:
                 break
             parent.rmdir()
     install_git_hook(project)
-    if not commit or not changed:
+    if not commit or not (changed or also):
         return None
     tracked = set(gitutil.git(project.root, "ls-files", "-z", "--", *plan.delete).split("\0")) \
         if plan.delete else set()
     paths = [Path(rel) for rel in sorted(plan.write)] + \
-        [Path(rel) for rel in plan.delete if rel in tracked]
+        [Path(rel) for rel in plan.delete if rel in tracked] + [Path(rel) for rel in also]
     return gitutil.commit(project.root, paths, "chore: demon sync",
                           {"Demon-Sync": maxwells_demon.__version__}, verify=False)
 
