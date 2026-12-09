@@ -152,7 +152,7 @@ def test_status_mentions_wanted_papers_and_new_files(project):
     (folder / ".gitkeep").write_bytes(b"")
     line = ("literature: 2 wanted, 1 high (literature/WANTED.md), "
             "1 unmatched file(s) in literature/refs (see demon refs)")
-    assert status_text(project).splitlines()[-1] == line
+    assert line in status_text(project).splitlines()  # before the Next: section
 
 
 def test_status_counts_papers_to_summarise(project):
@@ -174,7 +174,7 @@ def test_status_survives_broken_refs_yaml(project):
     path.parent.mkdir(exist_ok=True)
     path.write_text("a: [\n", encoding="utf-8")
     text = status_text(project)
-    assert text.splitlines()[-1] == "literature: refs.yaml is unreadable — run demon check"
+    assert "literature: refs.yaml is unreadable — run demon check" in text.splitlines()
 
 
 def test_save_state_lists_tracked_modified_first_path_whole(project):

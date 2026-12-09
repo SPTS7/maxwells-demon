@@ -68,21 +68,30 @@ def _uncommitted(root: Path) -> list[str]:
         return []
 
 
-def checks_line(project) -> str:
+def check_counts(project) -> tuple[int, int]:
+    """(errors, warnings) of the fast checks."""
     findings = run_checks(project, fast=True)
     errors = sum(f.level == "error" for f in findings)
-    return f"Checks (fast): {errors} errors, {len(findings) - errors} warnings"
+    return errors, len(findings) - errors
+
+
+def checks_line(project, counts: tuple[int, int] | None = None) -> str:
+    errors, warnings = check_counts(project) if counts is None else counts
+    return f"Checks (fast): {errors} errors, {warnings} warnings"
 
 
 def status_text(project) -> str:
+    from maxwells_demon.nextsteps import next_steps
     facts = _facts(project)
+    counts = check_counts(project)
     lines = ["Active studies:", *_bullets(facts["active"]),
              "Pending approvals:", *_bullets(facts["pending"]),
              "Open decisions:", *_bullets(facts["decisions"]),
-             checks_line(project)]
+             checks_line(project, counts)]
     from maxwells_demon.literature.refresh import status_line
     if (lit := status_line(project)) is not None:
         lines.append(lit)
+    lines += ["Next:", *_bullets(next_steps(project, errors=counts[0]), "- nothing due")]
     return "\n".join(lines)
 
 

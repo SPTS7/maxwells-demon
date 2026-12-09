@@ -146,7 +146,16 @@ def status_line(project: Project) -> str | None:
         return f"literature: cannot read the literature folder ({' '.join(str(e).split())})"
 
 
-def _status_line(project: Project) -> str | None:
+def literature_counts(project: Project) -> dict[str, int] | None:
+    """wanted, high (wanted at high priority), due (to summarise) and new (unfiled files
+    in literature/refs); None if the literature record cannot be read. Never raises."""
+    try:
+        return _counts(project)
+    except (RefsError, OSError, ValueError):
+        return None
+
+
+def _counts(project: Project) -> dict[str, int]:
     refs = load_refs(project)
     wanted = [r for r in refs.values() if r.status == "wanted"]
     high = sum(r.priority == "high" for r in wanted)
@@ -160,9 +169,15 @@ def _status_line(project: Project) -> str | None:
     new = (sum(1 for p in folder.iterdir()
                if p.is_file() and not p.name.startswith(".") and p.name not in known)
            if folder.is_dir() else 0)
+    return {"wanted": len(wanted), "high": high, "due": due, "new": new}
+
+
+def _status_line(project: Project) -> str | None:
+    c = _counts(project)
+    wanted, high, due, new = c["wanted"], c["high"], c["due"], c["new"]
     parts = []
     if wanted:
-        parts.append(f"{len(wanted)} wanted{f', {high} high' if high else ''} "
+        parts.append(f"{wanted} wanted{f', {high} high' if high else ''} "
                      "(literature/WANTED.md)")
     if due:
         parts.append(f"{due} to summarise (summarize-paper)")
