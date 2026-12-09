@@ -11,6 +11,8 @@ NAMES = [f"skill-{i}" for i in range(18)]
 def test_replace_keeps_outside_bytes(before, after, block):
     if START in before + after + block or END in before + after + block:
         return
+    if "old" in before + after + block:  # the old body must be the only "old"
+        return
     text = f"{before}{START}\nold\n{END}{after}"
     out = replace_block(text, block)
     assert out.startswith(before + START) and out.endswith(END + after)
