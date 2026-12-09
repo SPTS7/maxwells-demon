@@ -209,6 +209,59 @@ def test_display_forms():
     assert len(problems) == 1 and "non-ASCII" in problems[0].message
 
 
+@pytest.mark.parametrize("math", [
+    "\\begin{equation}\nx\n\\end{equation}",
+    "\\begin{align*}\na &= b\n\\end{align*}",
+    "\\begin{alignat}{2}\na &= b\n\\end{alignat}",
+    "\\begin{gather}\nx\n\\end{gather}",
+    "\\begin{multline}\nx\n\\end{multline}",
+    "\\begin{flalign}\nx\n\\end{flalign}",
+])
+def test_display_environment_copied_bare(math):
+    out = _main("# T\n\n$$\n" + math + "\n$$\n")
+    assert "\n\n" + math + "\n\n" in out and "\\[" not in out
+
+
+@pytest.mark.parametrize("math", [
+    "\\begin{pmatrix} a \\\\ b \\end{pmatrix}",
+    "\\begin{aligned} a &= b \\end{aligned}",
+    "\\begin{cases} 1 & x \\end{cases}",
+    "\\begin{align} a \\end{gather}",
+    "\\begin{align} a \\end{align} + \\begin{align} b \\end{align}",
+])
+def test_other_environments_wrapped_in_display_maths(math):
+    assert "\\[" + math + "\\]" in _main("# T\n\n$$" + math + "$$\n")
+
+
+def test_label_in_plain_display_maths_is_error():
+    (problem,) = _problems({"main.md": "# T\n\n$$\nx \\label{eq:q}\n$$\n"})
+    assert problem.line == 4 and "use {#eq:name}" in problem.message
+    (problem,) = _problems({"main.md": "# T\n\n$$\nx \\label{eq:b}\n$$ {#eq:a}\n"})
+    assert problem.line == 4 and "two labels" in problem.message
+
+
+def test_labelled_float_needs_caption():
+    (problem,) = _problems({"main.md": "# T\n\n![](../figures/a.pdf){#fig:a}\n"},
+                           {"figures/a.pdf": "a"})
+    assert problem.line == 3 and "a labelled figure needs a caption" in problem.message
+    (problem,) = _problems({"main.md": "# T\n\n| a |\n|---|\n\nTable: {#tab:t}\n"})
+    assert problem.line == 6 and "a labelled table needs a caption" in problem.message
+
+
+def test_table_caption_problems_use_the_caption_line():
+    (problem,) = _problems({"main.md": "# T\n\n| a |\n|---|\n| 1 |\nTable: *x\n"})
+    assert problem.line == 6
+
+
+@pytest.mark.parametrize("output", ["figures/a%.pdf", "figures/a#.pdf",
+                                    "figures/a~.pdf", "figures/a^.pdf", "figures/a$.pdf",
+                                    "figures/a{b}.pdf"])
+def test_figure_path_latex_cannot_read(output):
+    name = output[len("figures/"):]
+    (problem,) = _problems({"main.md": f"# T\n\n![c](../figures/{name})\n"}, {output: "a"})
+    assert "figure path has characters LaTeX cannot read" in problem.message
+
+
 def test_lists_and_tables_render():
     assert ("\\begin{enumerate}\n\\setcounter{enumi}{2}\n\\item a\n\\item b\n\\end{enumerate}"
             in _main("# T\n\n3. a\n4. b\n"))
@@ -237,7 +290,7 @@ def test_code_blocks():
 
 def test_verbatim_end_is_error():
     problems = _problems({"main.md": "# T\n\n```python\n\\end{verbatim}\n```\n"})
-    assert len(problems) == 1 and problems[0].line == 3 and "verbatim" in problems[0].message
+    assert len(problems) == 1 and problems[0].line == 4 and "verbatim" in problems[0].message
 
 
 def test_crlf_and_order_do_not_change_output():
@@ -248,12 +301,14 @@ def test_crlf_and_order_do_not_change_output():
     assert list(crlf.files) == list(lf.files)
 
 
-def test_problems_sorted_and_files_unused_marker():
+def test_problems_are_sorted_problem_objects():
     draft = convert({"main.md": "# T\n\n@eq:z\n\n@eq:y\n", "b.md": "x\n"}, {}, True, False)
     assert draft.problems == sorted(draft.problems) and len(draft.problems) == 3
     assert all(isinstance(p, Problem) for p in draft.problems)
 
 
+# `\$` is left out: a `$` token could only be escaped here, and the display property is
+# about maths copied between `$$` lines, which Task 2's inline property already covers.
 _TOKENS = [t for t in ["a", "b", "x", "1", "2", "+", "-", "=", "(", ")", "[", "]", "{", "}", "^",
                        "_", ",", ".", "\\alpha", "\\frac{a}{b}", "\\\\", "\\$", "\\%", "\\&",
                        "\\sum_{i}", "\\mathrm{d}", "'", "|"] if "$" not in t]

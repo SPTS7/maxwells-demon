@@ -18,7 +18,9 @@ MAIN = "main.md"
 PDFLATEX_EXTENSIONS = (".pdf", ".png", ".jpg", ".jpeg", ".eps")
 _INCLUDE_PATH = re.compile(r"(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.md")
 _TEX_LABEL = re.compile(r"\\label\{((?:eq|fig|tab):[a-z0-9][a-z0-9_-]*)\}")
-_ENV_END = re.compile(r"\\end\{[^{}]*\}\Z")
+_DISPLAY_ENV = re.compile(r"\\begin\{((?:equation|align|gather|multline|flalign|alignat)\*?)\}")
+_ANY_LABEL = re.compile(r"\\label\{")
+_UNSAFE_PATH = re.compile(r"[%# {}\\~^$]")
 _ENUM_COUNTERS = ("enumi", "enumii", "enumiii", "enumiv")
 _SECTIONS = {2: "section", 3: "subsection", 4: "subsubsection"}
 _TITLE_PROBLEM = "main.md needs exactly one # title as its first block"
@@ -54,6 +56,17 @@ def convert(sources: dict[str, str], figures: dict[str, str], has_bib: bool,
     if not sources:
         return Draft()
     return _Assembler(sources, figures).run(has_bib, has_macros)
+
+
+def _display_env(math: str) -> str | None:
+    """The stripped maths if it is exactly one amsmath display environment, else None;
+    inner environments (pmatrix, aligned, cases) need the surrounding \\[ \\]."""
+    stripped = math.strip()
+    m = _DISPLAY_ENV.match(stripped)
+    if not m:
+        return None
+    end = "\\end{" + m.group(1) + "}"
+    return stripped if stripped.find(end) == len(stripped) - len(end) else None
 
 
 def _tex_name(md: str) -> str:
@@ -264,10 +277,14 @@ class _Assembler:
 
     def display(self, file: str, d: Display) -> str:
         check_math(d.math, file, d.line, self.problems)
-        self.tex_labels(d.math, file, d.line, "eq")
-        stripped = d.math.strip()
-        if stripped.startswith("\\begin{") and _ENV_END.search(stripped):
-            return stripped
+        if env := _display_env(d.math):
+            self.tex_labels(d.math, file, d.line, "eq")
+            return env
+        if m := _ANY_LABEL.search(d.math):
+            at = d.line + d.math.count("\n", 0, m.start())
+            self.problem(file, at, "two labels: drop the \\label inside the maths" if d.label
+                         else "\\label outside an equation environment: use {#eq:name}"
+                         " after the closing $$")
         if d.label:  # written after the closing $$
             self.define(d.label, file, d.line + d.math.count("\n"))
             return "\\begin{equation}\\label{" + d.label + "}" + d.math + "\\end{equation}"
@@ -279,14 +296,18 @@ class _Assembler:
             self.tex_labels(text, file, c.line + 1, None)
             return text[:-1] if text.endswith("\n") else text
         escape_code(text, file, c.line + 1, self.problems)  # only for its non-ASCII check
-        if "\\end{verbatim}" in text:
-            self.problem(file, c.line, "a code block cannot contain \\end{verbatim}")
+        if (at := text.find("\\end{verbatim}")) != -1:
+            self.problem(file, c.line + 1 + text.count("\n", 0, at),
+                         "a code block cannot contain \\end{verbatim}")
         return "\\begin{verbatim}\n" + text + "\\end{verbatim}"
 
     def figure(self, file: str, img: Image) -> str:
         path = posixpath.normpath(posixpath.join("manuscript", posixpath.dirname(file), img.path))
         if path in self.figures:
             self.placed.add(path)
+            if _UNSAFE_PATH.search(path):
+                self.problem(file, img.line, "figure path has characters LaTeX cannot read"
+                                             f" (% # space {{ }} \\ ~ ^ $): {path}")
             ext = posixpath.splitext(path)[1]
             if ext not in PDFLATEX_EXTENSIONS:
                 self.warnings.append(Problem(file, img.line,
@@ -302,6 +323,9 @@ class _Assembler:
         caption = self.inline(img.caption, file, img.line)
         if caption.strip():
             lines.append("\\caption{" + caption + "}")
+        elif img.label:
+            self.problem(file, img.line, f"a labelled figure needs a caption: {{#{img.label}}}"
+                                         " would number nothing")
         if img.label:
             self.define(img.label, file, img.line)
             lines.append("\\label{" + img.label + "}")
@@ -316,13 +340,14 @@ class _Assembler:
             return " & ".join(out) + " \\\\"
 
         lines = ["\\begin{table}", "\\centering"]
-        if t.caption:
-            # the caption follows the rows, usually after one blank line
-            caption = self.inline(t.caption, file, t.line + len(t.rows) + 3)
-            if caption.strip():
-                lines.append("\\caption{" + caption + "}")
+        caption = self.inline(t.caption, file, t.caption_line or t.line) if t.caption else ""
+        if caption.strip():
+            lines.append("\\caption{" + caption + "}")
+        elif t.label:
+            self.problem(file, t.caption_line or t.line, f"a labelled table needs a caption:"
+                                                         f" {{#{t.label}}} would number nothing")
         if t.label:
-            self.define(t.label, file, t.line)
+            self.define(t.label, file, t.caption_line or t.line)
             lines.append("\\label{" + t.label + "}")
         lines += ["\\begin{tabular}{" + "".join(t.align) + "}", "\\toprule",
                   row(t.header, t.line), "\\midrule"]

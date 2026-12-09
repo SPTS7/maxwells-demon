@@ -65,6 +65,7 @@ class Table:
     rows: tuple[tuple[str, ...], ...]
     caption: str | None
     label: str | None
+    caption_line: int | None = None  # the line of `Table:`, when there is a caption
 
 
 @dataclass(frozen=True)
@@ -420,7 +421,7 @@ class _Parser:
                                            f" header has {len(header)}")
             rows.append(tuple(row))
             j += 1
-        caption = label = None
+        caption = label = caption_line = None
         k = j + 1 if j < len(lines) and _blank(lines[j]) else j
         if k < len(lines) and (m := _CAPTION.match(lines[k])):
             end = self._skip_paragraph(lines, k)
@@ -429,9 +430,10 @@ class _Parser:
                 label = self._label(base + k + 1, lm.group(1), "tab")
                 text = text[:lm.start()]
             caption = text.strip()
+            caption_line = base + k + 1
             j = end
         blocks.append(Table(ln, tuple(header), tuple(_align(d) for d in delims),
-                            tuple(rows), caption, label))
+                            tuple(rows), caption, label, caption_line))
         return j
 
     def _lazy(self, lines: list[str], j: int, collected: list[str]) -> bool:

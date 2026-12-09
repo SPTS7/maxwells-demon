@@ -93,7 +93,9 @@ def test_image_line():
 
 def test_table_with_caption():
     text = "| a | b |\n|:--|--:|\n| 1 | x\\|y |\n\nTable: Cap {#tab:t}\n"
-    assert _blocks(text) == [Table(1, ("a", "b"), ("l", "r"), (("1", "x|y"),), "Cap", "tab:t")]
+    assert _blocks(text) == [Table(1, ("a", "b"), ("l", "r"), (("1", "x|y"),), "Cap", "tab:t", 5)]
+    (table,) = _blocks("| a |\n|---|\n| 1 |\nTable: Cap\n")
+    assert table.caption_line == 4
     (table,) = _blocks("| a | b |\n|:-:|---|\n")
     assert table.align == ("c", "l") and table.caption is None and table.label is None
 
