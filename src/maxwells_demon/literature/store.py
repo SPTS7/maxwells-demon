@@ -1,3 +1,4 @@
+import os
 import re
 import unicodedata
 from datetime import date
@@ -55,7 +56,9 @@ def load_refs(project: Project) -> dict[str, Ref]:
         if m:
             raise RefsError(_msg(f"duplicated key {m.group(1)}")) from e
         raise RefsError(_msg(f"invalid YAML: {problem}")) from e
-    except (OSError, UnicodeDecodeError) as e:
+    except ValueError as e:  # includes UnicodeDecodeError and bad dates
+        raise RefsError(_msg(f"invalid YAML: {e}")) from e
+    except OSError as e:
         raise RefsError(_msg(f"cannot read: {e}")) from e
     if not isinstance(data, dict):
         raise RefsError(_msg("must be a mapping of key to entry"))
@@ -85,7 +88,9 @@ def save_refs(project: Project, refs: dict[str, Ref]) -> None:
     path = refs_path(project)
     path.parent.mkdir(parents=True, exist_ok=True)
     data = {k: refs[k].model_dump(exclude_defaults=True) for k in sorted(refs)}
-    write_yaml(path, data)
+    tmp = path.with_name(path.name + ".tmp")
+    write_yaml(tmp, data)
+    os.replace(tmp, path)
 
 
 def _fold(s: str) -> str:
@@ -147,7 +152,7 @@ def add_ref(project: Project, *, title: str, authors: list[str], year: int, why:
             "title": title, "authors": list(authors), "year": year, "why": why,
             "ids": ids, "url": url, "venue": venue,
             "kind": kind or ("article" if venue or doi else "misc"),
-            "wanted_by": list(wanted_by), "priority": priority,
+            "wanted_by": list(dict.fromkeys(wanted_by)), "priority": priority,
             "added": date.today()})
     except ValidationError as e:
         raise RefsError(_msg(f"invalid reference: {_one_error(e)}")) from e

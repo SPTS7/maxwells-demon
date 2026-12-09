@@ -158,6 +158,9 @@ OTHER = GOOD.replace("a1999x", "b1999y")
     (GOOD.replace("doi: 10.1000/x", "arxiv: \"2301.01234\"") +
      OTHER.replace("doi: 10.1000/x", "arxiv: 2301.01234v2"), ["a1999x", "b1999y"]),
     ("- a list\n", []),
+    (GOOD.replace("2026-01-01", "2026-13-01"), []),
+    (GOOD.replace("2026-01-01", "2026-02-30"), []),
+    (GOOD.replace("doi: 10.1000/x", "arxiv: 2301.01234"), ["a1999x", "quote it"]),
 ])
 def test_bad_files_raise_refs_error(project, text, names):
     p = store.refs_path(project)
@@ -191,3 +194,9 @@ def test_literature_dir(project):
     assert project.literature_dir == project.root / "literature"
     assert store.pdf_dir(project) == project.root / "literature" / "refs"
     assert store.summaries_dir(project) == project.root / "literature" / "summaries"
+
+
+def test_add_dedupes_wanted_by_and_leaves_no_tmp(project):
+    key = _add(project, wanted_by=["S-001", "S-001"])
+    assert store.load_refs(project)[key].wanted_by == ["S-001"]
+    assert not list(store.refs_path(project).parent.glob("*.tmp"))
