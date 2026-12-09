@@ -9,10 +9,17 @@ claims, the tracked code named on the needed runs' command lines (`<script path>
 `-m pkg.mod`), the library modules the exported scripts import, `CLAIMS.md` (the number ->
 claim map the tags carried), `PROVENANCE.md` and `EXPORT.json`.
 
+Run code named on a command is exported only when it is a `.py` file, under `library/`
+or in a listed study's folder (never its `notes/` or `reviews/`, a manuscript source or
+a generated name). No source of any kind is copied when it is a symlink, resolves
+outside the project or has a secret-looking name (`.env*`, `*.pem`, `*.key`, `id_rsa*`,
+`id_ed25519*`, `*credentials*`, `*secret*`); each refusal is one warning line.
+
 The output folder may be a companion repository: only files the previous `EXPORT.json`
 listed are replaced or removed; anything else in it is never touched. Working-tree bytes
 are copied (the tree is required clean). Nothing is committed or pushed."""
 import ast
+import fnmatch
 import hashlib
 import json
 import os
@@ -114,7 +121,7 @@ def library_closure(project: Project, entries: list[Path]) -> list[str]:
             r = Path(os.path.normpath(p)).relative_to(root).as_posix()
         except ValueError:
             return None
-        return r if r in tracked else None
+        return r if r in tracked and not _linked(root, r) else None
 
     found: set[str] = set()
     todo = [(e, e.relative_to(root).as_posix()) for e in entries]
@@ -141,6 +148,42 @@ def library_closure(project: Project, entries: list[Path]) -> list[str]:
     return sorted(found)
 
 
+# ---------------------------------------------------------------- safety
+
+_SECRET = (".env*", "*.pem", "*.key", "id_rsa*", "id_ed25519*", "*credentials*",
+           "*secret*")
+
+
+def secret_name(rel: str) -> bool:
+    """A file name that usually holds a secret (case-insensitive); never exported."""
+    name = rel.rsplit("/", 1)[-1].lower()
+    return any(fnmatch.fnmatchcase(name, g) for g in _SECRET)
+
+
+def _linked(root: Path, rel: str) -> bool:
+    """A symlink, or a path that resolves outside the project (through a linked
+    folder); never exported."""
+    p = root.joinpath(*rel.split("/"))
+    try:
+        if p.is_symlink():
+            return True
+        p.resolve().relative_to(root.resolve())
+    except (ValueError, OSError):
+        return True
+    return False
+
+
+def _git_links(root: Path) -> set[str]:
+    """Tracked paths whose git mode is a symlink (120000), whatever the checkout made
+    of them (a plain text file on Windows without symlink support)."""
+    out = gitutil.git(root, "ls-files", "-s", "-z")
+    links = set()
+    for rec in out.split("\0"):
+        if rec.startswith("120000 ") and "\t" in rec:
+            links.add(rec.split("\t", 1)[1])
+    return links
+
+
 # ---------------------------------------------------------------- run code
 
 def _project_rel(root: Path, arg: str) -> str | None:
@@ -165,9 +208,10 @@ def _exists(root: Path, r: str) -> bool:
 
 
 def run_code(root: Path, command: list[str], tracked: set[str]) -> tuple[list[str], list[str]]:
-    """(tracked files, project paths that are not tracked files) named on a run's
-    command line: any argument that is a project path, and the module of `-m pkg.mod`
-    with the `__init__.py` of the packages above it."""
+    """(tracked files, project files that are not tracked) named on a run's command
+    line: any argument that is a project path, and the module of `-m pkg.mod` with the
+    `__init__.py` of the packages above it. The interpreter (`command[0]`) and folders
+    are never reported as untracked."""
     found: list[str] = []
     other: list[str] = []
     for k, arg in enumerate(command):
@@ -192,8 +236,8 @@ def run_code(root: Path, command: list[str], tracked: set[str]) -> tuple[list[st
             continue
         if r in tracked:
             found.append(r)
-        elif _exists(root, r):
-            other.append(r)
+        elif k > 0 and _exists(root, r) and not root.joinpath(*r.split("/")).is_dir():
+            other.append(r)  # not the interpreter, not a folder: a file left untracked
     return list(dict.fromkeys(found)), list(dict.fromkeys(other))
 
 
@@ -315,8 +359,23 @@ def build_export(project: Project, slug: str, out: Path, include: list[str] = ()
     plan = ExportPlan()
     pdir = rec.dir.relative_to(root).as_posix()
 
+    links = _git_links(root)
+    skipped_links: list[str] = []
+    skipped_secrets: list[str] = []
+
+    def unsafe(src_rel: str) -> bool:
+        """Record and refuse a symlink, a path outside the project or a secret name."""
+        if src_rel in links or _linked(root, src_rel):
+            skipped_links.append(src_rel)
+            return True
+        if secret_name(src_rel):
+            skipped_secrets.append(src_rel)
+            return True
+        return False
+
     def copy(dest: str, src_rel: str) -> None:
-        plan.copies[dest] = root.joinpath(*src_rel.split("/"))
+        if not unsafe(src_rel):
+            plan.copies[dest] = root.joinpath(*src_rel.split("/"))
 
     # manuscript: Markdown loses its tags, everything else is copied
     md_files: list[ManuscriptFile] = []
@@ -324,6 +383,8 @@ def build_export(project: Project, slug: str, out: Path, include: list[str] = ()
         dest = p[len(pdir) + 1:]
         src = root.joinpath(*p.split("/"))
         if PurePosixPath(p).suffix.lower() == ".md":
+            if unsafe(p):
+                continue
             try:
                 text = src.read_bytes().decode("utf-8")
             except UnicodeDecodeError as e:
@@ -417,17 +478,43 @@ def build_export(project: Project, slug: str, out: Path, include: list[str] = ()
     tracked_set = set(tracked)
     code: list[str] = []
     untracked: list[str] = []
+    by_run: dict[str, list[str]] = {}
     for ref in sorted(needed):
         found, other = run_code(root, list(needed[ref].model.command or []), tracked_set)
+        by_run[ref] = found
         code += found
         untracked += [f"{o} ({ref})" for o in other]
     code = list(dict.fromkeys(code))
+    generated = {"CLAIMS.md", "PROVENANCE.md", MANIFEST, *plan.texts}
+    excluded: list[str] = []
+    kept: list[str] = []
     for p in code:
-        if p not in plan.copies:
-            copy(p, p)
+        if p in plan.copies:
+            kept.append(p)
+            continue
+        if secret_name(p) or p in links or _linked(root, p):
+            unsafe(p)  # reported with every other copy refused for safety
+            continue
+        parts = p.split("/")
+        in_study = any(p.startswith(f"{f}/") for f in folders.values())
+        if (p in generated
+                or (in_study and len(parts) > 3 and parts[2] in ("notes", "reviews"))
+                or (parts[0] == "papers" and "manuscript" in parts[2:3])
+                or not (p.endswith(".py") or parts[0] == "library" or in_study)):
+            excluded.append(p)
+            continue
+        copy(p, p)
+        kept.append(p)
+    code = kept
     if untracked:
         plan.warnings.append("run code not exported (not a tracked file): "
                              + ", ".join(dict.fromkeys(untracked)))
+    if excluded:
+        plan.warnings.append(
+            "run code not exported (only .py files, library/ and the listed studies' "
+            "folders are; excluded paths never are): "
+            + ", ".join(f"{p} ({', '.join(r for r in sorted(needed) if p in by_run[r])})"
+                        for p in excluded))
 
     # library
     entries = [src for d, src in sorted(plan.copies.items())
@@ -454,6 +541,12 @@ def build_export(project: Project, slug: str, out: Path, include: list[str] = ()
             raise ExportError(f"--include matches {p}, which the export already writes "
                               "from elsewhere; narrow the glob")
         copy(p, p)
+    if skipped_links:
+        plan.warnings.append("not exported (a symlink, or outside the project): "
+                             + ", ".join(dict.fromkeys(skipped_links)))
+    if skipped_secrets:
+        plan.warnings.append("not exported (a secret-looking name): "
+                             + ", ".join(dict.fromkeys(skipped_secrets)))
 
     # CLAIMS.md
     lines = ["# Claims", "",

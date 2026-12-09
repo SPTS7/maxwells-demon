@@ -620,11 +620,15 @@ def test_run_code_exported_from_command(project, tmp_path):
         "manuscript/main.md": f"# t\n\nx = 1.234 [{c1}] and 1.234 [{c2}].\n"})
     l2_review(project, rec.slug)
     plan = build_export(project, rec.slug, tmp_path / "o")
-    for rel in ("scripts/sim.py", "scripts/conf.ini", "library/sim.py",
+    for rel in ("scripts/sim.py", "library/sim.py",
                 "library/helper.py", "library/__init__.py"):
         assert rel in plan.manifest["files"], rel
     assert {"library/helper.py", "library/sim.py"} <= set(plan.manifest["library"])
-    assert plan.warnings == []
+    # only .py files, library/ and the listed studies' folders: conf.ini is named, not copied
+    assert "scripts/conf.ini" not in plan.manifest["files"]
+    assert plan.warnings == [
+        "run code not exported (only .py files, library/ and the listed studies' folders "
+        f"are; excluded paths never are): scripts/conf.ini ({s1}/{r1})"]
 
 
 def test_untracked_run_code_warns(project, tmp_path):
@@ -642,6 +646,102 @@ def test_untracked_run_code_warns(project, tmp_path):
     assert "scripts/sim.py" not in plan.manifest["files"]
     assert plan.warnings == [f"run code not exported (not a tracked file): "
                              f"scripts/sim.py ({sid}/{rid})"]
+
+
+def _one_run_paper(project, command, after=None):
+    """A closed study whose run used `command`, an approved claim, an L2-reviewed paper;
+    `after(folder)` writes more files before the paper is made."""
+    sid, rid = closed_study(project, command=command)
+    cid = approved_claim(project, sid, rid)
+    if after:
+        after(_folder(project, sid))
+        commit_all(project, "more files")
+    rec = make_paper(project, studies=[sid], claims=[cid], files={
+        "manuscript/main.md": f"# t\n\nx = 1.234 [{cid}].\n"})
+    l2_review(project, rec.slug)
+    return rec, sid, rid
+
+
+def test_symlinked_run_code_and_include_not_copied(project, tmp_path):
+    outside = tmp_path / "outside.py"
+    outside.write_text("SECRET = 1\n", encoding="utf-8")
+    link = project.root / "library" / "ext.py"
+    link.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.symlink(outside, link)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks not available")
+    _write(project, "scripts/sim.py", RUN_CODE)
+    commit_all(project, "run code and a link")
+    assert gitutil.git(project.root, "ls-files", "-s", "library/ext.py").startswith("120000")
+    rec, *_ = _one_run_paper(project, [sys.executable, "scripts/sim.py", "library/ext.py"])
+    plan = build_export(project, rec.slug, tmp_path / "o", include=["library/**"])
+    assert "library/ext.py" not in plan.copies
+    assert "library/ext.py" not in plan.manifest["files"]
+    assert "library/ext.py" not in plan.manifest["library"]
+    assert ("not exported (a symlink, or outside the project): library/ext.py"
+            in plan.warnings)
+
+
+def test_secret_named_on_command_or_included_not_copied(project, tmp_path):
+    _write(project, "scripts/sim.py", RUN_CODE)
+    _write(project, ".env", "TOKEN=x\n")
+    _write(project, "keys/server.pem", "-----\n")
+    commit_all(project, "run code and secrets")
+    rec, sid, rid = _one_run_paper(
+        project, [sys.executable, "scripts/sim.py", "--env", ".env"])
+    plan = build_export(project, rec.slug, tmp_path / "o", include=["keys/**", ".env"])
+    files = plan.manifest["files"]
+    assert ".env" not in files and "keys/server.pem" not in files
+    assert "scripts/sim.py" in files
+    assert ("not exported (a secret-looking name): .env, keys/server.pem"
+            in plan.warnings)
+
+
+@pytest.mark.parametrize("name, secret", [
+    (".env", True), (".env.local", True), ("a/b.pem", True), ("tls.KEY", True),
+    ("id_rsa", True), ("id_ed25519.pub", True), ("aws_credentials.json", True),
+    ("my-secret.txt", True), ("sim.py", False), ("keyboard.py", False),
+    ("environment.yml", False)])
+def test_secret_names(name, secret):
+    from maxwells_demon.export import secret_name
+    assert secret_name(name) is secret
+
+
+def test_run_code_respects_exclusions(project, tmp_path):
+    def more(folder):
+        _write(project, f"studies/{folder}/notes/n.py", "x = 1\n")
+        _write(project, f"studies/{folder}/reviews/r.py", "x = 1\n")
+    _write(project, "scripts/sim.py", RUN_CODE)
+    _write(project, "CLAIMS.md", "# mine\n")
+    commit_all(project, "run code")
+    folder = "S-001-toy"
+    rec, sid, rid = _one_run_paper(project, [
+        sys.executable, "scripts/sim.py", f"studies/{folder}/notes/n.py",
+        f"studies/{folder}/reviews/r.py", "CLAIMS.md",
+        "papers/paper-a/manuscript/main.md"], after=more)
+    assert _folder(project, sid) == folder
+    plan = build_export(project, rec.slug, tmp_path / "o")
+    for rel in (f"studies/{folder}/notes/n.py", f"studies/{folder}/reviews/r.py",
+                "papers/paper-a/manuscript/main.md"):
+        assert rel not in plan.manifest["files"], rel
+    assert plan.copies.get("CLAIMS.md") is None  # the generated one is kept
+    [w] = [w for w in plan.warnings if w.startswith("run code")]
+    for rel in (f"studies/{folder}/notes/n.py", f"studies/{folder}/reviews/r.py",
+                "CLAIMS.md", "papers/paper-a/manuscript/main.md"):
+        assert rel in w, rel
+
+
+def test_not_tracked_warning_skips_interpreter_and_directories(project):
+    from maxwells_demon.export import run_code
+    root = project.root
+    (root / "venv" / "bin").mkdir(parents=True)
+    (root / "venv" / "bin" / "python").write_text("", encoding="utf-8")
+    (root / "data").mkdir()
+    (root / "loose.py").write_text("", encoding="utf-8")
+    found, other = run_code(root, ["venv/bin/python", "data", "loose.py", "-m", "data.mod"],
+                            set())
+    assert found == [] and other == ["loose.py", "data.mod"]
 
 
 def test_absolute_figure_command_warns(project, tmp_path, monkeypatch):
