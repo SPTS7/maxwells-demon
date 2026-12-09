@@ -1,0 +1,161 @@
+import pytest
+from hypothesis import assume, given, settings
+from hypothesis import strategies as st
+
+from maxwells_demon.latex.common import Problem
+from maxwells_demon.latex.inline import Refs, convert_inline
+from maxwells_demon.latex.text import UNICODE, escape_code, escape_text, escape_url
+
+
+def C(s, line=1):
+    problems: list[Problem] = []
+    refs = Refs()
+    out = convert_inline(s, "main.md", line, problems, refs)
+    return out, problems, refs
+
+
+@pytest.mark.parametrize("src, out", [
+    ("5% of A&B #1 {x} ~ ^ a\\b",
+     "5\\% of A\\&B \\#1 \\{x\\} \\textasciitilde{} \\textasciicircum{} a\\textbackslash{}b"),
+    ("snake_case a_b_c", "snake\\_case a\\_b\\_c"),
+    ("*em* _em_ **bold** ***both***",
+     "\\emph{em} \\emph{em} \\textbf{bold} \\textbf{\\emph{both}}"),
+    ("`x_1 & y`", "\\texttt{x\\_1 \\& y}"),
+    ("$x_1 + \\alpha$ [C-0001] here", "$x_1 + \\alpha$ here"),
+    ("costs \\$5", "costs \\$5"),
+    ("[link](https://e.org/a%20b#s)", "\\href{https://e.org/a\\%20b\\#s}{link}"),
+    ("<https://e.org/x>", "\\url{https://e.org/x}"),
+    ("see [@smith2020; @doe2021]", "see \\cite{smith2020,doe2021}"),
+    ("[@smith2020, p. 3]", "\\cite[p.~3]{smith2020}"),
+    ("@eq:energy, @fig:x and @tab:t.",
+     "\\eqref{eq:energy}, Figure~\\ref{fig:x} and Table~\\ref{tab:t}."),
+    ("a  \nb", "a\\\\\nb"),
+    ("a\\\nb", "a\\\\\nb"),
+    ("café ± 0.1 µm, 5 °C, 2 \u212b, a–b—c, ‘q’ “qq” … ≈ ≤ ≥ α Ω",
+     "café \\ensuremath{\\pm} 0.1 \\textmu{}m, 5 \\textdegree{}C, 2 \\AA{}, a--b---c,"
+     " `q' ``qq'' \\ldots{} \\ensuremath{\\approx} \\ensuremath{\\leq} \\ensuremath{\\geq}"
+     " $\\alpha$ $\\Omega$"),
+])
+def test_conversions(src, out):
+    got, problems, _ = C(src)
+    assert problems == []
+    assert got == out
+
+
+def test_refs_and_cites_recorded():
+    _, _, refs = C("see [@smith2020; @doe2021]")
+    assert refs.cites == [("smith2020", "main.md", 1), ("doe2021", "main.md", 1)]
+    _, _, refs = C("@eq:energy, @fig:x and @tab:t.", line=7)
+    assert refs.refs[0] == ("eq:energy", "main.md", 7)
+
+
+@pytest.mark.parametrize("src, out", [
+    ("mail a@b.org or @ alone", "mail a@b.org or @ alone"),
+    ("[sic] and 5 * 3", "[sic] and 5 * 3"),
+    ("50%", "50\\%"),
+    ("x = 1.234 [C-0001], so y", "x = 1.234, so y"),
+])
+def test_prose_that_looks_like_syntax(src, out):
+    got, problems, _ = C(src)
+    assert problems == []
+    assert got == out
+
+
+@pytest.mark.parametrize("src, needle", [
+    ("$x", "unclosed $"),
+    ("$5 and $10", "unmatched $"),
+    ("$\\alpha [C-0001]$", "claim tag inside maths"),
+    ("$α$", "non-ASCII"),
+    ("[see @smith2020]", "citation"),
+    ("[@a2020; @b2021, p. 3]", "locator"),
+    ("as @smith2020 shows", "[@key]"),
+    ("x<sup>2</sup>", "HTML"),
+    ("note[^1]", "footnote"),
+    ("t {#sec:x}", "label"),
+    ("an ![a](b.png) image", "own line"),
+    ("$$x$$ inline", "display"),
+    ("*open", "unclosed"),
+    ("__x__", "emphasis"),
+    ("§", "U+00A7"),
+    ("ο", "U+03BF"),
+])
+def test_inline_errors(src, needle):
+    _, problems, _ = C(src)
+    assert len(problems) == 1, problems
+    assert needle.lower() in problems[0].message.lower()
+    assert problems[0].line == 1 and problems[0].file == "main.md"
+
+
+def test_error_line_numbers():
+    _, problems, _ = C("a\nb $x", line=10)
+    assert [p.line for p in problems] == [11]
+
+
+def test_image_with_text_or_two_images_is_an_error():
+    # The block pass leaves these as paragraph text; only the inline pass rejects them.
+    for src in ("![a](figures/a.pdf) ![b](figures/b.pdf)", "text ![a](figures/a.pdf){#fig:a}"):
+        _, problems, _ = C(src)
+        assert problems and all("own line" in p.message for p in problems)
+
+
+@pytest.mark.parametrize("src", [
+    "a [@smith2020;\n@doe2021] b\nc",
+    "[@smith2020,\np. 3] and\n*em\nem* $x\n+ y$ `co\nde`",
+    "[li\nnk](https://e.org) x<b\nr> end",
+    "plain\n\n  indented [C-0001]\nlast",
+])
+def test_output_lines_map_onto_input_lines(src):
+    got, _, _ = C(src)
+    assert got.count("\n") == src.count("\n")
+
+
+def test_multiline_cite_and_locator():
+    got, problems, refs = C("a [@smith2020;\n@doe2021] b")
+    assert problems == [] and got == "a \\cite{smith2020,doe2021}%\n b"
+    assert refs.cites == [("smith2020", "main.md", 1), ("doe2021", "main.md", 2)]
+    got, problems, _ = C("[@smith2020, pp.\n3-4]")
+    assert problems == [] and got == "\\cite[pp.~3-4]{smith2020}%\n"
+
+
+def test_nested_emphasis_and_link_text():
+    got, problems, _ = C("**a *b* c** and [*x* $y$](https://e.org)")
+    assert problems == []
+    assert got == "\\textbf{a \\emph{b} c} and \\href{https://e.org}{\\emph{x} $y$}"
+
+
+def test_claim_tag_in_code_is_removed():
+    got, problems, _ = C("`x [C-0001]` y")
+    assert problems == [] and got == "\\texttt{x} y"
+
+
+def test_more_errors():
+    for src, needle in [("[a](https://e.org \"t\")", "url"), ("****x****", "4 or more"),
+                        ("[@smith2020, see @doe2021]", "locator"), ("a\x01b", "U+0001"),
+                        ("`é ±`", "U+00B1")]:
+        _, problems, _ = C(src)
+        assert len(problems) == 1 and needle.lower() in problems[0].message.lower(), (src, problems)
+
+
+def test_text_helpers():
+    problems: list[Problem] = []
+    assert escape_text("é\n", "f.md", 4, problems) == "é\n" and problems == []
+    escape_text("é\n§", "f.md", 4, problems)
+    assert [p.line for p in problems] == [5] and "U+00A7" in problems[0].message
+    assert escape_code("a\\b ~", "f.md", 1, []) == "a\\textbackslash{}b \\textasciitilde{}"
+    assert escape_url("a%b#c\\d") == "a\\%b\\#c\\\\d"
+    assert UNICODE["ε"] == "$\\varepsilon$" and UNICODE["ϕ"] == "$\\phi$"
+    assert "ο" not in UNICODE and "Α" not in UNICODE and "\u00c5" not in UNICODE
+
+
+_TOKENS = ["a", "b", "x", "1", "2", "+", "-", "=", "(", ")", "[", "]", "{", "}", "^", "_",
+           ",", ".", "\\alpha", "\\frac{a}{b}", "\\\\", "\\$", "\\%", "\\&", "\\sum_{i}",
+           "\\mathrm{d}", "'", "|"]
+
+
+@settings(max_examples=200)
+@given(st.lists(st.sampled_from(_TOKENS), min_size=1).map("".join))
+def test_inline_math_property(m):
+    assume(not m[0].isspace() and not m[-1].isspace())
+    got, problems, _ = C(f"Let ${m}$ hold.")
+    assert f"${m}$" in got
+    assert problems == []
