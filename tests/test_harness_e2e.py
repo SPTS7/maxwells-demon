@@ -122,11 +122,20 @@ def test_upgrade_path(fresh, monkeypatch):
     assert "already in sync" in demon("sync")
 
 
-def test_setup_skill_order_with_two_harnesses(fresh):
+def test_setup_skill_order_with_two_harnesses(fresh, monkeypatch):
     """The setup-project skill's steps after the user's yes, in its exact order, with a
     harness change in the drafts: sync --no-commit, one setup commit (through the real
     pre-commit hook), mcp add per preset, setup done."""
+    import os
+    import shutil
     import subprocess
+    import sys
+    from pathlib import Path
+    bindir = Path(sys.executable).parent
+    if shutil.which("demon", path=str(bindir)) is None:
+        pytest.skip("demon console script not installed next to the interpreter")
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}")
+    assert shutil.which("demon"), "the pre-commit hook needs demon on PATH to actually run"
     agents = fresh / "AGENTS.md"
     agents.write_text(agents.read_text(encoding="utf-8").replace(
         "Not set up yet — run the setup-project skill.", "Muon g-2 analysis."),

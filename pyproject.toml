@@ -28,3 +28,6 @@ packages = ["src/maxwells_demon"]
 testpaths = ["tests"]
 # Slow tests still run by default; skip them with `-m "not slow"`.
 markers = ["slow: builds the wheel or does other slow work"]
+
+[tool.hatch.build.targets.sdist]
+exclude = [".claude", ".hypothesis", ".superpowers", "docs/superpowers"]

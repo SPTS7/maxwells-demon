@@ -6,3 +6,5 @@ dist/
 .superpowers/
 .superpowers-report-*.md
 docs/superpowers/
+.claude/worktrees/
+.hypothesis/

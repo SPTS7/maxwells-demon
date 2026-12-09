@@ -42,6 +42,8 @@ runs for you.
    precedence; later changes go in amendments locked with `demon lock S-001 --amendment <file>`.
 4. `demon run S-001 -- <cmd>` makes a confirmatory run (clean tree, cached, provenance recorded,
    locked amendments noted). Use `--exploratory` to look around; it never confirms anything.
+   The script reads its parameters from the JSON file named by `DEMON_PARAMS` and must write its
+   outputs into the directory `DEMON_RUN_DIR`; files written anywhere else are not recorded.
 5. Write `verdict.md`, commit it, and `demon study analysed S-001 --verdict supported`.
 6. `demon new review S-001 --level L1`; a reviewer fills in findings, marks it passed, and
    commits it. Then `demon study reviewed S-001` and `demon study close S-001`.
@@ -109,7 +111,8 @@ Projects made by an older demon keep working until then; `demon check` warns whe
 figures, and the Markdown manuscript lives in `manuscript/*.md`. Every result number is tagged
 `1.23 [C-0001]` and `demon check` compares it with the claim; parameters and definitions go in
 `untagged_ok`. `demon figure <slug>` runs each figure script on the declared confirmatory runs
-only and records hashes in `figures/<name>.prov.json`. A paper leaves the repo only through
+only and records hashes in `figures/<name>.prov.json`. A figure script reads its inputs from the
+file named by `DEMON_FIGURE_INPUTS` and writes the figure to the path in `DEMON_FIGURE_OUT`. A paper leaves the repo only through
 `demon export <slug> --out <dir>`, and only after a passed L2 review of the whole paper made after
 its last change (`status: submitted` needs the same). The export holds the tag-free manuscript,
 figures, the listed studies, runs, claims and library code, `CLAIMS.md` (number -> claim),
@@ -142,11 +145,17 @@ as the shipped ones) and run `demon sync`. Set `harnesses` in `.demon/config.yam
 harness's files and removes the dropped one's (files you edited are left in place). The
 Claude Code hooks are conveniences; what binds is the CLI, the git hook and CI.
 
+Approvals are only as strong as their signatures. By default a `Demon-Approved` commit is
+unsigned, so anything that can run git (an agent with a shell, for instance) can forge one. The
+real guarantee is `require_signed_approvals: true` in `.demon/config.yaml`: approvers sign their
+commits (GPG or SSH) and CI needs the signers' public keys (for SSH, an allowed-signers file set
+as `gpg.ssh.allowedSignersFile`) so that the signatures verify.
+
 ## Notes
 
 - The run cache keys git-tracked files only: when a run reads git-ignored data, use `--no-cache`.
   Run outputs are kept by content hash in `.demon/store/objects/`; large ones are not committed.
-- Provenance lives in commit trailers (`Demon-Lock`, `Demon-Run`, `Demon-Approved`): merge
+- Provenance lives in commit trailers (`Demon-Lock`, `Demon-Run`, `Demon-Approved`, and other `Demon-*` trailers): merge
   branches with merge commits (no squash or rebase merges) and use full-depth clones in CI.
 
 ## Logo
