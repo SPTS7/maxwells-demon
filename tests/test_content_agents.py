@@ -1,0 +1,44 @@
+"""The six shipped role definitions."""
+import re
+
+import pytest
+
+from maxwells_demon.model.agent import ROLES
+from maxwells_demon.resources import load_agents
+
+AGENTS = load_agents()
+
+
+def test_six_roles_shipped():
+    assert set(AGENTS) == set(ROLES)
+
+
+def test_tiers():
+    tiers = {n: a.tier for n, a in AGENTS.items()}
+    assert tiers == {"setup": "strong", "researcher": "strong", "reviewer": "strong",
+                     "writer": "standard", "librarian": "standard", "clerk": "fast"}
+
+
+def test_reviewer_edits_only_reviews():
+    assert AGENTS["reviewer"].may_edit == ["studies/*/reviews/**"]
+
+
+@pytest.mark.parametrize("role,needles", [
+    ("researcher", ["demon run", "library/REGISTRY.md"]),
+    ("reviewer", ["demon new review", "FATAL"]),
+    ("writer", ["[C-nnnn]"]),
+    ("clerk", ["demon save"]),
+    ("setup", ["setup-project", "demon setup done"]),
+])
+def test_required_mentions(role, needles):
+    for n in needles:
+        assert n in AGENTS[role].body, f"{role}: {n}"
+
+
+def test_no_role_mentions_running_approve_itself():
+    for name, a in AGENTS.items():
+        text = " ".join([a.description, a.inputs, a.output, a.body])
+        for sentence in re.split(r"(?<=[.;!?])\s+|\n", text):
+            if "demon approve" in sentence:
+                low = sentence.lower()
+                assert "never" in low or "user" in low, f"{name}: {sentence}"
