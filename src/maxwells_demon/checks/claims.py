@@ -87,8 +87,20 @@ def _status_free(data: bytes | None):
     return parsed
 
 
+def _substantive(root, sha: str, rp: str) -> bool:
+    """Commit `sha` changed `rp` (a study.yaml) in a key other than `status`, compared
+    with its first parent (an added, removed or unparseable file counts)."""
+    here = gitutil.show_bytes(root, sha, rp)
+    before = gitutil.show_bytes(root, f"{sha}^1", rp)
+    if here is None or before is None:
+        return True
+    a, b = _status_free(here), _status_free(before)
+    return a is None or b is None or a != b
+
+
 def substantive_last_change(project, path: Path | None) -> str | None:
-    """For a study.yaml: the newest commit touching it whose content differs from its
+    """For a study.yaml: the newest commit (in topological order, so a backdated
+    commit cannot hide behind an older one) touching it whose content differs from its
     first parent's in any key other than `status` (the commit adding it counts). For
     any other path, or a dirty or missing file, the same answer as `_last_change`.
     Reviews are judged against this, so a status-only step keeps a review valid."""
@@ -97,19 +109,35 @@ def substantive_last_change(project, path: Path | None) -> str | None:
         return last
     root = project.root
     rp = path.relative_to(root).as_posix()
-    log = gitutil.git(root, "log", "--format=%H %P", "--", rp)
-    for line in log.splitlines():
-        sha, *parents = line.split()
-        here = gitutil.show_bytes(root, sha, rp)
-        if not parents:
-            return sha
-        before = gitutil.show_bytes(root, parents[0], rp)
-        if before is None or here is None:
-            return sha
-        a, b = _status_free(here), _status_free(before)
-        if a is None or b is None or a != b:
+    log = gitutil.git(root, "log", "--topo-order", "--format=%H", "--", rp)
+    for sha in log.split():
+        if _substantive(root, sha, rp):
             return sha
     return last
+
+
+def _companions(path: Path | None) -> list[Path]:
+    """Files whose committed change counts like a change to the target itself:
+    the study's verdict.md beside its study.yaml."""
+    if path is not None and path.name == "study.yaml":
+        return [path.parent / "verdict.md"]
+    return []
+
+
+def _dirty(project, path: Path) -> bool:
+    return bool(gitutil.git(project.root, "status", "--porcelain", "--", str(path)))
+
+
+def _changed_since(project, base: str, path: Path, substantive: bool) -> bool:
+    """A commit reachable from HEAD but not from `base` changed `path` (for a
+    study.yaml with `substantive`: in a key other than `status`). Merge topology and
+    commit dates do not matter: every such commit is looked at."""
+    root = project.root
+    rp = path.relative_to(root).as_posix()
+    shas = gitutil.git(root, "rev-list", f"{base}..HEAD", "--", rp).split()
+    if not substantive or path.name != "study.yaml":
+        return bool(shas)
+    return any(_substantive(root, sha, rp) for sha in shas)
 
 
 def _after(root, last: str, sha: str) -> bool:
@@ -119,22 +147,32 @@ def _after(root, last: str, sha: str) -> bool:
         return False
 
 
+def _still_current(project, path: Path, base: str, substantive: bool) -> bool:
+    """Nothing that counts changed in the target (or its verdict.md) after `base`."""
+    if _changed_since(project, base, path, substantive):
+        return False
+    return not any(_changed_since(project, base, c, False) for c in _companions(path))
+
+
 def review_qualifies(project, target_id: str, path: Path | None = None,
                      reviews=None) -> bool:
-    """The target file is clean and committed, and a committed passed review at >= the
-    promotion level was made at or after its last substantive change. `reviews`, if
-    given, must already be committed ones (`committed_reviews`). Shared by the checks
-    and `demon approve`."""
+    """The target file (and a study's verdict.md) is clean and committed, and a
+    committed passed review at >= the promotion level was made at or after its last
+    substantive change: no commit the review cannot see changed the target in a key
+    other than `status`, or changed verdict.md at all. `reviews`, if given, must
+    already be committed ones (`committed_reviews`). Shared by the checks and
+    `demon approve`."""
     if path is None:
         path = target_path(project, target_id)
     try:
         last = substantive_last_change(project, path)
-        if last is None:
+        if last is None or any(_dirty(project, c) for c in _companions(path)):
             return False
         need = _LEVEL[project.config.review.promotion_level]
         return any(
             rv.target == target_id and rv.result == "passed"
             and _LEVEL[rv.level] >= need and _after(project.root, last, rv.reviewed_commit)
+            and _still_current(project, path, rv.reviewed_commit, substantive=True)
             for rv in (committed_reviews(project, target_id) if reviews is None
                        else reviews))
     except gitutil.GitError:
@@ -142,15 +180,16 @@ def review_qualifies(project, target_id: str, path: Path | None = None,
 
 
 def _approved(project, target_id: str, path: Path | None, reviews=None) -> bool:
-    """Qualifying review, and an approval after the literal last change (so a
-    status-only step such as `closed` still needs a fresh approval)."""
+    """Qualifying review, and an approval after the literal last change of the target
+    and of a study's verdict.md (so a status-only step such as `closed` still needs a
+    fresh approval)."""
     if not review_qualifies(project, target_id, path, reviews):
         return False
     try:
         last = _last_change(project, path)
         return last is not None and any(
-            _after(project.root, last, c) for c in
-            gitutil.commits_with_trailer(project.root, "Demon-Approved", target_id))
+            _after(project.root, last, c) and _still_current(project, path, c, False)
+            for c in gitutil.commits_with_trailer(project.root, "Demon-Approved", target_id))
     except gitutil.GitError:
         return False
 
@@ -338,4 +377,51 @@ def pending_use(project) -> list[Finding]:
             if cid in pending:
                 out.append(Finding("error", "pending-use", rel(project, p),
                                    f"pending claim {cid} is quoted before approval"))
+    return out
+
+
+_STEP = {"analysed": "analysed {sid} --verdict <verdict>",
+         "reviewed": "reviewed {sid}", "closed": "close {sid}"}
+
+
+def _status_at(root, commit: str, rp: str):
+    data = gitutil.show_bytes(root, commit, rp)
+    if data is None:
+        return None
+    try:
+        parsed = YAML(typ="safe").load(data.decode("utf-8"))
+    except Exception:
+        return None
+    return parsed.get("status") if isinstance(parsed, dict) else None
+
+
+@register("transition")
+def transition(project) -> list[Finding]:
+    """A study reaches analysed/reviewed/closed only through `demon study`, whose commit
+    carries `Demon-Transition: <sid> <status>`; a hand edit skips its preconditions."""
+    out = []
+    root = project.root
+    for r in load_records(project):
+        if r.kind != "study" or r.error:
+            continue
+        sid = r.model.id
+        try:
+            # -G: only commits whose diff touches a `status:` line
+            log = gitutil.git(root, "log", "-G^status:", "--format=%H%x00%(trailers:"
+                              "key=Demon-Transition,valueonly,separator=%x2C)", "--", r.rel)
+        except gitutil.GitError:
+            continue
+        for line in log.splitlines():
+            if "\0" not in line:
+                continue
+            sha, trailers = line.split("\0", 1)
+            new = _status_at(root, sha, r.rel)
+            if new not in _STEP or new == _status_at(root, f"{sha}^1", r.rel):
+                continue
+            if f"{sid} {new}" in (t.strip() for t in trailers.split(",")):
+                continue
+            step = _STEP[new].format(sid=sid)
+            out.append(Finding("warning", "transition", r.rel,
+                               f"commit {sha[:12]} set {sid} to {new!r} by hand, skipping "
+                               f"its preconditions; use `demon study {step}`"))
     return out

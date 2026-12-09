@@ -281,6 +281,7 @@ def test_study_approved(project):
     data = read_yaml(sdir / "study.yaml")
     data.update(status="closed", verdict="supported")
     write_yaml(sdir / "study.yaml", data)
+    (sdir / "verdict.md").write_text("# Verdict\n\nsupported\n", encoding="utf-8")
     _commit_all(project)
     assert not study_approved(project, "S-001")
     _pass_review(project, "S-001")

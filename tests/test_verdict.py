@@ -133,6 +133,7 @@ def test_valid_closed_studies_are_clean(project):
     lock_study(project, "S-001")
     assert _run(project) is not None
     _set_study(sdir, status="closed", verdict="supported")
+    (sdir / "verdict.md").write_text("# Verdict\n\nsupported\n", encoding="utf-8")
     _commit_all(project, "close")
     assert _verdict(project) == []
     _pass_review(project, "S-001")
