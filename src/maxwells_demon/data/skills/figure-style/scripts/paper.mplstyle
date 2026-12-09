@@ -1,0 +1,19 @@
+# Paper figure style: single column 3.4 in; for double column set the figsize width to 7.0.
+figure.figsize: 3.4, 2.4
+font.size: 8
+axes.labelsize: 8
+axes.titlesize: 8
+xtick.labelsize: 7
+ytick.labelsize: 7
+legend.fontsize: 7
+legend.frameon: False
+lines.linewidth: 1.0
+lines.markersize: 3
+axes.linewidth: 0.6
+xtick.direction: in
+ytick.direction: in
+axes.prop_cycle: cycler('color', ['0072B2', 'D55E00', '009E73', 'CC79A7', 'E69F00', '56B4E9', '000000'])
+savefig.format: pdf
+savefig.bbox: tight
+savefig.dpi: 300
+pdf.fonttype: 42
