@@ -46,3 +46,8 @@ def test_lookup_needs_record_success_and_store_dir(project):
     assert cache.lookup(project, "k").run_id == "R-2"  # newest wins
     cache.record(project, _meta("k", exit_code=1, run_id="R-3"))
     assert cache.lookup(project, "k").run_id == "R-2"  # failures ignored
+
+
+def test_scaffold_gitignores_cache_index_and_study_yaml_not_in_key(project):
+    assert ".demon/cache/" in (project.root / ".gitignore").read_text().split()
+    assert "studies/*/study.yaml" in project.config.cache_exclude

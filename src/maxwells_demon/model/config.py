@@ -26,5 +26,5 @@ class DemonConfig(BaseModel):
     store: str = ".demon/store"
     cache_exclude: list[str] = Field(default_factory=lambda: [
         "studies/*/runs/**", "studies/*/reviews/**", "log/**",
-        "archive/**", "literature/**", "**/*.md"])
+        "archive/**", "literature/**", "**/*.md", "studies/*/study.yaml"])
     large_file_bytes: int = 1_000_000

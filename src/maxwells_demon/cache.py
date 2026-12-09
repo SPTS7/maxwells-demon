@@ -18,8 +18,6 @@ from maxwells_demon import gitutil
 from maxwells_demon.model.run import RunMetadata
 from maxwells_demon.project import Project
 
-_EXCLUDE_ENTRY = ".demon/cache/"
-
 
 def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
@@ -45,8 +43,9 @@ def cache_key(project: Project, command: list[str], params: dict,
         "env": env_hash(project),
     }
     if not gitutil.is_clean(project.root):
-        # tracked_tree reads the index; fold in uncommitted edits so that a
-        # dirty (exploratory) run can never reuse a result from other code.
+        # tracked_tree reads the index; fold in uncommitted edits to tracked
+        # files (best effort for exploratory runs; untracked files are not
+        # covered, but confirmatory runs require a clean tree anyway).
         payload["worktree"] = _sha(gitutil.git(project.root, "diff", "HEAD").encode("utf-8"))
     blob = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
     return _sha(blob.encode("utf-8"))
@@ -56,24 +55,9 @@ def _index(project: Project) -> Path:
     return project.root / ".demon" / "cache" / "index.jsonl"
 
 
-def _ignore_locally(project: Project) -> None:
-    """Keep the cache index out of git status without touching tracked files."""
-    path = Path(gitutil.git(project.root, "rev-parse", "--git-path", "info/exclude"))
-    if not path.is_absolute():
-        path = project.root / path
-    existing = path.read_text(encoding="utf-8") if path.exists() else ""
-    if _EXCLUDE_ENTRY not in existing.split():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a", encoding="utf-8", newline="\n") as f:
-            if existing and not existing.endswith("\n"):
-                f.write("\n")
-            f.write(_EXCLUDE_ENTRY + "\n")
-
-
 def record(project: Project, meta: RunMetadata) -> None:
     idx = _index(project)
     idx.parent.mkdir(parents=True, exist_ok=True)
-    _ignore_locally(project)
     with idx.open("a", encoding="utf-8", newline="\n") as f:
         f.write(json.dumps(meta.model_dump(mode="json")) + "\n")
 

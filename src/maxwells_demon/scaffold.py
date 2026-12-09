@@ -10,7 +10,7 @@ DIRS = ["decisions", "claims", "studies", "papers", "library", "tests",
         "literature/summaries", "literature/refs", "log", "archive",
         ".demon/agents", ".demon/skills", ".demon/cache"]
 
-GITIGNORE = ".demon/store/\nliterature/refs/\n.venv/\n"
+GITIGNORE = ".demon/store/\n.demon/cache/\nliterature/refs/\n.venv/\n"
 
 
 def _git(root: Path, *args: str) -> None:

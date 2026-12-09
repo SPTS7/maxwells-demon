@@ -76,13 +76,6 @@ def run_study(project: Project, study_id: str, command: list[str],
             raise RunError("working tree is not clean; commit or stash before a confirmatory run")
         lock_hash = study.lock_hash
         dirty = False
-        if study.status == "preregistered":
-            # Committed before the key is computed so the tree is stable across runs.
-            data = read_yaml(meta_path)
-            data["status"] = "running"
-            write_yaml(meta_path, data)
-            gitutil.commit(root, [meta_path], f"run: start {study_id}",
-                           {"Demon-Study": study_id})
 
     params_path = sdir / "params.yaml"
     params = read_yaml(params_path) if params_path.is_file() else {}
@@ -151,7 +144,13 @@ def run_study(project: Project, study_id: str, command: list[str],
         else:
             shutil.rmtree(tmp, ignore_errors=True)
 
-    gitutil.commit(root, [rdir], f"run: {study_id} {run_id}", {TRAILER: run_id})
+    paths = [rdir]
+    if not exploratory and study.status == "preregistered":
+        data = read_yaml(meta_path)
+        data["status"] = "running"
+        write_yaml(meta_path, data)
+        paths.append(meta_path)
+    gitutil.commit(root, paths, f"run: {study_id} {run_id}", {TRAILER: run_id})
     if exit_code != 0:
         raise RunError(f"command exited with status {exit_code} (run {run_id})")
     return meta

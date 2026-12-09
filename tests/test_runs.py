@@ -81,6 +81,8 @@ def test_run_writes_metadata_and_trailer(project, locked, counter):
     assert meta.commit != found[0]
     assert read_yaml(locked / "study.yaml")["status"] == "running"
     assert gitutil.is_clean(project.root)
+    changed = gitutil.git(project.root, "show", "--name-only", "--format=", found[0])
+    assert "study.yaml" in changed  # status bump rides in the single run commit
 
 
 def test_second_identical_run_is_cache_hit(project, locked, counter, capsys):
