@@ -16,8 +16,18 @@ _GITATTRIBUTES_LINE = "studies/*/runs/** -text"
 _STUDY_DIRS = ("amendments", "runs", "analysis", "reviews", "notes")
 
 
-def _empty(path: Path) -> bool:
-    return not path.is_dir() or not any(path.iterdir())
+def _empty(root: Path, path: Path) -> bool:
+    """No file that git would track (ignored files do not count)."""
+    if not path.is_dir():
+        return True
+    rel = path.relative_to(root).as_posix()
+    try:
+        out = subprocess.run(["git", "ls-files", "-z", "--cached", "--others",
+                              "--exclude-standard", "--", rel],
+                             cwd=root, capture_output=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return not any(path.iterdir())
+    return not out
 
 
 def _ignored(root: Path, rel: str, new_lines: list[str]) -> bool:
@@ -77,7 +87,7 @@ def files(root, mapping: Mapping) -> dict[str, str]:
 
     ignore_lines = scaffold.GITIGNORE.splitlines()
     for d in scaffold.DIRS:
-        if _empty(root / d) and not _ignored(root, d + "/.gitkeep", ignore_lines):
+        if _empty(root, root / d) and not _ignored(root, d + "/.gitkeep", ignore_lines):
             out[f"{d}/.gitkeep"] = ""
     text = _appended(_read(root / ".gitignore"), ignore_lines)
     if text is not None:
@@ -93,7 +103,7 @@ def files(root, mapping: Mapping) -> dict[str, str]:
         if not (root / base / "params.yaml").exists():
             out[f"{base}/params.yaml"] = "seed: 0\n"
         for d in _STUDY_DIRS:
-            if _empty(root / base / d):
+            if _empty(root, root / base / d):
                 out[f"{base}/{d}/.gitkeep"] = ""
 
     papers = root / "papers"
