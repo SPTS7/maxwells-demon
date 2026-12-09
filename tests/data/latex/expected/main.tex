@@ -1,0 +1,104 @@
+\documentclass{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\graphicspath{{../}}
+\input{macros}
+\title{Decay of a \emph{driven} oscillator}
+\author{}
+\date{}
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We measure the decay rate $\gamma = 0.12$ of a driven oscillator.
+\end{abstract}
+
+\section{Introduction}
+
+Damping is \emph{weak}, the drive is \textbf{strong}, and \texttt{x\_0} is fixed.
+See \href{https://example.org/notes?a=1\#top}{the notes} or \url{https://example.org/data}.
+Earlier work \cite{smith2020,doe2021} and \cite[p.~3]{smith2020} set the scale,
+at 20 \textdegree{}C \ensuremath{\pm} 0.5 and $\lambda$ \ensuremath{\approx} 3 \textmu{}m --- ``roughly''.
+A line ends with a hard break\\
+and continues here.
+
+\subsection{Model}
+
+\[
+x(t) = A e^{-\gamma t}
+\]
+
+\begin{equation}\label{eq:energy}
+E = \tfrac{1}{2} k A^2
+\end{equation}
+
+\begin{align}
+F &= -k x \label{eq:pair} \\
+p &= m v
+\end{align}
+
+From \eqref{eq:energy} and \eqref{eq:pair} the decay in Figure~\ref{fig:decay} follows; Table~\ref{tab:params} lists values.
+
+\subsubsection{Steps}
+
+\begin{itemize}
+\item Prepare the oscillator.
+
+\begin{itemize}
+\item Clamp the frame.
+\item Zero the sensor.
+\end{itemize}
+
+The clamp must be tight.
+\item Record the trace.
+\end{itemize}
+
+\begin{enumerate}
+\setcounter{enumi}{2}
+\item Fit the envelope.
+\item Report $\gamma$.
+\end{enumerate}
+
+\begin{quote}
+Measure twice, fit once.
+\end{quote}
+
+\begin{table}
+\centering
+\caption{Oscillator parameters.}
+\label{tab:params}
+\begin{tabular}{lr}
+\toprule
+Parameter & Value \\
+\midrule
+$k$ & 2.0 \\
+$m$ & 0.5 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}
+\centering
+\includegraphics[width=\linewidth]{figures/decay.pdf}
+\caption{Decay of x.}
+\label{fig:decay}
+\end{figure}
+
+\newcommand{\decay}{\gamma}
+
+\begin{verbatim}
+gamma = 0.12  # per second
+\end{verbatim}
+
+\input{sections/methods}
+
+\bibliographystyle{unsrt}
+\bibliography{references}
+
+\end{document}

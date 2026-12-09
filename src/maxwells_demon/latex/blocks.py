@@ -320,7 +320,7 @@ class _Parser:
                 elif not m.group(1):
                     self.problem(ln, "!include needs a path")
                 elif re.search(r"\s", m.group(1)):
-                    self.problem(ln, "!include takes one path")
+                    self.problem(ln, "bad !include path: it takes one path, with no spaces")
                 else:
                     blocks.append(Include(ln, m.group(1)))
                 i += 1
