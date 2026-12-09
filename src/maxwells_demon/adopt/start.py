@@ -22,7 +22,8 @@ version: 1
 name: {name}
 status_map: {{}}          # old status label -> exact|measured|open|refuted (unlisted -> open)
 questions: []            # - {{id: Q-01, question: "...", status: open}}
-studies: []              # - {{id: S-001, slug: decay, question: Q-01, status: on-hold, why: "one line"}}
+studies: []              # - {{id: S-001, slug: decay, question: Q-01, status: on-hold, mode: confirmatory, why: "one line"}}
+                         #   status: on-hold|dropped|preregistered; mode: confirmatory|exploratory
 batches: []
 # - id: B1
 #   title: ledger

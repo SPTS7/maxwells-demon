@@ -239,3 +239,13 @@ def test_summary_lists_top_level_files(messy):
     many = [Item(f"f{n:03d}.md", "100644", 10, "0" * 40) for n in range(300)]
     t = inv.summary(many).splitlines()
     assert len(t) <= 81 and any("more top-level files" in line for line in t)
+
+
+def test_mapping_template_lists_study_status_and_mode():
+    from typing import get_args
+    from maxwells_demon.model.adopt import StudyDecl
+    line = next(ln for ln in st.MAPPING_TEMPLATE.splitlines() if ln.startswith("studies:"))
+    for field in ("status", "mode"):
+        values = get_args(StudyDecl.model_fields[field].annotation)
+        assert "|".join(values) in st.MAPPING_TEMPLATE, field
+    assert "mode" in line
