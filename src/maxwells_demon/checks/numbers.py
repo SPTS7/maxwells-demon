@@ -9,14 +9,24 @@ from maxwells_demon.checks import Finding, register
 from maxwells_demon.checks.records import load_records, markdown_files, rel
 
 # The lookbehind keeps dates (2026-12-09), ranges (0.7-0.8), thousands separators
-# (1,234), ratios (3/4) and times (12:30) from yielding a partial number.
-# Between the number and its tag we allow closing markup (`**5.0**`, `$1.5$`), a
-# percent sign, or a short unit (up to three tokens such as `GeV`, `m/s`, `GeV/c^2`).
+# (1,234), ratios (3/4) and times (12:30) from yielding a partial number; a leading
+# `_`/`__` counts as emphasis only when it does not follow a word character.
+# Between the number and its tag we allow an uncertainty (`± 0.002`, `+/- 0.002`; the
+# central value is the one checked), closing markup (`**5.0**`, `$1.5$`, `_5.0_`), a
+# percent sign, or up to three unit tokens from an allowlist of unit symbols with
+# optional SI prefixes (`GeV`, `m/s^2`, `GeV/c^2`, `cm^-1`). Anything else (prose such as
+# `Table 2 shows [C-0001]`) is not a quoted number and the tag is reported unchecked.
 _MARKUP = r"(?:\*{1,2}|_{1,2}|\$|`)"
-_UNIT_ATOM = r"[A-Za-zµμΩÅ°]{1,5}(?:\^[-+]?\d{1,2})?"
-_UNIT_TOKEN = rf"{_UNIT_ATOM}(?:[/·]{_UNIT_ATOM})*"
+_PREFIX = r"(?:da|[YZEPTGMkhdcmµμunpfazy])"
+_BASE = (r"(?:eV|Hz|Pa|rad|sr|mol|cd|m|s|g|K|T|b|V|A|J|W|N|C|F|Ω|L)")
+_EXP = r"(?:\^[-+]?\d{1,2}|[⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,2})"
+_UNIT_ATOM = rf"(?:{_PREFIX}?{_BASE}|c|σ){_EXP}?"
+_UNIT_TOKEN = rf"{_UNIT_ATOM}(?:[/·]{_UNIT_ATOM})*(?![\w^])"
+_NUM = r"\d+(?:\.\d+)?(?:[eE][-+]?\d+)?"
+_START = r"(?:(?<![\w.,/:-])|(?<=(?<!\w)_)|(?<=(?<!\w)__))"
 NUMBER_TAG = re.compile(
-    r"(?<![\w.,/:-])(-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)"
+    rf"{_START}(-?{_NUM})"
+    rf"(?:\s*(?:±|\+/-|\+-)\s*{_NUM})?"
     rf"{_MARKUP}?(?:\s?%|(?:\s+{_UNIT_TOKEN}){{1,3}})?{_MARKUP}?"
     r"\s*\[(C-\d{4,})\]")
 TAG = re.compile(r"\[(C-\d{4,})\]")

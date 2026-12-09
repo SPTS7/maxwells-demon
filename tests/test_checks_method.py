@@ -571,3 +571,48 @@ def test_unlocked_amendment_warns(project):
     assert len(f) == 1 and f[0].level == "warning" and f[0].path.endswith(a.name)
     lock_amendment(project, "S-001", a, results_seen=False)
     assert _rules(run_checks(project, fast=True), "amendment-unlocked") == []
+
+
+def _num_findings(project, text):
+    (project.root / "STATE.md").write_text(text, encoding="utf-8")
+    return [f for f in run_checks(project, fast=True) if f.rule in ("numbers", "unchecked-tag")]
+
+
+def test_prose_words_are_not_units(project):
+    _claim(project, "open", values={"x": 0.731})
+    for text in ("Table 2 shows [C-0001] holds.\n", "over 10 runs [C-0001]\n",
+                 "in 2024 we saw [C-0001]\n"):
+        f = _num_findings(project, text)
+        assert [x for x in f if x.level == "error"] == [], text
+        assert [x.rule for x in f] == ["unchecked-tag"], text
+
+
+def test_allowlisted_units(project):
+    _claim(project, "open", values={"x": 9.81})
+    for good in ("9.81 m/s^2 [C-0001]\n", "9.81 cm^-1 [C-0001]\n", "9.81 MeV [C-0001]\n",
+                 "9.81 kg m^2 [C-0001]\n", "9.81 µs [C-0001]\n", "9.81 kHz [C-0001]\n",
+                 "9.81 σ [C-0001]\n", "9.81 mol [C-0001]\n"):
+        assert _num_findings(project, good) == [], good
+    f = _num_findings(project, "9.82 m/s^2 [C-0001]\n")
+    assert len(f) == 1 and f[0].level == "error"
+
+
+def test_uncertainty_checks_central_value(project):
+    _claim(project, "open", values={"m": 0.731})
+    for good in ("0.731 ± 0.002 GeV [C-0001]\n", "0.731 +/- 0.002 GeV [C-0001]\n",
+                 "0.731±0.002 [C-0001]\n"):
+        assert _num_findings(project, good) == [], good
+    for bad in ("0.732 ± 0.002 GeV [C-0001]\n", "0.732 +/- 0.731 [C-0001]\n"):
+        f = _num_findings(project, bad)
+        assert len(f) == 1 and f[0].level == "error" and "0.732" in f[0].message, bad
+
+
+def test_underscore_emphasis_around_number(project):
+    _claim(project, "open", values={"a": 5.0})
+    assert _num_findings(project, "_5.0_ [C-0001]\n") == []
+    assert _num_findings(project, "__5.0__ [C-0001]\n") == []
+    f = _num_findings(project, "_5.1_ [C-0001]\n")
+    assert len(f) == 1 and f[0].level == "error"
+    # an identifier is not emphasis
+    f = _num_findings(project, "x_5 [C-0001]\n")
+    assert [x.rule for x in f] == ["unchecked-tag"]
