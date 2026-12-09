@@ -97,4 +97,5 @@ def approve(project: Project, target_id: str, *, stdin=sys.stdin, input_fn=input
     return gitutil.commit(
         project.root, [], f"approve: {target_id}",
         {"Demon-Approved": target_id, "Demon-Approver": gitutil.user_name(project.root)},
-        allow_empty=True, sign=project.config.require_signed_approvals)
+        allow_empty=True, sign=project.config.require_signed_approvals,
+        verify=False)  # an empty bookkeeping commit: nothing for the hook to check

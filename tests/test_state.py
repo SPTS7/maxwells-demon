@@ -46,6 +46,8 @@ def test_index_omits_approval_status_shows_pending_in_status(project):
 def test_missing_index_is_warning(project):
     assert not _gen(project)
     _claim(project, "open")
+    assert not _gen(project)  # new claim writes the index
+    (project.root / "claims" / "INDEX.md").unlink()
     found = _gen(project)
     assert len(found) == 1 and found[0].level == "warning" and "run demon index" in found[0].message
 
@@ -53,10 +55,11 @@ def test_missing_index_is_warning(project):
 def test_stale_index_flagged(project):
     _claim(project, "open")
     _commit(project)
-    assert _gen(project)[0].level == "warning"  # no index yet
+    (project.root / "claims" / "INDEX.md").unlink()
+    assert _gen(project)[0].level == "warning"  # no index
     write_claims_index(project)
     assert not _gen(project)
-    _claim(project, "open")
+    _claim(project, "measured")  # status edited after `demon new claim`
     found = _gen(project)
     assert found and found[0].level == "error" and "run demon index" in found[0].message
 

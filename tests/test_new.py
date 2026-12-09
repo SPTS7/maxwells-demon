@@ -44,6 +44,14 @@ def test_new_claim_and_decision(project):
     assert read_md(d)[0]["status"] == "open"
 
 
+def test_new_claim_keeps_index_current(project):
+    from maxwells_demon.checks import run_checks
+    new_claim(project, "first")
+    new_claim(project, "second")
+    assert [f for f in run_checks(project, fast=True) if f.rule == "generated-current"] == []
+    assert "C-0002" in (project.root / "claims" / "INDEX.md").read_text()
+
+
 def test_new_review_for_study(project):
     d = new_study(project, "x", "Q-01")
     p = new_review(project, "S-001", "L1")

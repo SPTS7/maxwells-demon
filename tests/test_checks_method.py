@@ -12,6 +12,7 @@ from maxwells_demon.checks.claims import claim_approved, study_approved
 from maxwells_demon.checks.numbers import NUMBER_TAG, quoted_matches
 from maxwells_demon.checks.records import scan_ids
 from maxwells_demon.frontmatter import read_md, read_yaml, write_md, write_yaml
+from maxwells_demon.index import write_claims_index
 from maxwells_demon.lock import lock_study
 from maxwells_demon.new import PREREG_HEADINGS, new_claim, new_review, new_study
 from maxwells_demon.runs import run_study
@@ -54,6 +55,7 @@ def _claim(project, status="measured", values=None, source=None):
     meta["values"] = values if values is not None else {"x": 0.731}
     meta["source"] = source if source is not None else {}
     write_md(path, meta, body)
+    write_claims_index(project)  # as a user would after editing the claim
     return path
 
 

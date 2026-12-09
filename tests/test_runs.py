@@ -184,17 +184,52 @@ def test_dirty_exploratory_never_uses_cache(project, study, counter):
     assert cache.lookup(project, meta.cache_key) is None
 
 
-def test_commit_failure_rolls_back(project, locked, counter):
-    hook = project.root / ".git" / "hooks" / "pre-commit"
-    hook.write_text("#!/bin/sh\nexit 1\n")
-    hook.chmod(0o755)
+def test_commit_failure_rolls_back_but_keeps_outputs(project, locked, counter, monkeypatch):
+    real_commit = gitutil.commit
+
+    def failing(*a, **k):
+        raise gitutil.GitError("simulated commit failure")
+
+    monkeypatch.setattr(gitutil, "commit", failing)
     before = (locked / "study.yaml").read_bytes()
-    with pytest.raises(RunError):
+    with pytest.raises(RunError, match="failed-R-") as exc:
         run_study(project, "S-001", CMD)
     assert (locked / "study.yaml").read_bytes() == before
     assert [p for p in (locked / "runs").iterdir() if p.name.startswith("R-")] == []
-    assert not project.store_dir.exists() or list(project.store_dir.iterdir()) == []
+    kept = [p for p in project.store_dir.iterdir()]
+    assert len(kept) == 1 and kept[0].name.startswith("failed-R-")
+    assert (kept[0] / "out.txt").is_file()
+    assert str(kept[0]) in str(exc.value)
     assert gitutil.is_clean(project.root)
     assert not (project.root / ".demon" / "cache" / "index.jsonl").exists()
-    hook.unlink()
+    monkeypatch.setattr(gitutil, "commit", real_commit)
     assert run_study(project, "S-001", CMD).cache_hit_of is None
+
+
+def test_run_commit_skips_hooks(project, locked, counter):
+    hook = project.root / ".git" / "hooks" / "pre-commit"
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+    meta = run_study(project, "S-001", CMD)
+    assert (locked / "runs" / meta.run_id / "metadata.json").is_file()
+
+
+def test_preflight_refuses_without_executing(project, study, counter):
+    bad = project.root / "claims" / "C-0001.md"
+    bad.parent.mkdir(exist_ok=True)
+    bad.write_text("---\nid: C-0001\nstatus: nonsense\n---\n", encoding="utf-8")
+    with pytest.raises(RunError, match="schema"):
+        run_study(project, "S-001", CMD, exploratory=True)
+    assert _count(counter) == 0
+    assert not project.store_dir.exists() or list(project.store_dir.iterdir()) == []
+    assert [p for p in (study / "runs").iterdir() if p.name.startswith("R-")] == []
+
+
+def test_cli_preflight_prints_findings(project, study, counter, monkeypatch):
+    monkeypatch.chdir(project.root)
+    bad = project.root / "claims" / "C-0001.md"
+    bad.write_text("---\nid: C-0001\nstatus: nonsense\n---\n", encoding="utf-8")
+    r = CliRunner().invoke(app, ["run", "S-001", "--exploratory", "--", *CMD])
+    assert r.exit_code == 1
+    assert "ERROR schema claims/C-0001.md" in r.output
+    assert _count(counter) == 0

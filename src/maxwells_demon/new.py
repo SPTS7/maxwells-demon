@@ -4,6 +4,7 @@ from pathlib import Path
 from maxwells_demon import gitutil
 from maxwells_demon.frontmatter import read_md, read_yaml, write_md, write_yaml
 from maxwells_demon.ids import next_id
+from maxwells_demon.index import write_claims_index
 from maxwells_demon.model.claim import Claim
 from maxwells_demon.model.decision import Decision
 from maxwells_demon.model.review import Review
@@ -37,6 +38,7 @@ def new_claim(project: Project, statement: str) -> Path:
     path = project.claims_dir / f"{cid}.md"
     write_md(path, Claim(id=cid, statement=statement, status="open").model_dump(mode="json"),
              f"\n{statement}\n")
+    write_claims_index(project)  # a new claim must not leave the index stale
     return path
 
 

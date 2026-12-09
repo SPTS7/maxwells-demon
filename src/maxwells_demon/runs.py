@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from maxwells_demon import cache, gitutil
+from maxwells_demon.checks import run_checks
 from maxwells_demon.frontmatter import read_yaml, write_yaml
 from maxwells_demon.lock import prereg_hash
 from maxwells_demon.model.run import RunMetadata
@@ -76,6 +77,14 @@ def run_study(project: Project, study_id: str, command: list[str],
             raise RunError("working tree is not clean; commit or stash before a confirmatory run")
         lock_hash = study.lock_hash
         dirty = False
+
+    # Preflight: the run commit skips the pre-commit hook, so refuse up front (before
+    # anything executes) if the tree would fail it; finished results are never at risk.
+    errors = [f for f in run_checks(project, fast=True) if f.level == "error"]
+    if errors:
+        lines = "\n".join(f"{f.level.upper()} {f.rule} {f.path}: {f.message}" for f in errors)
+        raise RunError("`demon check --fast` fails; fix these before running "
+                       "(nothing was executed):\n" + lines)
 
     params_path = sdir / "params.yaml"
     params = read_yaml(params_path) if params_path.is_file() else {}
@@ -149,7 +158,9 @@ def run_study(project: Project, study_id: str, command: list[str],
         write_yaml(meta_path, data)
         paths.append(meta_path)
     try:
-        gitutil.commit(root, paths, f"run: {study_id} {run_id}", {TRAILER: run_id})
+        # Preflighted above and only demon-generated paths: skip the hook.
+        gitutil.commit(root, paths, f"run: {study_id} {run_id}", {TRAILER: run_id},
+                       verify=False)
     except gitutil.GitError as e:
         if original_study_yaml is not None:
             meta_path.write_bytes(original_study_yaml)
@@ -158,9 +169,13 @@ def run_study(project: Project, study_id: str, command: list[str],
         except gitutil.GitError:
             pass
         shutil.rmtree(rdir, ignore_errors=True)
+        kept = ""
         if tmp is not None:
-            shutil.rmtree(tmp, ignore_errors=True)
-        raise RunError(f"could not commit run {run_id}: {e}") from e
+            # Never throw away a finished run's results: park them outside the cache.
+            failed = project.store_dir / f"failed-{run_id}"
+            tmp.rename(failed)
+            kept = f"; outputs kept in {failed}"
+        raise RunError(f"could not commit run {run_id}: {e}{kept}") from e
 
     if tmp is not None:
         if exit_code != 0:

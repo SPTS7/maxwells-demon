@@ -61,13 +61,19 @@ def _require_clean_outside(project: Project, sdir: Path) -> None:
                       f":(exclude){rel}")
     if out:
         raise LockError("uncommitted changes outside the study folder:\n" + out)
+    # The lock commit skips the pre-commit hook, so run its checks here instead.
+    from maxwells_demon.checks import run_checks  # late: checks.prereg imports this module
+    errors = [f for f in run_checks(project, fast=True) if f.level == "error"]
+    if errors:
+        raise LockError("`demon check --fast` fails; fix these before locking:\n" + "\n".join(
+            f"{f.level.upper()} {f.rule} {f.path}: {f.message}" for f in errors))
 
 
 def _commit_or_restore(project: Project, paths: list[Path], yaml_path: Path,
                        original: bytes, subject: str, trailers: dict[str, str]) -> str:
     """Commit; on failure restore study.yaml and unstage so no lock exists without a commit."""
     try:
-        return gitutil.commit(project.root, paths, subject, trailers)
+        return gitutil.commit(project.root, paths, subject, trailers, verify=False)
     except gitutil.GitError as e:
         yaml_path.write_bytes(original)
         try:

@@ -87,6 +87,14 @@ def test_approve_commit_trailers(project, study):
     assert latest_approval(project, study) == sha
 
 
+def test_approve_commit_skips_hooks(project, study):
+    _pass_review(project, study)
+    hook = project.root / ".git" / "hooks" / "pre-commit"
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+    assert approve(project, study, stdin=Tty(), input_fn=lambda _: "yes")
+
+
 def test_claim_summary_and_approve(project, study):
     c = new_claim(project, "E = mc^2")
     meta, body = read_md(c)

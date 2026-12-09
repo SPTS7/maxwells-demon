@@ -109,30 +109,58 @@ def _failing_hook(project):
     return hook
 
 
-def test_lock_study_commit_failure_restores_state(project, study):
+@pytest.fixture
+def failing_commit(monkeypatch):
+    real = gitutil.commit
+
+    def fail(*a, **k):
+        raise gitutil.GitError("simulated commit failure")
+
+    monkeypatch.setattr(gitutil, "commit", fail)
+    return lambda: monkeypatch.setattr(gitutil, "commit", real)
+
+
+def test_lock_study_commit_failure_restores_state(project, study, failing_commit):
     before = (study / "study.yaml").read_bytes()
-    _failing_hook(project)
     with pytest.raises(LockError):
         lock_study(project, "S-001")
     assert (study / "study.yaml").read_bytes() == before
     assert gitutil.git(project.root, "diff", "--cached", "--name-only") == ""
     assert lock_commit(project, "S-001") is None
-    (project.root / ".git" / "hooks" / "pre-commit").unlink()
+    failing_commit()
     assert lock_study(project, "S-001")
 
 
-def test_lock_amendment_commit_failure_restores_state(project, study):
+def test_lock_amendment_commit_failure_restores_state(project, study, monkeypatch):
     lock_study(project, "S-001")
     f = _amend(study)
     before = (study / "study.yaml").read_bytes()
-    hook = _failing_hook(project)
+    real = gitutil.commit
+    monkeypatch.setattr(gitutil, "commit",
+                        lambda *a, **k: (_ for _ in ()).throw(gitutil.GitError("boom")))
     with pytest.raises(LockError):
         lock_amendment(project, "S-001", f, results_seen=True)
     assert (study / "study.yaml").read_bytes() == before
     assert gitutil.git(project.root, "diff", "--cached", "--name-only") == ""
     assert f.exists()
-    hook.unlink()
+    monkeypatch.setattr(gitutil, "commit", real)
     assert lock_amendment(project, "S-001", f, results_seen=True)
+
+
+def test_lock_commits_skip_hooks(project, study):
+    _failing_hook(project)
+    assert lock_study(project, "S-001")
+    assert lock_amendment(project, "S-001", _amend(study), results_seen=False)
+
+
+def test_lock_preflight_refuses_failing_tree(project, study):
+    bad = project.root / "claims" / "C-0001.md"
+    bad.write_text("---\nid: C-0001\nstatus: nonsense\n---\n", encoding="utf-8")
+    gitutil.git(project.root, "add", "-A")
+    gitutil.git(project.root, "commit", "-q", "-m", "bad claim")
+    with pytest.raises(LockError, match="schema"):
+        lock_study(project, "S-001")
+    assert read_yaml(study / "study.yaml")["status"] == "draft"
 
 
 def test_crlf_prereg_locks_and_checks_clean(project, tmp_path):
