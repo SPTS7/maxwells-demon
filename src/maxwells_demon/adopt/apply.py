@@ -6,14 +6,15 @@ rolls back to the commit it started from."""
 from __future__ import annotations
 
 import datetime
+import os
 import re
-import shutil
 import subprocess
 from dataclasses import dataclass, field
 from io import StringIO
 from pathlib import Path, PurePosixPath
 
-from maxwells_demon import archive, gitutil, index, registry, state, sync
+from maxwells_demon import archive, gitutil, index, registry, scaffold, state, sync
+from maxwells_demon.adopt import STATE_FILE as ADOPT_STATE
 from maxwells_demon.adopt import (AdoptError, _root, load_adopt_state, load_mapping,
                                   save_adopt_state)
 from maxwells_demon.adopt import approval, provenance, skeleton
@@ -93,11 +94,13 @@ def _branch(root: Path) -> str:
                           text=True, encoding="utf-8").stdout.strip()
 
 
-def _ignored(root: Path, paths: list[str]) -> list[str]:
-    """Paths the repository's ignore rules match (tracked or not)."""
+def _ignored(root: Path, paths: list[str], no_index: bool = True) -> list[str]:
+    """Paths the repository's ignore rules match: tracked or not (`no_index`), else only
+    those git would leave untracked."""
     if not paths:
         return []
-    proc = subprocess.run(["git", "check-ignore", "--no-index", "--stdin", "-z"], cwd=root,
+    args = ["git", "check-ignore", *(["--no-index"] if no_index else []), "--stdin", "-z"]
+    proc = subprocess.run(args, cwd=root,
                           input="\0".join(paths).encode("utf-8") + b"\0", capture_output=True)
     if proc.returncode not in (0, 1):
         raise gitutil.GitError("git check-ignore failed: "
@@ -360,17 +363,37 @@ def _build(project: Project, mapping: Mapping, base: str, res, items) -> ApplyPl
         if (root / p).exists() and p not in move_src:
             blocked.append(f"{p} exists on disk and is not tracked; apply would overwrite it "
                            f"(remove or rename it)")
-    fixed = ["AGENTS.md", "CLAUDE.md", "STATE.md", "PLAN.md", "archive/reasons.yaml",
-             "archive/INDEX.md", "claims/INDEX.md", "library/REGISTRY.md",
-             ".claude/agents/setup.md", ".claude/settings.json",
-             ".github/workflows/demon-check.yml", ".demon/generated.json",
-             f"log/{datetime.date.today():%Y-%m}.md",
-             *(f"studies/{d}/{f}" for d in dirs.values() for f in ("study.md", "params.yaml"))]
-    ignored = _ignored(root, sorted({*dests, *writes, *fixed}))
+    ignored = _ignored(root, sorted({*dests, *writes, *_created_paths(project, dirs)}))
     if ignored:
         blocked.append(f"{len(ignored)} destinations are ignored by .gitignore, so git would "
                        f"not track them: {_first(ignored)}; change the ignore rules or the "
                        f"mapping")
+    return out
+
+
+_STUDY_SUBDIRS = ("amendments", "runs", "analysis", "reviews", "notes")
+
+
+def _demon_ignores(rel: str) -> bool:
+    """Ignored by a folder line demon itself adds to .gitignore (the skeleton skips it)."""
+    for line in scaffold.GITIGNORE.splitlines():
+        d = line.strip().strip("/")
+        if line.strip().endswith("/") and "/" in d and (rel == d or rel.startswith(d + "/")):
+            return True
+    return False
+
+
+def _created_paths(project: Project, dirs: dict[str, str]) -> list[str]:
+    """Every path besides the records that apply or sync may create: templates, indexes,
+    the skeleton's study files and .gitkeeps, and what sync would write."""
+    out = ["AGENTS.md", "CLAUDE.md", "STATE.md", "PLAN.md", ".gitignore", ".gitattributes",
+           "archive/reasons.yaml", "archive/INDEX.md", "claims/INDEX.md",
+           "library/REGISTRY.md", ADOPT_STATE, f"log/{datetime.date.today():%Y-%m}.md"]
+    out += [f"{d}/.gitkeep" for d in scaffold.DIRS if not _demon_ignores(f"{d}/.gitkeep")]
+    for d in dirs.values():
+        out += [f"studies/{d}/study.md", f"studies/{d}/params.yaml"]
+        out += [f"studies/{d}/{sub}/.gitkeep" for sub in _STUDY_SUBDIRS]
+    out += list(sync.build_plan(project).write)
     return out
 
 
@@ -423,7 +446,7 @@ def plan(project) -> ApplyPlan:
             blocked.append(f"{batch} is {s}; the user runs: demon adopt approve {batch}")
     try:
         built = _build(project, mapping, st.base, res, items)
-    except (AdoptError, ValueError) as e:
+    except (AdoptError, ValueError, KeyError, gitutil.GitError, sync.SyncError) as e:
         out = ApplyPlan(files=len(items))
         out.blocked = blocked + [" ".join(str(e).split())]
         return out
@@ -432,53 +455,65 @@ def plan(project) -> ApplyPlan:
 
 
 def _commit(root: Path, subject: str, locks: list[str]) -> str:
-    """Stage everything (the tree was clean before apply) and commit it, without passing
-    thousands of paths on the command line."""
+    """Commit what is staged, without passing thousands of paths on the command line."""
     trailers = ["Demon-Adopt: applied", *(f"Demon-Lock: {x}" for x in locks)]
-    gitutil.git(root, "add", "-A")
     gitutil.git(root, "commit", "-q", "--no-verify", "-m", subject, "-m", "\n".join(trailers))
     return gitutil.head(root)
 
 
-def _write_new(root: Path, rel: str, text: str, created: list[Path]) -> None:
+class _Touched:
+    """Every path apply or sync writes, and which of them (and of their folders) did not
+    exist before: on roll-back exactly those are deleted."""
+
+    def __init__(self, root: Path):
+        self.root = root
+        self.paths: list[str] = []
+        self.new: list[Path] = []
+        self.new_dirs: list[Path] = []
+        self._seen: set[str] = set()
+
+    def dir(self, path: Path) -> None:
+        for d in [path, *path.parents]:
+            if d == self.root or d.exists():
+                break
+            if d not in self.new_dirs:
+                self.new_dirs.append(d)
+
+    def __call__(self, *rels: str) -> None:
+        for rel in rels:
+            if rel in self._seen:
+                continue
+            self._seen.add(rel)
+            self.paths.append(rel)
+            path = self.root / rel
+            if not os.path.lexists(path):
+                self.new.append(path)
+            self.dir(path.parent)
+
+
+def _write_new(root: Path, rel: str, text: str) -> None:
     path = root / rel
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("x", encoding="utf-8", newline="\n") as f:
-        created.append(path)
         f.write(text)
 
 
-def _ignored_now(root: Path) -> set[str]:
-    """Ignored untracked files and folders on disk (folders end with /)."""
-    proc = subprocess.run(["git", "ls-files", "-z", "--others", "--ignored",
-                           "--exclude-standard", "--directory"], cwd=root, capture_output=True)
-    if proc.returncode != 0:
-        raise gitutil.GitError("git ls-files failed: "
-                               + proc.stderr.decode(errors="replace").strip())
-    return {x for x in proc.stdout.decode("utf-8", "surrogateescape").split("\0") if x}
-
-
-def _rollback(project: Project, journal: dict[str, str], created: list[Path],
-              ignored_before: set[str]) -> None:
+def _rollback(project: Project, journal: dict[str, str], touched: _Touched) -> None:
     root = project.root
-    for p in created:  # an ignored file survives `git clean`; reset restores tracked ones
+    for p in touched.new:  # new, so ours; an ignored one would survive `git clean`
         p.unlink(missing_ok=True)
     for args in (("reset", "-q", "--hard", "HEAD"), ("clean", "-qfd")):
         subprocess.run(["git", *args], cwd=root, capture_output=True)
-    try:
-        for rel in sorted(_ignored_now(root) - ignored_before):  # new, so ours
-            path = root / rel.rstrip("/")
-            if path.is_dir() and not path.is_symlink():
-                shutil.rmtree(path, ignore_errors=True)
-            else:
-                path.unlink(missing_ok=True)
-    except gitutil.GitError:
-        pass
+    for d in sorted(touched.new_dirs, key=lambda x: len(x.parts), reverse=True):
+        try:
+            d.rmdir()
+        except OSError:
+            pass  # gone already, or holds something that is not ours
     sync.journal_restore(project, journal)
 
 
 def apply(project) -> str:
-    """Execute the plan as one commit; on any failure leave the branch as it was."""
+    """Execute the plan as one commit; on any failure leave the tree as it was."""
     project = _project(project)
     p = plan(project)
     if p.blocked:
@@ -487,10 +522,10 @@ def apply(project) -> str:
     mapping = load_mapping(project)
     st = load_adopt_state(project)
     journal = sync.journal_read(project)
-    created: list[Path] = []
-    ignored_before = _ignored_now(root)
+    touched = _Touched(root)
     try:
         for old, new in p.moves:
+            touched.dir((root / new).parent)
             (root / new).parent.mkdir(parents=True, exist_ok=True)
             gitutil.git(root, "--literal-pathspecs", "mv", "--", old, new)
         for old, _ in p.moves:  # git mv leaves the emptied folders behind
@@ -503,28 +538,43 @@ def apply(project) -> str:
             if planned and int(next_id(project, kind)[2:]) > min(planned):
                 raise AdoptError(f"the moves brought {kind} IDs the plan did not foresee")
         for rel, text in p.writes.items():
-            _write_new(root, rel, text, created)
+            touched(rel)
+            _write_new(root, rel, text)
         for rel, text in skeleton.files(root, mapping).items():
+            touched(rel)
             if rel in _APPENDED:
                 (root / rel).write_text(text, encoding="utf-8", newline="\n")
             else:
-                _write_new(root, rel, text, created)
-        today = datetime.date.today().isoformat()
-        archive.record(project, [archive.Reason(f"archive/{e.from_}", e.from_, e.reason, today)
+                _write_new(root, rel, text)
+        today = datetime.date.today()
+        touched(archive.REASONS, ADOPT_STATE)
+        archive.record(project, [archive.Reason(f"archive/{e.from_}", e.from_, e.reason,
+                                                today.isoformat())
                                  for b in mapping.batches for e in b.entries
                                  if e.action in ("archive", "split")])
         st.stage = "applied"
         save_adopt_state(project, st)
-        sync.apply(project, sync.build_plan(project), commit=False)
+        sync_plan = sync.build_plan(project)
+        touched(*sync_plan.write)
+        sync.apply(project, sync_plan, commit=False)
+        touched("claims/INDEX.md", "library/REGISTRY.md", index.ARCHIVE_INDEX)
         index.write_claims_index(project)
         registry.write_registry(project)
         index.write_archive_index(project)
+        gitutil.git(root, "add", "-A")
+        # STATE.md last, so its snapshot sees everything else staged.
+        log = f"log/{today:%Y-%m}.md"
+        touched("STATE.md", log)
         state.save_state(project)
-        ignored = sorted(_ignored_now(root) - ignored_before)
+        ignored = _ignored(root, [x for x in touched.paths if os.path.lexists(root / x)],
+                           no_index=False)
         if ignored:
             raise AdoptError(f"new files are ignored, so git would not track them: "
                              f"{_first(ignored)}")
+        gitutil.git(root, "add", "--", "STATE.md", log)
         return _commit(root, f"adopt: apply mapping ({p.files} files)", p.locks)
     except Exception as e:
-        _rollback(project, journal, created, ignored_before)
-        raise AdoptError(f"apply failed, nothing changed: {' '.join(str(e).split())}") from e
+        _rollback(project, journal, touched)
+        raise AdoptError(f"apply failed, nothing changed in the tree: "
+                         f"{' '.join(str(e).split())} (the git pre-commit hook demon "
+                         f"installed stays; it only checks demon projects)") from e
