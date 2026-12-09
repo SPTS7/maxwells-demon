@@ -1,11 +1,24 @@
 import importlib
 import pkgutil
+import sys
 
 import typer
+from typer.core import TyperGroup
 
 from maxwells_demon import __version__, commands
+from maxwells_demon.project import NotAProject
 
-app = typer.Typer(help="Maxwell's demon: enforce the scientific method.", no_args_is_help=True)
+
+class _DemonGroup(TyperGroup):
+    def invoke(self, ctx):
+        try:
+            return super().invoke(ctx)
+        except NotAProject as e:
+            typer.echo(f"error: not a maxwells-demon project ({e})", err=True)
+            sys.exit(2)
+
+
+app = typer.Typer(cls=_DemonGroup, help="Maxwell's demon: enforce the scientific method.", no_args_is_help=True)
 
 
 def _version(value: bool) -> None:

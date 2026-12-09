@@ -1,0 +1,80 @@
+import datetime
+from pathlib import Path
+
+from maxwells_demon import gitutil
+from maxwells_demon.frontmatter import read_md, read_yaml, write_md, write_yaml
+from maxwells_demon.ids import next_id
+from maxwells_demon.model.claim import Claim
+from maxwells_demon.model.decision import Decision
+from maxwells_demon.model.review import Review
+from maxwells_demon.model.study import StudyMeta
+from maxwells_demon.project import Project
+
+PREREG_HEADINGS = ["Hypothesis", "Measured quantity", "Predictions",
+                   "Falsification criterion", "Analysis plan", "Stopping rules"]
+
+
+def new_study(project: Project, slug: str, question: str) -> Path:
+    sid = next_id(project, "study")
+    meta = StudyMeta(id=sid, slug=slug, question=question, status="draft")
+    d = project.study_dir(f"{sid}-{slug}")
+    d.mkdir(parents=True)
+    write_yaml(d / "study.yaml", meta.model_dump(mode="json"))
+    (d / "study.md").write_text(f"# {sid} {slug}\n\nQuestion: {question}\n",
+                                encoding="utf-8", newline="\n")
+    body = "\n".join(f"## {h}\n\n" for h in PREREG_HEADINGS)
+    (d / "prereg.md").write_text(body, encoding="utf-8", newline="\n")
+    write_yaml(d / "params.yaml", {"seed": 0})
+    for sub in ("amendments", "runs", "analysis", "reviews", "notes"):
+        (d / sub).mkdir()
+        (d / sub / ".gitkeep").write_text("", encoding="utf-8")
+    return d
+
+
+def new_claim(project: Project, statement: str) -> Path:
+    cid = next_id(project, "claim")
+    project.claims_dir.mkdir(parents=True, exist_ok=True)
+    path = project.claims_dir / f"{cid}.md"
+    write_md(path, Claim(id=cid, statement=statement, status="open").model_dump(mode="json"),
+             f"\n{statement}\n")
+    return path
+
+
+def new_decision(project: Project, slug: str) -> Path:
+    did = next_id(project, "decision")
+    project.decisions_dir.mkdir(parents=True, exist_ok=True)
+    path = project.decisions_dir / f"{did}-{slug}.md"
+    meta = Decision(id=did, date=datetime.date.today(), status="open")
+    write_md(path, meta.model_dump(mode="json"),
+             f"\n# {did} {slug}\n\n## Context\n\n## Options\n\n## Decision\n")
+    return path
+
+
+def _owning_study_dir(project: Project, target: str) -> Path:
+    study_id = target
+    if target.startswith("C-"):
+        cpath = project.claims_dir / f"{target}.md"
+        if not cpath.is_file():
+            raise ValueError(f"unknown claim {target}")
+        meta, _ = read_md(cpath)
+        study_id = (meta.get("source") or {}).get("study")
+        if not study_id:
+            raise ValueError(f"claim {target} has no source.study")
+    for d in sorted(project.studies_dir.glob(f"{study_id}-*")):
+        if d.is_dir():
+            return d
+    if (project.studies_dir / study_id).is_dir():
+        return project.studies_dir / study_id
+    raise ValueError(f"no study folder for {study_id}")
+
+
+def new_review(project: Project, target: str, level: str) -> Path:
+    sdir = _owning_study_dir(project, target)
+    rid = next_id(project, "review")
+    reviewer = gitutil.user_name(project.root)
+    review = Review(id=rid, target=target, level=level, reviewer=reviewer,
+                    reviewed_commit=gitutil.head(project.root), result="blocked")
+    (sdir / "reviews").mkdir(exist_ok=True)
+    path = sdir / "reviews" / f"{rid}-{target}.md"
+    write_md(path, review.model_dump(mode="json"), "\n## Findings\n")
+    return path
