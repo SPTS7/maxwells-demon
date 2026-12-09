@@ -157,12 +157,16 @@ def _safe_rel(r: object) -> bool:
     return all(s not in ("", ".", "..") for s in parts) and parts[0].lower() != ".git"
 
 
+_STARTERS = {"readme", "readme.md", "readme.txt", "readme.rst", "license", "license.md",
+             "license.txt", "copying", ".gitignore"}
+
+
 def _starter(r: str) -> bool:
-    """A companion repository's own top-level file: `.git`, README*, LICENSE*,
-    .gitignore. Never overwritten or removed."""
+    """A companion repository's own file (case-insensitive): anything under `.git`, or
+    a top-level README, LICENSE, COPYING or .gitignore. The export never removes one,
+    and never overwrites one it did not write."""
     top = r.split("/")[0].lower()
-    return ("/" not in r and (top.startswith(("readme", "license", "licence"))
-                              or top == ".gitignore")) or top == ".git"
+    return top == ".git" or ("/" not in r and top in _STARTERS)
 
 
 def _no_symlinked_parent(out: Path, rel: str) -> None:
@@ -425,9 +429,10 @@ def build_export(project: Project, slug: str, out: Path, include: list[str] = ()
     dests = set(plan.copies) | set(plan.texts)
     for d in sorted(dests):
         target = out.joinpath(*d.split("/"))
-        if (d not in previous or _starter(d)) and (target.exists() or target.is_symlink()):
-            raise ExportError(f"{out}: {d} exists and was not written by the last export; "
-                              "move it away first")
+        if d not in previous and (target.exists() or target.is_symlink()):
+            kind = "a starter file of the companion repository" if _starter(d) else "a file"
+            raise ExportError(f"{out}: {d} exists ({kind}) and was not written by the last "
+                              "export; move it away first")
     plan.remove = sorted(r for r in previous
                          if r not in dests and r != MANIFEST and not _starter(r))
     for d in sorted(dests | set(plan.remove)):
