@@ -60,3 +60,8 @@ uv tool install .    # or: pip install .
 
 The mark and its variants (light/dark, monochrome, favicon, avatar, PNG sizes) are in
 [`assets/logo/`](assets/logo/); [`assets/logo/README.md`](assets/logo/README.md) says which file to use at which size.
+
+## Licence
+
+[MIT](LICENSE). The logo is covered by the same licence; its wordmark uses JetBrains Mono
+(SIL Open Font License), converted to outlines.

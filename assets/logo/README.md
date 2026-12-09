@@ -35,3 +35,7 @@ Lowercase `maxwells-demon` in JetBrains Mono SemiBold (SIL Open Font License), c
 
 - Leave clear space on every side at least as wide as the doorway (5/32 of the symbol's height).
 - Don't recolour particles, rotate the mark, or add the eyes back into the small versions.
+
+## Licence
+
+The logo files are released under the repository's [MIT licence](../../LICENSE). The wordmark is drawn from JetBrains Mono (SIL Open Font License 1.1), converted to outlines.
