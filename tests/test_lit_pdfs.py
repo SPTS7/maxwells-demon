@@ -274,3 +274,75 @@ def test_first_pages_real_pdf(tmp_path):
     junk = tmp_path / "junk.pdf"
     junk.write_bytes(bytes(range(256)) * 8)
     assert pdfs.first_pages(junk) == ""
+
+
+# --- fix round 1: comments, errata, fuzzy edges, rename errors ---------------
+
+FRAMED = "reads like a comment, reply or erratum on christensen1996tracer"
+COMMENT = (f"Comment on “{TRACER}”\nA. Critic\nWe argue that the analysis in "
+           "the paper is incomplete.")
+
+
+@pytest.mark.parametrize("framing", ["Comment on", "Reply to the", "Response to",
+                                     "Erratum:", "CORRIGENDUM", "Addendum to"])
+def test_comment_heading_with_title_not_renamed(proj, framing):
+    _drop(proj, "c.pdf")
+    text = f"{framing} “{TRACER}”\nA. Critic\nSome words."
+    res = intake(proj, REFS, extract=_texts({"c.pdf": text}))
+    assert res.renamed == []
+    assert res.unmatched == [("c.pdf", FRAMED)]
+    assert _names(proj) == ["c.pdf"]
+
+
+def test_comment_heading_with_cited_known_doi_not_renamed(proj):
+    _drop(proj, "c.pdf")
+    text = COMMENT + "\n[1] K. Christensen et al., doi:10.1103/PhysRevLett.77.107"
+    res = intake(proj, REFS, extract=_texts({"c.pdf": text}))
+    assert res.renamed == []
+    assert res.unmatched == [("c.pdf", FRAMED)]
+
+
+def test_comment_heading_with_cited_doi_first_not_renamed(proj):
+    _drop(proj, "c.pdf")
+    text = "doi:10.1103/PhysRevLett.77.107\n" + COMMENT
+    res = intake(proj, REFS, extract=_texts({"c.pdf": text}))
+    assert res.renamed == []
+    assert res.unmatched == [("c.pdf", FRAMED)]
+
+
+def test_reply_paper_with_its_own_entry_matches(proj):
+    reply = "Reply to the comment on " + TRACER
+    refs = {**REFS, "christensen1997reply": _ref(reply, doi="10.1103/x.2", year=1997)}
+    _drop(proj, "r.pdf")
+    res = intake(proj, refs, extract=_texts({"r.pdf": reply + "\nK. Christensen"}))
+    assert res.renamed == [("r.pdf", "christensen1997reply", "title")]
+
+
+def test_title_beyond_first_80_words_does_not_match():
+    assert not pdfs.title_in(TRACER, f"{' '.join(['word'] * 80)} {TRACER}")
+    assert pdfs.title_in(TRACER, f"{' '.join(['word'] * 60)} {TRACER}")
+
+
+def test_fuzzy_title_needs_exact_first_and_last_words():
+    assert pdfs.title_in(TRACER, "Tracer dispersion in a self organised critical system")
+    assert not pdfs.title_in(TRACER, "Tracers dispersion in a self-organized critical system")
+    assert not pdfs.title_in(TRACER, "Tracer dispersion in a self-organized critical systems")
+
+
+def test_doi_trailing_brackets_and_quotes_stripped():
+    text = "[doi:10.1103/PhysRevLett.77.107] {10.1234/abc} '10.1234/xyz': 10.1234/q]."
+    assert pdfs.find_ids(text)[0] == ["10.1103/physrevlett.77.107", "10.1234/abc",
+                                      "10.1234/xyz", "10.1234/q"]
+
+
+def test_rename_error_listed_not_raised(proj, monkeypatch):
+    _drop(proj, "2301.01234.pdf")
+
+    def refuse(self, target):
+        raise PermissionError(13, "Permission denied")
+    monkeypatch.setattr(Path, "rename", refuse)
+    res = intake(proj, REFS, extract=_texts({}))
+    assert res.renamed == []
+    assert res.unmatched == [
+        ("2301.01234.pdf", "cannot rename to frette1996self.pdf: Permission denied")]
+    assert res.present == set()
