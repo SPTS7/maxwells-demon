@@ -56,6 +56,28 @@ def test_unknown_study_and_claim_listed(ready):
     assert any(sid in x and "twice" in x for x in m)
 
 
+def test_unknown_listed_id_reported_once(ready):
+    project, sid, _, cid = ready
+    make_paper(project, studies=[sid], claims=[cid, "C-0999", "C-0999"])
+    m = _msgs(project, "paper-refs")
+    assert sum("C-0999" in x and "does not exist" in x for x in m) == 1
+    assert sum("C-0999" in x and "twice" in x for x in m) == 1
+
+
+def test_archived_listed_ids_are_errors(ready):
+    project, sid, _, cid = ready
+    (project.root / "archive").mkdir(exist_ok=True)
+    (project.root / "archive" / "C-0777.md").write_text("old\n", encoding="utf-8")
+    sdir = project.root / "archive" / "studies" / "S-077-old"
+    sdir.mkdir(parents=True)
+    (sdir / "study.yaml").write_text("id: S-077\n", encoding="utf-8")
+    commit_all(project, "archive")
+    make_paper(project, studies=[sid, "S-077"], claims=[cid, "C-0777"])
+    m = _msgs(project, "paper-claims")
+    assert "C-0777 is archived" in m and "S-077 is archived" in m
+    assert not any("does not exist" in x for x in _msgs(project, "paper-refs"))
+
+
 def test_tag_of_unlisted_claim_is_error_with_line(ready):
     project, sid, _, cid = ready
     make_paper(project, studies=[sid], claims=[],
