@@ -19,6 +19,12 @@ def _fail(e: Exception) -> None:
     raise typer.Exit(1)
 
 
+def _fail_line(e: Exception) -> None:
+    """An unexpected record error, as one clean line."""
+    typer.echo(f"error: {' '.join(str(e).split()) or type(e).__name__}", err=True)
+    raise typer.Exit(1)
+
+
 def _print_report(r: lit.RefsReport) -> None:
     for old, key, how in r.renamed:
         typer.echo(f"renamed: {old} -> {key}.pdf ({how})")
@@ -122,6 +128,8 @@ def register(app: typer.Typer) -> None:
             users = used_by(proj, refs, key)
         except ERRORS as e:
             _fail(e)
+        except Exception as e:  # a malformed record elsewhere: one line, no traceback
+            _fail_line(e)
         typer.echo(f"{short_cite(r)}: {r.title}")
         typer.echo(f"status: {r.status} · priority: {r.priority}")
         typer.echo(f"why: {r.why}" if r.why else "why: (not given)")
@@ -144,6 +152,8 @@ def register(app: typer.Typer) -> None:
             outcomes = fetch_open_access(proj, load_refs(proj), keys or None)
         except ERRORS as e:
             _fail(e)
+        except Exception as e:  # a malformed record: one line, no traceback
+            _fail_line(e)
         for key, outcome in outcomes:
             typer.echo(f"{key}: {outcome}")
         _refresh(proj, commit=False)

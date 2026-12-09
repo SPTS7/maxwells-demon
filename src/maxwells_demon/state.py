@@ -62,11 +62,11 @@ def _short_head(root: Path) -> str:
 
 
 def _uncommitted(root: Path) -> list[str]:
+    from maxwells_demon.literature.refresh import porcelain_paths
     try:
-        out = gitutil.git(root, "status", "--porcelain", "-uall")
+        return porcelain_paths(root)
     except gitutil.GitError:
         return []
-    return [line[3:] for line in out.splitlines() if line.strip()]
 
 
 def checks_line(project) -> str:
