@@ -13,7 +13,7 @@ MENTIONS = {
     "promote-routine": ["demon index"],
     "setup-project": ["questions", "methods", "data", "conventions", "result", "harness",
                       "demon mcp", "demon sync", "demon setup done"],
-    "sync": ["demon sync --dry-run"],
+    "sync": ["demon migrate", "demon sync --dry-run"],
 }
 
 

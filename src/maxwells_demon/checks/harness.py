@@ -11,6 +11,8 @@ def sync_current(project) -> list[Finding]:
     try:
         if versioning.compare(project) != "same":
             return []  # the toolkit-version warning covers it
+        if versioning.pending_count(project) or versioning.layout_ahead(project):
+            return []  # likewise: demon migrate comes first
     except ValueError:
         return []
     try:

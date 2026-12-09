@@ -16,4 +16,6 @@ def toolkit_version(project) -> list[Finding]:
         return [Finding("warning", "toolkit-version", CONFIG, versioning.newer_message(project))]
     if state == "older":
         return [Finding("warning", "toolkit-version", CONFIG, versioning.older_message(project))]
+    if (n := versioning.pending_count(project)):
+        return [Finding("warning", "toolkit-version", CONFIG, versioning.pending_message(n))]
     return []

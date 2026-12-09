@@ -3,7 +3,6 @@ only what demon owns (files listed in `.demon/generated.json`, the AGENTS.md man
 demon's hooks in `.claude/settings.json`, demon's servers in `.mcp.json`, the git hook)."""
 import difflib
 import hashlib
-import io
 import json
 import os
 from dataclasses import dataclass, field
@@ -13,7 +12,6 @@ import maxwells_demon
 from maxwells_demon import ci, gitutil, versioning
 from maxwells_demon.adapters import load_adapters
 from maxwells_demon.adapters.claude import merge_mcp_json, merge_settings, strip_settings
-from maxwells_demon.frontmatter import _yaml
 from maxwells_demon.managed import END, START, ManagedError, render_block, replace_block
 from maxwells_demon.model.mcp import McpConfig, load_mcp
 from maxwells_demon.project import Project
@@ -150,20 +148,6 @@ def _agents_md(project: Project, block: str) -> str:
                         f"{START} and {END} around demon's block", AGENTS_MD) from e
 
 
-def _bump_config(project: Project, version: str) -> str | None:
-    raw = _read_text(project, CONFIG)
-    if raw is None:
-        return None
-    y = _yaml()
-    data = y.load(raw)
-    if not isinstance(data, dict) or data.get("toolkit_version") == version:
-        return None
-    data["toolkit_version"] = version
-    buf = io.StringIO()
-    y.dump(data, buf)
-    return buf.getvalue()
-
-
 def _stage(project: Project, plan: SyncPlan, rel: str, text: str) -> None:
     if _read(project, rel) != text.encode("utf-8"):
         plan.write[rel] = text
@@ -187,6 +171,8 @@ def _json_error(rel: str, e: ValueError) -> SyncError:
 def build_plan(project: Project) -> SyncPlan:
     """Work out what sync would change. Writes nothing."""
     versioning.require_not_older(project)
+    if versioning.compare(project) == "newer" or versioning.pending_count(project):
+        raise SyncError("the project is behind this demon; run demon migrate (it also syncs)")
     version = maxwells_demon.__version__
     agents, skills, mcp = _content(project)
     adapters = load_adapters()
@@ -266,8 +252,6 @@ def build_plan(project: Project) -> SyncPlan:
         _stage_json(project, plan, SETTINGS, settings, settings_text)
     _stage_json(project, plan, MCP_JSON, mcp_json, mcp_text)
 
-    if (cfg := _bump_config(project, version)) is not None:
-        plan.write[CONFIG] = cfg
     gen: dict = {"toolkit_version": version, "files": dict(sorted(plan.owned.items())),
                  "mcp_servers": plan.mcp_servers}
     if left:
