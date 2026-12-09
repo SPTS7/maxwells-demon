@@ -7,6 +7,7 @@ from pathlib import Path
 
 from maxwells_demon import gitutil
 from maxwells_demon.checks.claims import review_qualifies, target_path, verdict_problems
+from maxwells_demon.checks.records import load_runs
 from maxwells_demon.frontmatter import read_md, read_yaml
 from maxwells_demon.model.claim import Claim
 from maxwells_demon.model.review import Review
@@ -72,15 +73,24 @@ def approval_summary(project: Project, target_id: str) -> str:
         s = StudyMeta(**read_yaml(sdir / "study.yaml"))
     except Exception as e:
         raise ApproveError(f"malformed study {target_id}: {' '.join(str(e).split())}") from e
-    runs_dir = sdir / "runs"
-    runs = sorted(p.name for p in runs_dir.iterdir()) if runs_dir.is_dir() else []
-    amendments = ", ".join(f"{a.id}({a.hash})" for a in s.amendments) or "none"
+    run_lines = []
+    for r in load_runs(project):
+        if r.study_id != s.id:
+            continue
+        if r.error:
+            run_lines.append(f"  {r.run_dir.name} (unreadable metadata: {r.error})")
+        else:
+            run_lines.append(f"  {r.run_dir.name} {r.model.mode} exit {r.model.exit_code}")
+    amendments = [f"  {a.id} hash={a.hash} results_seen={a.results_seen}"
+                  for a in s.amendments]
     return "\n".join([
         f"Study {s.id}: {s.question}",
+        f"Status: {s.status} (mode {s.mode})",
         f"Verdict: {s.verdict}",
+        f"Prereg: {(sdir / 'prereg.md').relative_to(project.root).as_posix()}",
         f"Lock hash: {s.lock_hash}",
-        f"Amendments: {amendments}",
-        f"Runs: {', '.join(runs) or 'none'}",
+        "Amendments:" + ("" if amendments else " none"), *amendments,
+        "Runs:" + ("" if run_lines else " none"), *run_lines,
         *reviews,
     ])
 

@@ -174,3 +174,30 @@ def test_approve_malformed_review_clean_error(project, study):
     bad.write_text("---\nid: RV-002\ntarget: S-001\nlevel: L9\n---\n", encoding="utf-8")
     with pytest.raises(ApproveError, match="malformed review"):
         approve(project, study, stdin=Tty(), input_fn=lambda _: "yes")
+
+
+def test_study_summary_lists_runs_amendments_and_prereg(project):
+    import sys
+    from maxwells_demon.lock import lock_amendment, lock_study
+    from maxwells_demon.new import PREREG_HEADINGS
+    from maxwells_demon.runs import RunError, run_study
+    sdir = new_study(project, "x", "Q-01")
+    body = "\n".join(f"## {h}\n\ncontent\n" for h in PREREG_HEADINGS)
+    (sdir / "prereg.md").write_text(body, encoding="utf-8", newline="\n")
+    _commit_all(project)
+    lock_study(project, "S-001")
+    ok = run_study(project, "S-001", [sys.executable, "-c", "pass"], no_cache=True)
+    with pytest.raises(RunError):
+        run_study(project, "S-001", [sys.executable, "-c", "raise SystemExit(2)"],
+                  no_cache=True)
+    a = sdir / "amendments" / "A-01-2026-12-09.md"
+    a.write_text("# change\n", encoding="utf-8", newline="\n")
+    lock_amendment(project, "S-001", a, results_seen=True)
+    s = approval_summary(project, "S-001")
+    run_lines = [ln.strip() for ln in s.splitlines() if ln.strip().startswith("R-")]
+    assert len(run_lines) == 2  # .gitkeep is not a run
+    assert f"{ok.run_id} confirmatory exit 0" in run_lines
+    assert any(ln.endswith("confirmatory exit 2") for ln in run_lines)
+    assert ".gitkeep" not in s
+    assert "A-01" in s and "results_seen=True" in s
+    assert f"Prereg: {(sdir / 'prereg.md').relative_to(project.root).as_posix()}" in s
