@@ -131,3 +131,26 @@ def test_approval_of_vanished_batch_ignored(imp, messy):
 def test_approve_one_batch_alone(imp):
     _yes(imp, "B2")
     assert approval.status(imp)["B2"] == "approved"
+
+
+def test_unsigned_approval_unapproved_when_signatures_required(imp, monkeypatch):
+    _yes(imp, "B1")
+    assert approval.status(imp)["B1"] == "approved"
+    imp.config.require_signed_approvals = True
+    monkeypatch.setattr(gitutil, "signature_ok", lambda root, c: False)
+    assert approval.status(imp)["B1"] == "unapproved"
+    monkeypatch.setattr(gitutil, "signature_ok", lambda root, c: True)
+    assert approval.status(imp)["B1"] == "approved"
+
+
+def test_approve_signs_when_required(imp, monkeypatch):
+    imp.config.require_signed_approvals = True
+    seen = {}
+
+    def fake_commit(root, paths, subject, trailers, **kw):
+        seen.update(kw)
+        return "0" * 40
+
+    monkeypatch.setattr(gitutil, "commit", fake_commit)
+    _yes(imp, "B1")
+    assert seen["sign"] is True
