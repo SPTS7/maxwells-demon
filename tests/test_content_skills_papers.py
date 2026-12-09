@@ -14,7 +14,7 @@ MENTIONS = {
     "new-paper": ["demon new paper", "claims/INDEX.md", "on-hold"],
     "paper-writing": ["[C-nnnn]", "untagged_ok", "literature/references.bib",
                       "demon check --fast", "Demon-Role: writer", "figure-style"],
-    "export-paper": ["demon figure", "demon export", "cite-check", "L2", "submitted"],
+    "export-paper": ["demon figure", "demon export", "cite-check", "L2", "submitted", "pandoc", "CLAIMS.md"],
 }
 CAPS = {"new-paper": 300, "paper-writing": 450, "export-paper": 350}
 

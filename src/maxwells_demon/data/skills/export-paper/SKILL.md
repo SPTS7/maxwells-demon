@@ -8,6 +8,7 @@ description: Use when a paper or summary is about to be sent to anyone.
 4. Fix every FATAL and MAJOR finding, commit, and get a new review: any edit needs one.
 5. `demon export <slug> --out <dir>`, with `<dir>` outside the project.
 6. Tell the user what was written where, and that nothing was pushed or sent.
-7. Set `status: submitted` in `paper.yaml` and commit only after the user says it was sent.
+7. If the user wants LaTeX, it is a one-off step outside demon: in the export, `pandoc manuscript/main.md --natbib -s -o main.tex` (`[@key]` → `\citep{key}`, math passes through, figures are PDF); for cross-references write `{#fig:name}` / `{#eq:name}` labels in the Markdown and add `--filter pandoc-crossref`. The journal template, authors and tables are done by hand; check every number against `CLAIMS.md`.
+8. Set `status: submitted` in `paper.yaml` and commit only after the user says it was sent.
 
 Stop if `demon export` refuses: fix what it names; never copy files out by hand.
