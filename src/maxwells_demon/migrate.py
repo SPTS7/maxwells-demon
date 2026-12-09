@@ -182,9 +182,6 @@ def run(project: Project, *, dry_run: bool = False,
     last_plan = ""
     versioning.require_not_older(project)
     top = migrations.latest()
-    if project.config.layout > top:
-        raise MigrateError(f"this project's layout ({project.config.layout}) is newer than "
-                           f"this demon knows ({top}); upgrade: uv tool upgrade maxwells-demon")
     todo = pending(project)
     version = maxwells_demon.__version__
     if not todo and project.config.toolkit_version == version:

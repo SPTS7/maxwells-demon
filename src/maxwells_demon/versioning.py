@@ -50,10 +50,14 @@ def pending_message(n: int) -> str:
     return f"{n} layout migration(s) pending; run demon migrate"
 
 
+def layout_ahead_message(project) -> str:
+    return (f"this project's layout ({project.config.layout}) is newer than "
+            f"this demon knows ({migrations.latest()}); "
+            "upgrade: uv tool upgrade maxwells-demon")
+
+
 def require_not_older(project) -> None:
     if compare(project) == "older":
         raise VersionError(older_message(project))
     if layout_ahead(project):
-        raise VersionError(f"this project's layout ({project.config.layout}) is newer than "
-                           f"this demon knows ({migrations.latest()}); "
-                           "upgrade: uv tool upgrade maxwells-demon")
+        raise VersionError(layout_ahead_message(project))

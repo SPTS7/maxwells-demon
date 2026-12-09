@@ -78,3 +78,10 @@ def test_error_exit_code_and_message(old):
     r = runner.invoke(app, ["migrate", "--yes"])
     assert r.exit_code == 1
     assert "error:" in r.output and "scratch.txt" in r.output
+
+
+def test_up_to_date_without_tty_or_yes(project, monkeypatch):
+    monkeypatch.chdir(project.root)
+    monkeypatch.setattr("maxwells_demon.commands.migrate._is_tty", lambda: False)
+    r = runner.invoke(app, ["migrate"])
+    assert r.exit_code == 0 and "already up to date" in r.output
