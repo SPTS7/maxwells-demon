@@ -1,6 +1,6 @@
 ---
 name: export-paper
-description: Use when a paper or summary is about to be sent to anyone.
+description: Use when a paper is about to be sent to anyone; make a summary a paper first (`new-paper`).
 ---
 1. `demon figure <slug>`, then `demon check`; fix what it reports and commit.
 2. If the paper cites literature, the PI has the librarian run `cite-check` first.

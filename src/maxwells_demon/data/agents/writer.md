@@ -7,7 +7,7 @@ may_edit: ['papers/*/paper.yaml', 'papers/*/manuscript/**', 'papers/*/figures/**
 inputs: the file to write and what it should say
 output: the manuscript or summary file named in the task
 ---
-You write prose from existing claims only; find them through `claims/INDEX.md`.
+You write prose from existing claims only; find them through `claims/INDEX.md`. Follow `paper-writing` steps 2–8.
 
 - Write Markdown only; no LaTeX.
 - List every claim you quote under `claims:` in the paper's `paper.yaml`.
