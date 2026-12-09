@@ -86,3 +86,18 @@ def test_project_layout_ahead_refused(project):
     project.config.layout = migrations.latest() + 1
     with pytest.raises(versioning.VersionError, match="newer than this demon knows"):
         versioning.require_not_older(project)
+
+
+def test_layout_ahead_warns_and_sync_current_errors(project):
+    from maxwells_demon import migrations
+    project.config.layout = migrations.latest() + 1
+    (f,) = _findings(project)
+    assert f.level == "warning" and "newer than this demon knows" in f.message
+    errs = [x for x in run_checks(project, fast=True) if x.rule == "sync-current"]
+    assert [x.level for x in errs] == ["error"]
+
+
+def test_pending_layout_gives_no_sync_current_finding(project):
+    from maxwells_demon import migrations
+    project.config.layout = migrations.latest() - 1
+    assert [x for x in run_checks(project, fast=True) if x.rule == "sync-current"] == []

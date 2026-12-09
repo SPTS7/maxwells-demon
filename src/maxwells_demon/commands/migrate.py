@@ -3,10 +3,13 @@ from pathlib import Path
 
 import typer
 
+import maxwells_demon
+
 from maxwells_demon import migrate
 from maxwells_demon.gitutil import GitError
 from maxwells_demon.project import Project
 from maxwells_demon.sync import SyncError
+from maxwells_demon import versioning
 from maxwells_demon.versioning import VersionError
 
 
@@ -22,6 +25,10 @@ def register(app: typer.Typer) -> None:
     ) -> None:
         """Bring a project made by an older demon up to this one: layout migrations, then sync."""
         proj = Project.find(Path.cwd())
+        if (not versioning.layout_ahead(proj) and not migrate.pending(proj)
+                and proj.config.toolkit_version == maxwells_demon.__version__):
+            typer.echo("already up to date")
+            return
         if not (yes or dry_run) and not _is_tty():
             typer.echo("error: not a terminal; pass --yes to apply", err=True)
             raise typer.Exit(1)
