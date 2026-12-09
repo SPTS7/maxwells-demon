@@ -1,0 +1,100 @@
+"""Human sign-off: a verdict or claim promotion only counts once a person approves it."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+from maxwells_demon import gitutil
+from maxwells_demon.frontmatter import read_md, read_yaml
+from maxwells_demon.model.claim import Claim
+from maxwells_demon.model.review import Review
+from maxwells_demon.model.study import StudyMeta
+from maxwells_demon.project import Project
+
+_LEVEL = {"L1": 1, "L2": 2}
+
+
+class ApproveError(Exception):
+    pass
+
+
+def _reviews_for(project: Project, target_id: str) -> list[Review]:
+    found: list[Review] = []
+    for path in sorted(project.studies_dir.glob("*/reviews/*.md")):
+        meta, _ = read_md(path)
+        if meta.get("target") == target_id:
+            found.append(Review(**meta))
+    return found
+
+
+def _study_dir(project: Project, study_id: str) -> Path | None:
+    for d in sorted(project.studies_dir.glob(f"{study_id}-*")):
+        if d.is_dir():
+            return d
+    d = project.study_dir(study_id)
+    return d if d.is_dir() else None
+
+
+def _review_lines(reviews: list[Review]) -> list[str]:
+    if not reviews:
+        return ["Reviews: none"]
+    lines = ["Reviews:"]
+    for r in reviews:
+        lines.append(f"  {r.id} {r.level} {r.result} "
+                     f"(fatal={r.findings.fatal}, major={r.findings.major})")
+    return lines
+
+
+def approval_summary(project: Project, target_id: str) -> str:
+    reviews = _review_lines(_reviews_for(project, target_id))
+    if target_id.startswith("C-"):
+        path = project.claims_dir / f"{target_id}.md"
+        if not path.is_file():
+            raise ApproveError(f"unknown claim {target_id}")
+        c = Claim(**read_md(path)[0])
+        return "\n".join([
+            f"Claim {c.id}: {c.statement}",
+            f"Status: {c.status}",
+            f"Values: {c.values}",
+            f"Source: {c.source}",
+            *reviews,
+        ])
+    sdir = _study_dir(project, target_id)
+    if sdir is None:
+        raise ApproveError(f"unknown target {target_id}")
+    s = StudyMeta(**read_yaml(sdir / "study.yaml"))
+    runs_dir = sdir / "runs"
+    runs = sorted(p.name for p in runs_dir.iterdir()) if runs_dir.is_dir() else []
+    amendments = ", ".join(f"{a.id}({a.hash})" for a in s.amendments) or "none"
+    return "\n".join([
+        f"Study {s.id}: {s.question}",
+        f"Verdict: {s.verdict}",
+        f"Lock hash: {s.lock_hash}",
+        f"Amendments: {amendments}",
+        f"Runs: {', '.join(runs) or 'none'}",
+        *reviews,
+    ])
+
+
+def latest_approval(project: Project, target_id: str) -> str | None:
+    commits = gitutil.commits_with_trailer(project.root, "Demon-Approved", target_id)
+    return commits[0] if commits else None
+
+
+def approve(project: Project, target_id: str, *, stdin=sys.stdin, input_fn=input) -> str:
+    if not stdin.isatty():
+        raise ApproveError("demon approve must be run by a person in an interactive terminal")
+    summary = approval_summary(project, target_id)
+    need = _LEVEL[project.config.review.promotion_level]
+    if not any(r.result == "passed" and _LEVEL[r.level] >= need
+               for r in _reviews_for(project, target_id)):
+        raise ApproveError(f"no passed review at level "
+                           f"{project.config.review.promotion_level} or higher for {target_id}")
+    print(summary)
+    if input_fn(f"Type 'yes' to approve {target_id}: ").strip() != "yes":
+        raise ApproveError("aborted: approval not given")
+    return gitutil.commit(
+        project.root, [], f"approve: {target_id}",
+        {"Demon-Approved": target_id, "Demon-Approver": gitutil.user_name(project.root)},
+        allow_empty=True, sign=project.config.require_signed_approvals)
