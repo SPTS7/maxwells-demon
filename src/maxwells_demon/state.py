@@ -13,6 +13,7 @@ MANUAL = ("Half-done work", "Next steps")
 INACTIVE = ("closed", "dropped", "on-hold")
 LIST_LIMIT = 6
 PATH_LIMIT = 10
+SETUP_STEP = "setup pending → `setup-project` (you run it with the user; never delegate)"
 
 
 def _cap(items: list[str], limit: int | None) -> list[str]:
@@ -80,8 +81,9 @@ def checks_line(project, counts: tuple[int, int] | None = None) -> str:
     return f"Checks (fast): {errors} errors, {warnings} warnings"
 
 
-def status_text(project) -> str:
-    from maxwells_demon.nextsteps import next_steps
+def status_text(project, setup_step: bool = True) -> str:
+    """`setup_step=False` when the caller already says setup is pending."""
+    from maxwells_demon.nextsteps import LIMIT, next_steps
     facts = _facts(project)
     counts = check_counts(project)
     lines = ["Active studies:", *_bullets(facts["active"]),
@@ -91,7 +93,10 @@ def status_text(project) -> str:
     from maxwells_demon.literature.refresh import status_line
     if (lit := status_line(project)) is not None:
         lines.append(lit)
-    lines += ["Next:", *_bullets(next_steps(project, errors=counts[0]), "- nothing due")]
+    steps = next_steps(project, errors=counts[0])
+    if setup_step and project.config.setup == "pending":
+        steps = [SETUP_STEP, *steps][:LIMIT]
+    lines += ["Next:", *_bullets(steps, "- nothing due")]
     return "\n".join(lines)
 
 

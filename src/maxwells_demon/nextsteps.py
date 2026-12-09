@@ -2,8 +2,9 @@
 
 Deterministic and read-only. Each line names the exact command or skill and who runs it
 ("you:" for the user, a role in parentheses for a subagent, nothing for the PI). Order:
-check errors, the user's approvals, reviews, studies (furthest along first), papers ready
-to export, literature, approved claims not yet in a paper. Never raises: a broken record
+check errors, the user's approvals, reviews, studies (furthest along first), closed and
+approved studies with no claim, papers (to review, or reviewed: to export), literature,
+approved claims not yet in a paper. `demon status` puts a pending setup first. Never raises: a broken record
 is skipped (`demon check` reports it).
 """
 from maxwells_demon.checks.claims import (PROMOTED, claim_approved, committed_reviews,
@@ -66,8 +67,20 @@ def _approvals(project, studies, claims, level: str) -> tuple[list[str], list[st
     return approve, review
 
 
+def _unclaimed(project, studies, claims) -> list[str]:
+    """Closed, approved confirmatory studies that no claim names as its source."""
+    sourced = {c.source.get("study") for c in claims}
+    reviews = committed_reviews(project)
+    out = []
+    for s in studies:
+        if (s.status == "closed" and s.mode != "exploratory" and s.id not in sourced
+                and _guard(study_approved, project, s, reviews, default=False)):
+            out.append(f"{s.id} closed, no claim yet → `claim` (researcher)")
+    return out
+
+
 def _papers(project, errors: int) -> tuple[list[str], set[str]]:
-    """(export suggestions, claim IDs a paper lists or tags)."""
+    """(review and export suggestions, claim IDs a paper lists or tags)."""
     from maxwells_demon.checks.paper_review import qualifying_review
     from maxwells_demon.papers import load_papers, manuscript_files, tagged_claims
     level = project.config.review.external_level
@@ -78,10 +91,14 @@ def _papers(project, errors: int) -> tuple[list[str], set[str]]:
         used |= set(rec.model.claims)
         try:
             used |= set(tagged_claims(manuscript_files(rec)))
-            if (rec.model.status == "draft" and errors == 0
-                    and qualifying_review(project, rec.slug) is not None):
-                out.append(f"{rec.slug} {level}-reviewed → "
-                           f"`demon export {rec.slug} --out <folder>`")
+            if rec.model.status != "draft":
+                continue
+            if qualifying_review(project, rec.slug) is None:
+                out.append(f"{rec.slug} draft, not reviewed → {level} review "
+                           "(`export-paper`)")
+            elif errors == 0:
+                out.append(f"{rec.slug} {level}-reviewed → `demon export` (if not done), "
+                           "then set status: submitted once sent")
         except Exception:  # noqa: BLE001
             continue
     return out, used
@@ -127,6 +144,7 @@ def next_steps(project, errors: int | None = None) -> list[str]:
     active = sorted((s for s in studies if s.status in _STAGE),
                     key=lambda s: (_STAGE[s.status], s.id))
     out += [line for s in active if (line := _study_step(s, level))]
+    out += _guard(_unclaimed, project, studies, claims, default=[])
     exports, used = _guard(_papers, project, errors, default=([], set()))
     out += exports
     out += _guard(_literature, project, default=[])

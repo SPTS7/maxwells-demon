@@ -79,6 +79,7 @@ def test_paper_cycle(project, tmp_path, monkeypatch):
     out = demon("check")
     assert "0 errors" in out and not _paper_rules(out), out
     assert "demon export" not in _next(demon("status"))
+    assert "paper-a draft, not reviewed → L2 review (`export-paper`)" in _next(demon("status"))
 
     # export refuses without the L2 review
     dest = tmp_path / "companion"
@@ -88,7 +89,8 @@ def test_paper_cycle(project, tmp_path, monkeypatch):
 
     # L2 review -> status suggests export -> export
     l2_review(project, "paper-a")
-    assert "`demon export paper-a --out <folder>`" in _next(demon("status"))
+    assert ("paper-a L2-reviewed → `demon export` (if not done), then set status: "
+            "submitted once sent") in _next(demon("status"))
     out = demon("export", "paper-a", "--out", dest)
     assert "Not pushed" in out
     for rel in ("CLAIMS.md", "PROVENANCE.md", "EXPORT.json", "manuscript/main.md",

@@ -75,7 +75,7 @@ def session_start(payload: dict, project: Project | None = None) -> tuple[int, s
         parts += ["",
                   state.read_text(encoding="utf-8", errors="replace").rstrip("\n")]
     else:
-        parts.append(status_text(proj))
+        parts.append(status_text(proj, setup_step=False))  # SETUP_PENDING said it
     out = "\n".join(parts) + "\n"
     if len(out) > CONTEXT_LIMIT:
         keep = out[:CONTEXT_LIMIT - len(TRUNCATED) - 2]
