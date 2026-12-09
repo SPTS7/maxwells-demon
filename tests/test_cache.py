@@ -71,3 +71,9 @@ def test_lookup_needs_record_success_and_objects(project):
 def test_scaffold_gitignores_cache_index_and_study_yaml_not_in_key(project):
     assert ".demon/cache/" in (project.root / ".gitignore").read_text().split()
     assert "studies/*/study.yaml" in project.config.cache_exclude
+
+
+def test_key_sensitive_to_amendments(project):
+    k = cache.cache_key(project, ["a"], {}, "h", "S-001")
+    assert k == cache.cache_key(project, ["a"], {}, "h", "S-001", amendments=[])
+    assert k != cache.cache_key(project, ["a"], {}, "h", "S-001", amendments=["A-01:x"])

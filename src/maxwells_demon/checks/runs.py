@@ -16,6 +16,8 @@ def run_metadata(project) -> list[Finding]:
     def bad(path, msg):
         out.append(Finding("error", "run-metadata", path, msg))
 
+    studies = {r.model.id: r.model for r in load_records(project)
+               if r.kind == "study" and not r.error}
     for r in load_runs(project):
         if r.error:
             bad(r.rel, r.error)
@@ -29,6 +31,11 @@ def run_metadata(project) -> list[Finding]:
             bad(r.rel, f"mode {m.mode!r} is not one of {', '.join(MODES)}")
         if m.mode == "confirmatory" and m.dirty:
             bad(r.rel, "confirmatory run was made from a dirty working tree")
+        study = studies.get(r.study_id)
+        if m.mode == "confirmatory" and study is not None:
+            current = [f"{a.id}:{a.hash}" for a in study.amendments]
+            if m.amendments != current[:len(m.amendments)]:
+                bad(r.rel, f"run {m.run_id} records amendments the study does not have")
     return out
 
 

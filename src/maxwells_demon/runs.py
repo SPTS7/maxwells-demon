@@ -79,6 +79,7 @@ def run_study(project: Project, study_id: str, command: list[str],
         raise RunError("no command given")
 
     lock_hash: str | None = None
+    amendments: list[str] = []
     if exploratory:
         dirty = not gitutil.is_clean(root)
     else:
@@ -88,6 +89,11 @@ def run_study(project: Project, study_id: str, command: list[str],
             raise RunError(f"{study_id} is an exploratory study; use --exploratory")
         if prereg_hash(sdir / "prereg.md") != study.lock_hash:
             raise RunError("prereg.md changed since lock — write an amendment")
+        for a in study.amendments:
+            files = sorted((sdir / "amendments").glob(f"{a.id}-*.md"))
+            if len(files) != 1 or prereg_hash(files[0]) != a.hash:
+                raise RunError(f"amendment {a.id} changed since lock — write a new amendment")
+            amendments.append(f"{a.id}:{a.hash}")
         status = gitutil.git(root, "status", "--porcelain")
         if status:
             lines = status.splitlines()
@@ -111,7 +117,8 @@ def run_study(project: Project, study_id: str, command: list[str],
     seed = params.get("seed")
     code_commit = gitutil.head(root)
     env_digest = cache.env_hash(project)
-    key = cache.cache_key(project, command, params, lock_hash, study_id, env_digest)
+    key = cache.cache_key(project, command, params, lock_hash, study_id, env_digest,
+                          amendments)
     mode = "exploratory" if exploratory else "confirmatory"
     large = project.config.large_file_bytes
     started = _now()
@@ -123,6 +130,7 @@ def run_study(project: Project, study_id: str, command: list[str],
     # Defence in depth: provenance must match whatever the key says, and the
     # stored bytes must still be the ones that were recorded.
     if hit is not None and (hit.lock_hash != lock_hash or hit.mode != mode
+                            or hit.amendments != amendments
                             or hit.study != study_id
                             or not cache.objects_intact(project, hit.outputs)):
         hit = None
@@ -168,7 +176,7 @@ def run_study(project: Project, study_id: str, command: list[str],
     meta = RunMetadata(
         run_id=run_id, study=study_id, mode=mode, command=list(command), params=params,
         seed=seed if isinstance(seed, int) else None, commit=code_commit, dirty=dirty,
-        env_hash=env_digest, lock_hash=lock_hash, cache_key=key,
+        env_hash=env_digest, lock_hash=lock_hash, amendments=amendments, cache_key=key,
         cache_hit_of=hit.run_id if hit is not None else None,
         started=started, finished=_now(), exit_code=exit_code,
         outputs=outputs, stored_only=big)
