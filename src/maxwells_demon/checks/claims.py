@@ -178,6 +178,7 @@ def pending_claims(project) -> dict[str, str]:
 
 
 CONFIRMING = ("supported", "refuted", "inconclusive")
+VERDICT_STATUSES = ("analysed", "reviewed", "closed")
 
 
 def verdict_problems(project, study: StudyMeta, runs=None) -> list[str]:
@@ -189,9 +190,9 @@ def verdict_problems(project, study: StudyMeta, runs=None) -> list[str]:
         out.append(f"{sid} is closed but has no verdict")
     if v is None:
         return out
-    if study.status != "closed":
+    if study.status not in VERDICT_STATUSES:
         out.append(f"{sid} has verdict {v!r} but status {study.status!r}; "
-                   "a verdict is only allowed on a closed study")
+                   "a verdict is only allowed from 'analysed' on")
     if study.mode == "exploratory" and v != "exploratory":
         out.append(f"{sid} is an exploratory study; its verdict must be 'exploratory', "
                    f"not {v!r}")
