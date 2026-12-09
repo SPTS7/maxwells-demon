@@ -1,0 +1,446 @@
+"""`demon export`: a reviewed paper leaves the repo as a standalone, tag-free folder."""
+import json
+import os
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from paperkit import approved_claim, closed_study, commit_all, l2_review, make_paper
+from typer.testing import CliRunner
+
+from maxwells_demon import __version__, cache, gitutil
+from maxwells_demon.checks.records import study_dirs
+from maxwells_demon.cli import app
+from maxwells_demon.export import (
+    MANIFEST, ExportError, build_export, export_paper, library_closure)
+from maxwells_demon.figures import make_figure
+
+# Concatenates the bytes of every listed output (runs in declared order, files sorted).
+SCRIPT = (
+    "import json, os, pathlib\n"
+    "inp = json.loads(pathlib.Path(os.environ['DEMON_FIGURE_INPUTS'])"
+    ".read_text(encoding='utf-8'))\n"
+    "data = b''\n"
+    "for ref, run in inp['runs'].items():\n"
+    "    for rel, path in sorted(run['outputs'].items()):\n"
+    "        data += pathlib.Path(path).read_bytes()\n"
+    "pathlib.Path(os.environ['DEMON_FIGURE_OUT']).write_bytes(data)\n"
+)
+
+
+def _paper(project, *, outputs=None, extra=None, manuscript=None, review=True):
+    """One closed study, one approved claim quoted in main.md, one made figure, and
+    (by default) a passed L2 review — all committed."""
+    sid, rid = closed_study(project, outputs=outputs)
+    cid = approved_claim(project, sid, rid)
+    files = {"manuscript/main.md": manuscript or (
+                 f"# Title\n\nWe find x = 1.234 [{cid}] in the toy model.\n\n"
+                 "![one](../figures/fig1.txt)\n"),
+             "figures/fig1.py": SCRIPT}
+    files.update(extra or {})
+    rec = make_paper(project, studies=[sid], claims=[cid], title="A toy paper",
+                     venue="Toy Letters",
+                     figures={"fig1": {"output": "figures/fig1.txt",
+                                       "script": "figures/fig1.py",
+                                       "runs": [f"{sid}/{rid}"]}},
+                     figure_command=[sys.executable], files=files)
+    make_figure(project, rec.slug, "fig1")
+    commit_all(project, "figure: fig1")
+    rv = l2_review(project, rec.slug) if review else None
+    return rec, sid, rid, cid, rv
+
+
+def _folder(project, sid) -> str:
+    return study_dirs(project)[sid].name
+
+
+def _files(out: Path) -> dict[str, bytes]:
+    return {p.relative_to(out).as_posix(): p.read_bytes()
+            for p in sorted(out.rglob("*")) if p.is_file()}
+
+
+def _manifest(out: Path) -> dict:
+    return json.loads((out / MANIFEST).read_text(encoding="utf-8"))
+
+
+def _write(project, rel: str, text: str) -> None:
+    p = project.root / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text, encoding="utf-8", newline="\n")
+
+
+# ---------------------------------------------------------------- layout and manifest
+
+def test_export_layout_and_manifest_hashes(project, tmp_path):
+    rec, sid, rid, cid, _ = _paper(project)
+    out = tmp_path / "companion"
+    export_paper(project, rec.slug, out)
+    man = _manifest(out)
+    on_disk = _files(out)
+    assert set(on_disk) == set(man["files"]) | {MANIFEST}
+    for rel, digest in man["files"].items():
+        assert cache.file_sha256(out / rel) == digest, rel
+    folder = _folder(project, sid)
+    for rel in ("manuscript/main.md", "figures/fig1.py", "figures/fig1.txt",
+                "figures/fig1.prov.json", "figures/fig1.inputs.json",
+                f"studies/{folder}/study.yaml", f"studies/{folder}/prereg.md",
+                f"studies/{folder}/runs/{rid}/metadata.json",
+                f"studies/{folder}/runs/{rid}/outputs/x.txt",
+                f"claims/{cid}.md", "CLAIMS.md", "PROVENANCE.md"):
+        assert rel in man["files"], rel
+    assert not any(r.startswith("papers/") for r in on_disk)
+    assert man["paper"] == rec.slug and man["title"] == "A toy paper"
+    assert man["studies"] == [sid] and man["claims"] == [cid]
+    assert man["runs"] == [f"{sid}/{rid}"] and man["missing_outputs"] == []
+    assert man["toolkit_version"] == __version__
+    raw = (out / MANIFEST).read_text(encoding="utf-8")
+    assert raw == json.dumps(man, indent=2, sort_keys=True) + "\n"
+    inputs = json.loads((out / "figures" / "fig1.inputs.json").read_text(encoding="utf-8"))
+    assert inputs["runs"][f"{sid}/{rid}"]["outputs"] == {
+        "x.txt": f"studies/{folder}/runs/{rid}/outputs/x.txt"}
+    assert list(inputs["claims"]) == [cid]
+    prov = (out / "PROVENANCE.md").read_text(encoding="utf-8")
+    assert len(prov.splitlines()) <= 40
+    assert "Toy Letters" in prov and "supported" in prov
+    assert ("Library modules were selected by static import analysis; a module loaded "
+            "dynamically is not included.") in prov
+
+
+def test_manifest_pins_head_commit_and_review(project, tmp_path):
+    rec, *_, rv = _paper(project)
+    head = gitutil.head(project.root)
+    plan = build_export(project, rec.slug, tmp_path / "o")
+    assert plan.manifest["source_commit"] == head
+    assert plan.manifest["review"] == rv
+    assert not (tmp_path / "o").exists()  # build writes nothing
+    export_paper(project, rec.slug, tmp_path / "o")
+    prov = (tmp_path / "o" / "PROVENANCE.md").read_text(encoding="utf-8")
+    assert head in prov and rv in prov
+
+
+def test_tags_stripped_and_mapped(project, tmp_path):
+    rec, sid, rid, cid, _ = _paper(project)
+    out = tmp_path / "o"
+    export_paper(project, rec.slug, out)
+    text = (out / "manuscript" / "main.md").read_text(encoding="utf-8")
+    assert "[C-" not in text
+    assert "We find x = 1.234 in the toy model." in text
+    src = (rec.dir / "manuscript" / "main.md").read_text(encoding="utf-8")
+    assert text == src.replace(f" [{cid}]", "")
+    claims_md = (out / "CLAIMS.md").read_text(encoding="utf-8")
+    assert "| claim | statement | values | units | status | study | run | commit |" \
+        in claims_md
+    assert f"| {cid} | x equals 1.234 |" in claims_md and rid in claims_md
+    assert "| file | line | quoted | claim |" in claims_md
+    assert f"| manuscript/main.md | 3 | 1.234 | {cid} |" in claims_md
+
+
+def test_strip_keeps_crlf_and_copies_binary_unchanged(project, tmp_path):
+    # A -text manuscript keeps its CRLF blob (the scaffold normalises everything else).
+    with (project.root / ".gitattributes").open("a", encoding="utf-8", newline="\n") as f:
+        f.write("papers/paper-a/manuscript/crlf.md -text\n")
+    commit_all(project, "attrs: crlf manuscript")
+    crlf = "Intro\r\n\r\nWe find x = 1.234 [C-0001] here.\r\nEnd\r\n"
+    pdf = b"%PDF-1.4\r\n1.234 [C-0001]\r\n\x00\xff\xfe binary\n"
+    tex = "x = 1.234 [C-0001]\r\n"
+    rec, *_ = _paper(project, extra={"manuscript/crlf.md": crlf})
+    (rec.dir / "manuscript" / "draft.pdf").write_bytes(pdf)
+    (rec.dir / "manuscript" / "old.tex").write_bytes(tex.encode())
+    with (project.root / ".gitattributes").open("a", encoding="utf-8", newline="\n") as f:
+        f.write("papers/paper-a/manuscript/old.tex -text\n")
+    commit_all(project, "manuscript: binaries")
+    l2_review(project, rec.slug)
+    assert gitutil.is_clean(project.root)
+    out = tmp_path / "o"
+    export_paper(project, rec.slug, out)
+    got = (out / "manuscript" / "crlf.md").read_bytes()
+    assert got == b"Intro\r\n\r\nWe find x = 1.234 here.\r\nEnd\r\n"
+    assert (out / "manuscript" / "draft.pdf").read_bytes() == pdf
+    assert (out / "manuscript" / "old.tex").read_bytes() == tex.encode()  # not Markdown
+
+
+def test_study_reviews_and_notes_not_exported(project, tmp_path):
+    rec, sid, *_ = _paper(project)
+    folder = _folder(project, sid)
+    _write(project, f"studies/{folder}/notes/thoughts.md", "a note\n")
+    commit_all(project, "notes")
+    assert list((project.root / "studies" / folder / "reviews").glob("RV-*.md"))
+    out = tmp_path / "o"
+    export_paper(project, rec.slug, out)
+    files = _files(out)
+    assert not any(f"studies/{folder}/reviews/" in r for r in files)
+    assert not any(f"studies/{folder}/notes/" in r for r in files)
+    assert f"studies/{folder}/study.yaml" in files
+
+
+def test_only_listed_studies_exported(project, tmp_path):
+    other, _ = closed_study(project, "other")
+    rec, sid, *_ = _paper(project)
+    out = tmp_path / "o"
+    export_paper(project, rec.slug, out)
+    files = _files(out)
+    assert any(r.startswith(f"studies/{_folder(project, sid)}/") for r in files)
+    assert not any(r.startswith(f"studies/{_folder(project, other)}/") for r in files)
+
+
+# ---------------------------------------------------------------- library closure
+
+LIB = {
+    "library/__init__.py": "",
+    "library/a.py": '"""A."""\nimport library.b\nfrom pkg.sub import g\n\n\ndef f():\n'
+                    '    """f."""\n    return g()\n',
+    "library/b.py": '"""B."""\nfrom . import c\n',
+    "library/c.py": '"""C."""\nimport os\nimport numpy\n',
+    "library/pkg/__init__.py": "",
+    "library/pkg/sub.py": '"""Sub."""\n\n\ndef g():\n    """g."""\n    return 1\n',
+    "library/unused.py": '"""Unused."""\n',
+}
+
+
+def test_library_closure_transitive(project, tmp_path):
+    for rel, text in LIB.items():
+        _write(project, rel, text)
+    rec, sid, *_ = _paper(project)
+    folder = _folder(project, sid)
+    _write(project, f"studies/{folder}/analysis.py", "import library.a\n")
+    commit_all(project, "analysis")
+    want = ["library/__init__.py", "library/a.py", "library/b.py", "library/c.py",
+            "library/pkg/__init__.py", "library/pkg/sub.py"]
+    assert library_closure(project, [project.root / "studies" / folder / "analysis.py"]) \
+        == want
+    out = tmp_path / "o"
+    export_paper(project, rec.slug, out)
+    assert _manifest(out)["library"] == want
+    for rel in want:
+        assert (out / rel).read_bytes() == (project.root / rel).read_bytes()
+    assert not (out / "library" / "unused.py").exists()
+
+
+def test_library_import_without_prefix_resolved(project, tmp_path):
+    _write(project, "library/a.py", '"""A."""\n\n\ndef f():\n    """f."""\n    return 1\n')
+    rec, sid, *_ = _paper(project)
+    folder = _folder(project, sid)
+    _write(project, f"studies/{folder}/analysis.py", "from a import f\nimport json\n")
+    commit_all(project, "analysis")
+    entry = project.root / "studies" / folder / "analysis.py"
+    assert library_closure(project, [entry]) == ["library/a.py"]
+
+
+def test_unparsable_script_is_error(project, tmp_path):
+    rec, sid, *_ = _paper(project)
+    folder = _folder(project, sid)
+    _write(project, f"studies/{folder}/broken.py", "def f(:\n")
+    commit_all(project, "broken")
+    with pytest.raises(ExportError, match="broken.py"):
+        build_export(project, rec.slug, tmp_path / "o")
+    assert not (tmp_path / "o").exists()
+
+
+# ---------------------------------------------------------------- run outputs
+
+def test_stored_only_output_copied_into_export(project, tmp_path):
+    project.config.large_file_bytes = 10
+    big = "0123456789abcdef"
+    rec, sid, rid, *_ = _paper(project, outputs={"big.txt": big, "x.txt": "1.234"})
+    folder = _folder(project, sid)
+    rdir = study_dirs(project)[sid] / "runs" / rid
+    assert not (rdir / "outputs" / "big.txt").exists()
+    out = tmp_path / "o"
+    export_paper(project, rec.slug, out)
+    assert (out / "studies" / folder / "runs" / rid / "outputs" / "big.txt").read_bytes() \
+        == big.encode()
+    inputs = json.loads((out / "figures" / "fig1.inputs.json").read_text(encoding="utf-8"))
+    assert inputs["runs"][f"{sid}/{rid}"]["outputs"]["big.txt"] == \
+        f"studies/{folder}/runs/{rid}/outputs/big.txt"
+
+
+def test_missing_store_object_refused_nothing_written(project, tmp_path):
+    project.config.large_file_bytes = 10
+    rec, sid, rid, *_ = _paper(project, outputs={"big.txt": "0123456789abcdef",
+                                                 "x.txt": "1.234"})
+    out = tmp_path / "o"
+    export_paper(project, rec.slug, out)
+    before = _files(out)
+    meta = json.loads((study_dirs(project)[sid] / "runs" / rid / "metadata.json")
+                      .read_text(encoding="utf-8"))
+    cache.object_path(project, meta["outputs"]["big.txt"]).unlink()
+    with pytest.raises(ExportError) as e:
+        export_paper(project, rec.slug, out)
+    assert f"{sid}/{rid}" in str(e.value) and "big.txt" in str(e.value)
+    assert _files(out) == before
+    fresh = tmp_path / "fresh"
+    with pytest.raises(ExportError):
+        export_paper(project, rec.slug, fresh)
+    assert not fresh.exists()
+    plan = export_paper(project, rec.slug, fresh, allow_missing=True)
+    assert plan.missing == [f"{sid}/{rid}/outputs/big.txt"]
+    assert _manifest(fresh)["missing_outputs"] == plan.missing
+    assert not (fresh / "studies" / _folder(project, sid) / "runs" / rid / "outputs"
+                / "big.txt").exists()
+
+
+# ---------------------------------------------------------------- refusals
+
+def test_refused_without_l2(project, tmp_path):
+    rec, *_ = _paper(project, review=False)
+    with pytest.raises(ExportError, match="no passed L2 review"):
+        build_export(project, rec.slug, tmp_path / "o")
+
+
+def test_refused_when_manuscript_changed_after_review(project, tmp_path):
+    rec, *_ = _paper(project)
+    p = rec.dir / "manuscript" / "main.md"
+    p.write_text(p.read_text(encoding="utf-8") + "\nOne more sentence.\n", encoding="utf-8")
+    commit_all(project, "manuscript: edit")
+    with pytest.raises(ExportError, match="no passed L2 review"):
+        build_export(project, rec.slug, tmp_path / "o")
+
+
+def test_refused_on_dirty_tree(project, tmp_path):
+    rec, *_ = _paper(project)
+    (project.root / "scratch.txt").write_text("x", encoding="utf-8")
+    with pytest.raises(ExportError, match="not clean"):
+        build_export(project, rec.slug, tmp_path / "o")
+
+
+def test_refused_when_checks_fail(project, tmp_path):
+    rec, *_ = _paper(project)
+    (rec.dir / "figures" / "fig1.py").write_text(SCRIPT + "# changed\n", encoding="utf-8")
+    commit_all(project, "figure: script edited, figure not remade")
+    with pytest.raises(ExportError, match="figures"):
+        build_export(project, rec.slug, tmp_path / "o")
+
+
+def test_refused_inside_project(project, tmp_path):
+    rec, *_ = _paper(project)
+    with pytest.raises(ExportError, match="inside the project"):
+        build_export(project, rec.slug, project.root / "export")
+    with pytest.raises(ExportError, match="inside the project"):
+        build_export(project, rec.slug, project.root)
+
+
+def test_refused_unknown_or_dropped_paper(project, tmp_path):
+    make_paper(project, "gone", status="dropped")
+    with pytest.raises(ExportError, match="dropped"):
+        build_export(project, "gone", tmp_path / "o")
+    with pytest.raises(ExportError, match="unknown paper"):
+        build_export(project, "nope", tmp_path / "o")
+
+
+def test_existing_companion_repo_survives(project, tmp_path):
+    rec, *_ = _paper(project)
+    _write(project, "extra/deep/notes.txt", "dropped later\n")
+    _write(project, "extra/keep.txt", "kept\n")
+    commit_all(project, "extra files")
+    out = tmp_path / "o"
+    export_paper(project, rec.slug, out, include=["extra/**"])
+    assert (out / "extra" / "deep" / "notes.txt").is_file()
+    (out / ".git").mkdir()
+    (out / ".git" / "HEAD").write_bytes(b"ref: refs/heads/main\n")
+    (out / "README.md").write_bytes(b"# Companion\r\nHand-written.\r\n")
+    export_paper(project, rec.slug, out, include=["extra/keep.txt"])
+    assert not (out / "extra" / "deep").exists()
+    assert (out / "extra" / "keep.txt").is_file()
+    assert (out / ".git" / "HEAD").read_bytes() == b"ref: refs/heads/main\n"
+    assert (out / "README.md").read_bytes() == b"# Companion\r\nHand-written.\r\n"
+    assert "extra/deep/notes.txt" not in _manifest(out)["files"]
+
+
+def test_refused_to_overwrite_unmanaged_file(project, tmp_path):
+    rec, *_ = _paper(project)
+    _write(project, "README.md", "project readme\n")
+    commit_all(project, "readme")
+    out = tmp_path / "o"
+    export_paper(project, rec.slug, out)
+    (out / "README.md").write_bytes(b"mine\n")
+    before = _files(out)
+    with pytest.raises(ExportError, match="README.md"):
+        export_paper(project, rec.slug, out, include=["README.md"])
+    assert _files(out) == before
+
+
+def test_refused_into_foreign_nonempty_dir(project, tmp_path):
+    rec, *_ = _paper(project)
+    out = tmp_path / "o"
+    out.mkdir()
+    (out / "thesis.md").write_bytes(b"mine\n")
+    with pytest.raises(ExportError, match="not empty"):
+        export_paper(project, rec.slug, out)
+    assert _files(out) == {"thesis.md": b"mine\n"}
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    export_paper(project, rec.slug, empty)  # an empty folder is fine
+    assert (empty / MANIFEST).is_file()
+
+
+def test_refused_into_other_papers_export(project, tmp_path):
+    rec, *_ = _paper(project)
+    out = tmp_path / "o"
+    out.mkdir()
+    (out / MANIFEST).write_text(json.dumps({"paper": "paper-b", "files": {}}),
+                                encoding="utf-8")
+    before = _files(out)
+    with pytest.raises(ExportError, match="paper-b"):
+        export_paper(project, rec.slug, out)
+    assert _files(out) == before
+
+
+# ---------------------------------------------------------------- determinism, include
+
+def test_export_twice_is_byte_identical(project, tmp_path):
+    rec, *_ = _paper(project)
+    a, b = tmp_path / "a", tmp_path / "b"
+    export_paper(project, rec.slug, a)
+    first = _files(a)
+    export_paper(project, rec.slug, a)
+    assert _files(a) == first
+    export_paper(project, rec.slug, b)
+    assert _files(b) == first
+
+
+def test_include_glob_adds_tracked_file(project, tmp_path):
+    rec, *_ = _paper(project)
+    _write(project, "data/table.csv", "a,b\n1,2\n")
+    _write(project, "data/other.txt", "no\n")
+    commit_all(project, "data")
+    out = tmp_path / "o"
+    export_paper(project, rec.slug, out, include=["data/*.csv"])
+    assert (out / "data" / "table.csv").read_bytes() == b"a,b\n1,2\n"
+    assert not (out / "data" / "other.txt").exists()
+    assert "data/table.csv" in _manifest(out)["files"]
+
+
+def test_exported_figure_regenerates(project, tmp_path):
+    rec, *_ = _paper(project)
+    out = tmp_path / "o"
+    export_paper(project, rec.slug, out)
+    exported = (out / "figures" / "fig1.txt").read_bytes()
+    (out / "figures" / "fig1.txt").unlink()
+    line = next(ln for ln in (out / "PROVENANCE.md").read_text(encoding="utf-8")
+                .splitlines() if "DEMON_FIGURE_INPUTS=" in ln)
+    words = shlex.split(line.strip().strip("`"))
+    env = dict(os.environ)
+    while "=" in words[0] and words[0].split("=", 1)[0].startswith("DEMON_"):
+        k, v = words.pop(0).split("=", 1)
+        env[k] = v
+    assert env["DEMON_FIGURE_INPUTS"] == "figures/fig1.inputs.json"
+    subprocess.run(words, cwd=out, env=env, check=True)
+    assert (out / "figures" / "fig1.txt").read_bytes() == exported
+
+
+def test_cli_reports_and_does_not_commit(project, tmp_path, monkeypatch):
+    rec, *_ = _paper(project)
+    head = gitutil.head(project.root)
+    monkeypatch.chdir(project.root)
+    out = tmp_path / "o"
+    r = CliRunner().invoke(app, ["export", rec.slug, "--out", str(out)])
+    assert r.exit_code == 0, r.output
+    n = len(_manifest(out)["files"])
+    assert f"exported {rec.slug} at {head[:7]} to {out}: {n} files (0 library modules)" \
+        in r.output
+    assert "Not pushed; the companion repository is yours to commit." in r.output
+    assert gitutil.head(project.root) == head and gitutil.is_clean(project.root)
+    r = CliRunner().invoke(app, ["export", "nope", "--out", str(tmp_path / "x")])
+    assert r.exit_code == 1 and "error: " in r.output

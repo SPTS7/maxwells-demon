@@ -1,0 +1,452 @@
+"""`demon export`: a paper leaves the repo as a standalone folder pinned to one commit.
+
+Only a paper with a current, passed review at `config.review.external_level` is
+exported, from a clean tree whose checks pass. The export holds the paper's manuscript
+(claim tags stripped from Markdown; every other file byte-for-byte), its figures with
+run-scoped inputs rewritten to the export's own paths, the listed studies (without
+`reviews/` and `notes/`) with their large outputs fetched from the store, the listed
+claims, the library modules the exported scripts import, `CLAIMS.md` (the number ->
+claim map the tags carried), `PROVENANCE.md` and `EXPORT.json`.
+
+The output folder may be a companion repository: only files the previous `EXPORT.json`
+listed are replaced or removed; anything else in it is never touched. Working-tree bytes
+are copied (the tree is required clean). Nothing is committed or pushed."""
+import ast
+import hashlib
+import json
+import os
+import shlex
+import shutil
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath
+
+from maxwells_demon import __version__, gitutil
+from maxwells_demon.cache import file_sha256, object_path
+from maxwells_demon.checks import run_checks
+from maxwells_demon.checks.paper_numbers import quotes, strip_tags
+from maxwells_demon.checks.paper_review import qualifying_review, review_problem
+from maxwells_demon.checks.records import load_records, load_runs, study_dirs
+from maxwells_demon.figures import FigureError, resolve_runs
+from maxwells_demon.papers import ManuscriptFile, PaperError, cite_keys, get_paper
+from maxwells_demon.project import Project
+
+MANIFEST = "EXPORT.json"
+_PROVENANCE_LINES = 40
+_SHOWN_ERRORS = 10
+_TOP_FILES = ("pyproject.toml", "uv.lock", ".python-version")
+_DYNAMIC = ("Library modules were selected by static import analysis; a module loaded "
+            "dynamically is not included.")
+
+
+class ExportError(RuntimeError):
+    """The paper cannot be exported as asked; nothing was written."""
+
+
+@dataclass
+class ExportPlan:
+    copies: dict[str, Path] = field(default_factory=dict)  # destination -> source
+    texts: dict[str, str] = field(default_factory=dict)    # destination -> text
+    remove: list[str] = field(default_factory=list)        # stale files of the last export
+    missing: list[str] = field(default_factory=list)       # "<run ref>/outputs/<rel>"
+    manifest: dict = field(default_factory=dict)
+
+
+# ---------------------------------------------------------------- library closure
+
+def _parse(path: Path, show: str) -> ast.Module:
+    try:
+        return ast.parse(path.read_bytes(), filename=show)
+    except (SyntaxError, ValueError, OSError) as e:
+        raise ExportError(f"{show}: cannot parse ({e.__class__.__name__}: {e})") from e
+
+
+def _module_files(base: Path, parts: list[str]) -> list[Path]:
+    if not parts:
+        return [base / "__init__.py"]
+    stem = base.joinpath(*parts)
+    return [stem.with_name(stem.name + ".py"), stem / "__init__.py"]
+
+
+def _candidates(lib: Path, src: Path, node: ast.AST) -> list[Path]:
+    """Files an import statement may load, under `library/` or (relative) beside `src`."""
+    def absolute(dotted: str) -> list[list[str]]:
+        parts = dotted.split(".")
+        out = [parts]
+        if parts[0] == "library":
+            out.append(parts[1:])
+        return out
+
+    found: list[Path] = []
+    if isinstance(node, ast.Import):
+        for alias in node.names:
+            for parts in absolute(alias.name):
+                if parts:
+                    found += _module_files(lib, parts)
+    elif isinstance(node, ast.ImportFrom):
+        names = [a.name for a in node.names if a.name != "*"]
+        if node.level:
+            base = src.parent
+            for _ in range(node.level - 1):
+                base = base.parent
+            bases = [(base, node.module.split(".") if node.module else [])]
+        else:
+            bases = [(lib, parts) for parts in absolute(node.module or "") if parts]
+        for base, parts in bases:
+            found += _module_files(base, parts)
+            for n in names:
+                found += _module_files(base, [*parts, n])
+    return found
+
+
+def library_closure(project: Project, entries: list[Path]) -> list[str]:
+    """Sorted posix paths of the tracked `library/` files the `entries` import,
+    transitively, with the `__init__.py` of every package above each of them."""
+    root = project.root
+    lib = root / "library"
+    tracked = {p for p, _ in gitutil.tracked_tree(root, []) if p.startswith("library/")}
+
+    def rel(p: Path) -> str | None:
+        try:
+            r = Path(os.path.normpath(p)).relative_to(root).as_posix()
+        except ValueError:
+            return None
+        return r if r in tracked else None
+
+    found: set[str] = set()
+    todo = [(e, e.relative_to(root).as_posix()) for e in entries]
+    while todo:
+        src, show = todo.pop()
+        for node in ast.walk(_parse(src, show)):
+            if not isinstance(node, (ast.Import, ast.ImportFrom)):
+                continue
+            for cand in _candidates(lib, src, node):
+                r = rel(cand)
+                if r is None or r in found:
+                    continue
+                chain = [r]
+                parent = PurePosixPath(r).parent
+                while parent != PurePosixPath("."):
+                    init = f"{parent.as_posix()}/__init__.py"
+                    if init in tracked:
+                        chain.append(init)
+                    parent = parent.parent
+                for c in chain:
+                    if c not in found:
+                        found.add(c)
+                        todo.append((root / c, c))
+    return sorted(found)
+
+
+# ---------------------------------------------------------------- build
+
+def _inside(p: Path, folder: Path) -> bool:
+    try:
+        p.relative_to(folder)
+        return True
+    except ValueError:
+        return False
+
+
+def _safe_rel(r: object) -> bool:
+    if not isinstance(r, str) or not r or "\\" in r or r.startswith("/") or ":" in r:
+        return False
+    return all(s not in ("", ".", "..") for s in r.split("/")) and r.split("/")[0] != ".git"
+
+
+def _previous(out: Path, slug: str) -> dict:
+    """The previous export's `files` map; refuse a foreign non-empty folder."""
+    if not out.exists():
+        return {}
+    if not out.is_dir():
+        raise ExportError(f"{out} exists and is not a folder")
+    if not any(out.iterdir()):
+        return {}
+    man = out / MANIFEST
+    if not man.is_file():
+        raise ExportError(f"{out} is not empty and holds no {MANIFEST}; export into an "
+                          "empty folder or a previous export of this paper")
+    try:
+        data = json.loads(man.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError) as e:
+        raise ExportError(f"{out / MANIFEST} cannot be read: {e}") from e
+    paper = data.get("paper") if isinstance(data, dict) else None
+    if paper != slug:
+        raise ExportError(f"{out} holds the export of paper {paper!r}, not {slug!r}")
+    files = data.get("files")
+    return {k: v for k, v in files.items() if _safe_rel(k)} if isinstance(files, dict) else {}
+
+
+def _cell(v: object) -> str:
+    s = v if isinstance(v, str) else json.dumps(v, sort_keys=True, ensure_ascii=False)
+    return " ".join(s.split()).replace("|", "\\|")
+
+
+def _sha_text(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _json_text(data: dict) -> str:
+    return json.dumps(data, indent=2, sort_keys=True) + "\n"
+
+
+def _under(tracked: list[str], prefix: str) -> list[str]:
+    return [p for p in tracked if p.startswith(prefix)]
+
+
+def build_export(project: Project, slug: str, out: Path, include: list[str] = (),
+                 allow_missing: bool = False) -> ExportPlan:
+    """Everything `apply_export` will write; writes nothing. Raises ExportError."""
+    root = project.root
+    try:
+        rec = get_paper(project, slug)
+    except PaperError as e:
+        raise ExportError(str(e)) from e
+    paper = rec.model
+    if paper.status == "dropped":
+        raise ExportError(f"paper {slug} is dropped")
+    out = Path(out).absolute()
+    if _inside(out.resolve(), root.resolve()):
+        raise ExportError(f"{out} is inside the project; export outside {root}")
+    previous = _previous(out, slug)
+    if not gitutil.is_clean(root):
+        raise ExportError("working tree is not clean; commit or remove changes first")
+    errors = [f for f in run_checks(project) if f.level == "error"]
+    if errors:
+        shown = "\n".join(f"  {f.rule} {f.path}: {f.message}"
+                          for f in errors[:_SHOWN_ERRORS])
+        rest = len(errors) - _SHOWN_ERRORS
+        more = f"\n  … and {rest} more" if rest > 0 else ""
+        raise ExportError(f"demon check has {len(errors)} errors:\n{shown}{more}")
+    problem = review_problem(project, slug)
+    if problem:
+        raise ExportError(problem)
+    review = qualifying_review(project, slug)
+    source_commit = gitutil.head(root)
+
+    tracked = [p for p, _ in gitutil.tracked_tree(root, [])]
+    plan = ExportPlan()
+    pdir = rec.dir.relative_to(root).as_posix()
+
+    def copy(dest: str, src_rel: str) -> None:
+        plan.copies[dest] = root.joinpath(*src_rel.split("/"))
+
+    # manuscript: Markdown loses its tags, everything else is copied
+    md_files: list[ManuscriptFile] = []
+    for p in _under(tracked, f"{pdir}/manuscript/"):
+        dest = p[len(pdir) + 1:]
+        src = root.joinpath(*p.split("/"))
+        if PurePosixPath(p).suffix.lower() == ".md":
+            try:
+                text = src.read_bytes().decode("utf-8")
+            except UnicodeDecodeError:
+                copy(dest, p)
+                continue
+            md_files.append(ManuscriptFile(src, dest, text))
+            plan.texts[dest] = strip_tags(text)
+        else:
+            copy(dest, p)
+
+    # figures
+    for p in _under(tracked, f"{pdir}/figures/"):
+        copy(p[len(pdir) + 1:], p)
+
+    # studies and runs
+    sdirs = study_dirs(project)
+    for sid in paper.studies:
+        if sid not in sdirs:
+            raise ExportError(f"study {sid} listed in {rec.rel} does not exist")
+    folders = {sid: sdirs[sid].relative_to(root).as_posix() for sid in paper.studies}
+    for sid, folder in folders.items():
+        for p in _under(tracked, f"{folder}/"):
+            sub = p[len(folder) + 1:]
+            if sub.split("/")[0] in ("reviews", "notes"):
+                continue
+            copy(p, p)
+
+    records = [r for r in load_records(project) if not r.error]
+    claims = {r.model.id: r.model for r in records if r.kind == "claim"}
+    studies = {r.expected_id: r.model for r in records if r.kind == "study"}
+    runs_by_ref = {f"{r.study_id}/{r.run_dir.name}": r for r in load_runs(project)
+                   if r.model is not None}
+
+    figure_runs: dict[str, dict] = {}
+    for name in sorted(paper.figures):
+        if paper.figures[name].schematic:
+            continue
+        try:
+            figure_runs[name] = resolve_runs(project, rec, name)
+        except FigureError as e:
+            raise ExportError(str(e)) from e
+    needed: dict[str, object] = {}
+    for rr in figure_runs.values():
+        needed.update(rr)
+    for cid in paper.claims:
+        c = claims.get(cid)
+        if c is None:
+            raise ExportError(f"claim {cid} listed in {rec.rel} does not exist")
+        ref = f"{c.source.get('study')}/{c.source.get('run')}"
+        if c.source.get("study") in folders and ref in runs_by_ref:
+            needed.setdefault(ref, runs_by_ref[ref])
+
+    def export_output(run, rel: str) -> str:
+        return f"{folders[run.study_id]}/runs/{run.run_dir.name}/outputs/{rel}"
+
+    for ref in sorted(needed):
+        run = needed[ref]
+        for rel in sorted(run.model.stored_only):
+            digest = run.model.outputs.get(rel)
+            obj = object_path(project, digest) if digest else None
+            if obj is None or not obj.is_file():
+                plan.missing.append(f"{ref}/outputs/{rel}")
+                continue
+            plan.copies[export_output(run, rel)] = obj
+    if plan.missing and not allow_missing:
+        raise ExportError("outputs not in the store (" + str(project.store_dir) + "): "
+                          + ", ".join(plan.missing)
+                          + "; fetch them, or pass --allow-missing-outputs")
+
+    # figure inputs, with paths inside the export
+    listed = {cid: {"values": claims[cid].values, "units": claims[cid].units}
+              for cid in paper.claims if cid in claims}
+    for name, rr in figure_runs.items():
+        inputs = {"figure": name, "claims": listed, "runs": {
+            ref: {"params": r.model.params,
+                  "outputs": {rel: export_output(r, rel) for rel in sorted(r.model.outputs)}}
+            for ref, r in rr.items()}}
+        dest = f"figures/{name}.inputs.json"
+        plan.copies.pop(dest, None)
+        plan.texts[dest] = _json_text(inputs)
+
+    # claims
+    for cid in paper.claims:
+        copy(f"claims/{cid}.md", f"claims/{cid}.md")
+
+    # library
+    entries = [src for d, src in sorted(plan.copies.items())
+               if d.endswith(".py") and d.split("/")[0] in ("studies", "figures")]
+    library = library_closure(project, entries)
+    for p in library:
+        copy(p, p)
+
+    # references, environment, includes
+    tracked_set = set(tracked)
+    if "literature/references.bib" in tracked_set and any(cite_keys(f) for f in md_files):
+        copy("references.bib", "literature/references.bib")
+    for p in _TOP_FILES:
+        if p in tracked_set:
+            copy(p, p)
+    for p in tracked:
+        if any(gitutil.glob_match(p, g) for g in include):
+            if p not in plan.copies and p not in plan.texts and p != MANIFEST:
+                copy(p, p)
+
+    # CLAIMS.md
+    lines = ["# Claims", "",
+             "| claim | statement | values | units | status | study | run | commit |",
+             "|---|---|---|---|---|---|---|---|"]
+    for cid in paper.claims:
+        c = claims[cid]
+        run = runs_by_ref.get(f"{c.source.get('study')}/{c.source.get('run')}")
+        lines.append("| " + " | ".join(_cell(v) for v in (
+            cid, c.statement, c.values, c.units, c.status, c.source.get("study", ""),
+            c.source.get("run", ""), run.model.commit if run else "")) + " |")
+    lines += ["", "Numbers quoted in the manuscript (the claim tags removed on export):", "",
+              "| file | line | quoted | claim |", "|---|---|---|---|"]
+    for f in md_files:
+        for q in quotes(f):
+            lines.append(f"| {f.rel} | {q.line} | {_cell(q.number)} | {q.claim} |")
+    plan.texts["CLAIMS.md"] = "\n".join(lines) + "\n"
+
+    # PROVENANCE.md
+    prov = [f"# {paper.title or slug}", "",
+            f"- Paper: {slug}" + (f" ({paper.venue})" if paper.venue else ""),
+            f"- Source commit: {source_commit}",
+            f"- Toolkit: maxwells-demon {__version__}",
+            f"- Review: {review}",
+            "- Studies: " + (", ".join(
+                f"{sid} ({getattr(studies.get(sid), 'verdict', None) or 'no verdict'})"
+                for sid in paper.studies) or "none"),
+            "", "Regenerate a figure from this folder:", ""]
+    figs = []
+    for name in figure_runs:
+        fig = paper.figures[name]
+        figs.append("    " + shlex.join([f"DEMON_FIGURE_INPUTS=figures/{name}.inputs.json",
+                                         f"DEMON_FIGURE_OUT={fig.output}",
+                                         *paper.figure_command, fig.script]))
+    room = _PROVENANCE_LINES - len(prov) - 2
+    if len(figs) > room:
+        figs = figs[:room - 1] + [f"    … and {len(figs) - room + 1} more, the same way "
+                                  "with figures/<name>.inputs.json"]
+    prov += figs or ["    (no generated figures)"]
+    prov += ["", _DYNAMIC]
+    plan.texts["PROVENANCE.md"] = "\n".join(prov) + "\n"
+
+    # every destination must be ours to write
+    dests = set(plan.copies) | set(plan.texts)
+    for d in sorted(dests):
+        target = out.joinpath(*d.split("/"))
+        if d not in previous and (target.exists() or target.is_symlink()):
+            raise ExportError(f"{out}: {d} exists and was not written by the last export; "
+                              "move it away first")
+    plan.remove = sorted(r for r in previous if r not in dests and r != MANIFEST)
+
+    files: dict[str, str] = {d: _sha_text(t) for d, t in plan.texts.items()}
+    for d, src in plan.copies.items():
+        files[d] = file_sha256(src)
+    for d, src in plan.copies.items():
+        if _inside(src, project.store_dir):
+            want = src.name
+            if files[d] != want:
+                raise ExportError(f"store object for {d} is corrupt (sha256 {files[d]}, "
+                                  f"expected {want})")
+    plan.manifest = {
+        "paper": slug, "title": paper.title, "source_commit": source_commit,
+        "toolkit_version": __version__, "review": review,
+        "studies": list(paper.studies), "claims": list(paper.claims),
+        "runs": sorted(needed), "library": library, "missing_outputs": list(plan.missing),
+        "files": dict(sorted(files.items())),
+    }
+    return plan
+
+
+# ---------------------------------------------------------------- apply
+
+def _write(target: Path, data: bytes | Path) -> None:
+    """Write bytes, or copy a file, through a temp name beside the target."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    part = target.with_name(f".{target.name}.part")
+    if isinstance(data, Path):
+        shutil.copyfile(data, part)
+    else:
+        part.write_bytes(data)
+    os.replace(part, target)
+
+
+def apply_export(plan: ExportPlan, out: Path) -> None:
+    """Remove the previous export's stale files (and folders they leave empty), write
+    texts and copies, then the manifest. Touches no path outside the plan."""
+    out = Path(out)
+    for r in plan.remove:
+        target = out.joinpath(*r.split("/"))
+        if target.is_file():
+            target.unlink()
+        parent = target.parent
+        while parent != out and _inside(parent, out):
+            try:
+                parent.rmdir()  # only when empty
+            except OSError:
+                break
+            parent = parent.parent
+    out.mkdir(parents=True, exist_ok=True)
+    for d, text in sorted(plan.texts.items()):
+        _write(out.joinpath(*d.split("/")), text.encode("utf-8"))
+    for d, src in sorted(plan.copies.items()):
+        _write(out.joinpath(*d.split("/")), src)
+    _write(out / MANIFEST, _json_text(plan.manifest).encode("utf-8"))
+
+
+def export_paper(project: Project, slug: str, out: Path, include: list[str] = (),
+                 allow_missing: bool = False) -> ExportPlan:
+    plan = build_export(project, slug, out, include, allow_missing)
+    apply_export(plan, Path(out).absolute())
+    return plan
