@@ -12,7 +12,7 @@ from maxwells_demon.cli import app
 from maxwells_demon.resources import data_dir, load_agents, load_skills
 
 HOOK_EVENTS = {"session-start", "pre-tool-use", "stop"}
-GROUPS = ("study", "new", "mcp", "setup", "hook", "refs")
+GROUPS = ("study", "new", "mcp", "setup", "hook", "refs", "adopt")
 BARE_OK = {"refs"}  # `demon refs` (and `demon refs --commit`) is a command in itself
 # A command mention starts a code span: `demon <word> [<word>|<word>…]`. Only backticked
 # mentions are linted: prose such as "run demon sync" is not checked, so content should
@@ -94,6 +94,18 @@ def test_all_skills_and_six_roles_shipped():
     assert set(load_skills()) == ALL_SKILLS
     assert len(load_skills()) == len(ALL_SKILLS) == 30
     assert PAPER_SKILLS <= set(load_skills())
+
+
+def test_adopt_subcommand_lint():
+    top, subs = _registered()
+    assert {"start", "guide", "inventory", "outline", "status", "show", "approve", "apply",
+            "report"} == subs["adopt"]
+    ok = ("`demon adopt start`, `demon adopt guide|inventory|status|report`, "
+          "`demon adopt outline`, `demon adopt show`, `demon adopt approve`, "
+          "`demon adopt apply`.")
+    assert _bad_mentions(ok, top, subs) == ([], 6)
+    bad, _ = _bad_mentions("`demon adopt nonsense`, `demon alias`, `demon migrate`.", top, subs)
+    assert bad == ["demon adopt nonsense"]
 
 
 def test_paper_commands_are_real():

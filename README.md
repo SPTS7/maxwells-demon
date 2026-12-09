@@ -73,11 +73,34 @@ runs for you.
 | `demon status` | Active studies, pending approvals, open decisions, and up to three `Next:` steps |
 | `demon save` | Rewrite `STATE.md`, append to the monthly log |
 | `demon sync [--dry-run] [--no-commit]` | Regenerate harness files (agents, skills, hooks, MCP, CI) |
+| `demon adopt <path>` | Start importing an existing repository on branch `demon-adopt` (same as `demon adopt start <path>`) |
+| `demon adopt guide\|inventory\|status\|report` | The agent's procedure, the file map, mapping progress, the coverage report |
+| `demon adopt outline <file> [--level N] [--grep RE]` | Headings of a file at the start commit, with line ranges |
+| `demon adopt show <batch>` | One batch of the mapping, for review |
+| `demon adopt approve <batch>` | The user signs off a batch (interactive only) |
+| `demon adopt apply [--dry-run]` | Move, archive and split as mapped, in one commit |
+| `demon alias <old-id>` | Find the claim that carries an ID from before the import |
+| `demon migrate [--dry-run] [--yes]` | Bring a project made by an older demon up to this one |
 | `demon mcp add <preset>` | Declare an MCP server (or a custom one: `--command`/`--url`, `--capability`), then sync |
 | `demon mcp list` | Declared servers and available presets |
 | `demon refs [--commit]` | File PDFs dropped in `literature/refs/`, settle statuses, regenerate `WANTED.md`, `references.bib`, `summaries/INDEX.md` |
 | `demon refs add --title … \| want <key> \| show <key>` | Add a reference (the command makes the key), record who wants it, show one |
 | `demon refs fetch [<key>…]` | Download open-access arXiv PDFs (only with `auto_fetch_open_access: true`) |
+
+## Importing an existing repository
+
+1. `demon adopt <path>` (a clean git repository) makes branch `demon-adopt`; your branch is never touched.
+2. Open the folder in your agent and ask it to follow `demon adopt guide`. It reads the repository and writes `.demon/adopt/mapping.yaml`: every file is moved, kept or archived; long notes are split into claims, logs and decisions.
+3. You review each batch (`demon adopt show B1`) and approve it yourself (`demon adopt approve B1`, typing `yes`).
+4. `demon adopt apply` does it all in one commit (`--dry-run` first), then prints the coverage report; `demon adopt report` repeats it.
+5. Review and merge the branch yourself. Nothing is deleted: originals of split files go to `archive/`, old IDs live on as claim aliases (`demon alias <old-id>`).
+
+Apply installs demon's git pre-commit hook on the branch; the hook does nothing on branches without `.demon/`. LaTeX files move as opaque files; only Markdown is parsed.
+
+## Upgrading
+
+`uv tool upgrade maxwells-demon`, then `demon migrate` in each project (`--dry-run` shows the plan).
+Projects made by an older demon keep working until then; `demon check` warns when they are behind.
 
 ## Papers
 
