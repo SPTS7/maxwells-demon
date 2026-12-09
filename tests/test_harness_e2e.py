@@ -115,3 +115,36 @@ def test_upgrade_path(fresh, monkeypatch):
     assert "@v0.2.0" in ci
     out = demon("check")
     assert "0 errors, 0 warnings" in out
+
+
+def test_setup_skill_order_with_two_harnesses(fresh):
+    """The setup-project skill's steps after the user's yes, in its exact order, with a
+    harness change in the drafts: sync --no-commit, one setup commit (through the real
+    pre-commit hook), mcp add per preset, setup done."""
+    import subprocess
+    agents = fresh / "AGENTS.md"
+    agents.write_text(agents.read_text(encoding="utf-8").replace(
+        "Not set up yet — run the setup-project skill.", "Muon g-2 analysis."),
+        encoding="utf-8")
+    with (fresh / "PLAN.md").open("a", encoding="utf-8") as f:
+        f.write("| Q-01 | What is a_mu? | active | |\n")
+    cfg = fresh / ".demon" / "config.yaml"
+    cfg.write_text(cfg.read_text(encoding="utf-8").replace(
+        "harnesses:\n- claude-code", "harnesses:\n- claude-code\n- generic"), encoding="utf-8")
+    assert read_yaml(cfg)["harnesses"] == ["claude-code", "generic"]
+
+    demon("sync", "--no-commit")
+    subprocess.run(["git", "add", "-A"], cwd=fresh, check=True)
+    r = subprocess.run(["git", "commit", "-q", "-m", "setup: project drafts",
+                        "--trailer", "Demon-Role: setup"], cwd=fresh,
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    demon("mcp", "add", "arxiv")
+    assert "setup done" in demon("setup", "done")
+
+    assert gitutil.is_clean(fresh)
+    assert read_yaml(cfg)["setup"] == "done"
+    assert "already in sync" in demon("sync")
+    assert "0 errors" in demon("check")
+    log = gitutil.git(fresh, "log", "--format=%s").splitlines()
+    assert log[:3] == ["chore: setup done", "chore: demon sync", "setup: project drafts"]

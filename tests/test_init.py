@@ -241,3 +241,79 @@ def test_new_project_checks_clean(tmp_path):
     from maxwells_demon.checks import run_checks
     p = init_project(tmp_path / "p", "p")
     assert [f for f in run_checks(p) if f.level == "error"] == []
+
+
+def _fill_agents(project):
+    agents = project.root / "AGENTS.md"
+    agents.write_text(agents.read_text(encoding="utf-8").replace(
+        "Not set up yet — run the setup-project skill.", "Muon g-2 analysis."), encoding="utf-8")
+
+
+def test_setup_done_skips_hook_after_preflight(project):
+    _fill_agents(project)
+    hook = project.root / ".git" / "hooks" / "pre-commit"
+    hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    hook.chmod(0o755)
+    r = _setup_done(project)
+    assert r.exit_code == 0, r.output
+    assert "setup: done" in (project.root / ".demon/config.yaml").read_text()
+
+
+def test_setup_done_preflight_failure_restores_config(project):
+    _fill_agents(project)
+    skill = project.root / ".demon" / "skills" / "extra" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("---\nname: extra\ndescription: Use when testing.\n---\nBody.\n",
+                     encoding="utf-8")  # harness files now stale: sync-current fails
+    cfg = project.root / ".demon/config.yaml"
+    before = cfg.read_bytes()
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=project.root,
+                          capture_output=True, text=True, check=True).stdout
+    r = _setup_done(project)
+    assert r.exit_code == 1 and "sync-current" in r.output
+    assert cfg.read_bytes() == before
+    assert subprocess.run(["git", "rev-parse", "HEAD"], cwd=project.root,
+                          capture_output=True, text=True, check=True).stdout == head
+
+
+def test_setup_done_commit_failure_restores_config(project, monkeypatch):
+    from maxwells_demon import gitutil
+    _fill_agents(project)
+    cfg = project.root / ".demon/config.yaml"
+    before = cfg.read_bytes()
+
+    def boom(*a, **k):
+        raise gitutil.GitError("simulated commit failure")
+
+    monkeypatch.setattr(gitutil, "commit", boom)
+    r = _setup_done(project)
+    assert r.exit_code == 1 and "simulated commit failure" in r.output
+    assert "Traceback" not in r.output
+    assert cfg.read_bytes() == before
+    status = subprocess.run(["git", "status", "--porcelain", "--", ".demon/config.yaml"],
+                            cwd=project.root, capture_output=True, text=True,
+                            check=True).stdout
+    assert status == ""
+
+
+def test_setup_done_twice_is_a_no_op(project):
+    _fill_agents(project)
+    assert _setup_done(project).exit_code == 0
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=project.root,
+                          capture_output=True, text=True, check=True).stdout
+    r = _setup_done(project)
+    assert r.exit_code == 0 and "setup already done" in r.output
+    assert subprocess.run(["git", "rev-parse", "HEAD"], cwd=project.root,
+                          capture_output=True, text=True, check=True).stdout == head
+
+
+def test_setup_done_needs_a_question_table_row(tmp_path, monkeypatch):
+    p = init_project(tmp_path / "p", "p")
+    agents = p.root / "AGENTS.md"
+    agents.write_text(agents.read_text().replace(
+        "Not set up yet — run the setup-project skill.", "Muon g-2 analysis."))
+    with (p.root / "PLAN.md").open("a", encoding="utf-8") as f:
+        f.write("\nWe will add Q-01 later.\n")
+    monkeypatch.chdir(p.root)
+    r = CliRunner().invoke(app, ["setup", "done"])
+    assert r.exit_code == 1 and "Q-" in r.output
