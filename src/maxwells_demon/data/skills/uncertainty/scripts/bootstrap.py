@@ -27,6 +27,8 @@ def bootstrap_ci(values, units, stat=np.mean, n_boot: int = 2000, level: float =
         raise ValueError(f"n_boot must be >= 1, got {n_boot}")
     if values.size == 0:
         raise ValueError("no values")
+    if not np.all(np.isfinite(values)):
+        raise ValueError("values contain NaN or infinity")
     _, inverse = np.unique(units, return_inverse=True)
     groups = [values[inverse == k] for k in range(inverse.max() + 1)]
     if len(groups) < 2:
