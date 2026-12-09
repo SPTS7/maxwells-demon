@@ -82,17 +82,25 @@ PLAN3_SKILLS = {
 
 PLAN2_SKILLS = {"find-papers", "summarize-paper", "literature-review", "cite-check"}
 PHYSICS_PRACTICE_SKILLS = {"validate-code", "discrepancy", "derive"}
-PAPER_SKILLS = {"figure-style"}  # Plan 4 Task 9 folds this into the exact set
-SELF_USE_SKILLS = {"using-demon"}  # Plan 4 Task 9: add to the exact set
+PAPER_SKILLS = {"new-paper", "paper-writing", "figure-style", "export-paper"}
+SELF_USE_SKILLS = {"using-demon"}
+ALL_SKILLS = (PLAN3_SKILLS | PLAN2_SKILLS | PHYSICS_PRACTICE_SKILLS | PAPER_SKILLS
+              | SELF_USE_SKILLS)
 
 
 def test_all_skills_and_six_roles_shipped():
     assert sorted(load_agents()) == sorted(
         ["setup", "researcher", "reviewer", "writer", "librarian", "clerk"])
-    # Plan 4 Task 9 restores the exact set and count.
-    assert set(load_skills()) >= (PLAN3_SKILLS | PLAN2_SKILLS | PHYSICS_PRACTICE_SKILLS
-                                  | PAPER_SKILLS | SELF_USE_SKILLS)
-    assert len(load_skills()) >= 25
+    assert set(load_skills()) == ALL_SKILLS
+    assert len(load_skills()) == len(ALL_SKILLS) == 30
+    assert PAPER_SKILLS <= set(load_skills())
+
+
+def test_paper_commands_are_real():
+    top, subs = _registered()
+    text = ("`demon new paper`, `demon figure`, `demon export` and "
+            "`demon new review` exist.")
+    assert _bad_mentions(text, top, subs) == ([], 4)
 
 
 @pytest.mark.slow
@@ -104,7 +112,8 @@ def test_wheel_contains_data(tmp_path):
     wheel = next(tmp_path.glob("*.whl"))
     names = set(zipfile.ZipFile(wheel).namelist())
     for rel in ("agents/researcher.md", "skills/preregister/SKILL.md",
-                "skills/uncertainty/scripts/bootstrap.py", "templates/project/AGENTS.md"):
+                "skills/uncertainty/scripts/bootstrap.py", "templates/project/AGENTS.md",
+                "skills/figure-style/scripts/paper.mplstyle"):
         assert f"maxwells_demon/data/{rel}" in names, rel
     assert ("maxwells_demon/data/skills/summarize-paper/LICENSE-academic-article-summarizer.txt"
             in names)

@@ -73,6 +73,6 @@ def test_block_routes_through_using_demon():
     flat = " ".join(raw.split())
     assert "`using-demon`" in flat and "run the commands yourself" in flat
     assert "`Next:`" in flat and "`demon status`" in flat
-    assert tokens(render_block([], None)) <= 572 + 40  # net growth of the block
+    assert tokens(render_block([], None)) <= 600  # the block text alone
     names = sorted(SKILLS)
-    assert tokens(render_block(names, ".claude/skills")) <= 700
+    assert tokens(render_block(names, ".claude/skills")) <= 780

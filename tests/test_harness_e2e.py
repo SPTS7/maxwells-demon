@@ -45,7 +45,9 @@ def test_fresh_project_is_in_sync_and_clean(fresh):
     agents_md = (fresh / "AGENTS.md").read_text(encoding="utf-8")
     assert math.ceil(len(agents_md) / 4) <= 2500
     assert len([p for p in (fresh / ".claude" / "agents").iterdir() if p.is_file()]) == 6
-    assert len([p for p in (fresh / ".claude" / "skills").iterdir() if p.is_dir()]) >= 22  # 25 now; Plan 4 Task 9 restores the exact count
+    skills = {p.name for p in (fresh / ".claude" / "skills").iterdir() if p.is_dir()}
+    assert len(skills) == 30
+    assert {"new-paper", "paper-writing", "figure-style", "export-paper"} <= skills
     assert gitutil.is_clean(fresh)
 
 

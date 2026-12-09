@@ -50,7 +50,8 @@ runs for you.
 8. `demon approve S-001` / `demon approve C-0001` (a person, in a terminal) records sign-off. It
    is refused unless a passed review postdates the last change, so any later edit needs a fresh
    review.
-9. Quote numbers in papers as `1.23 [C-0001]`; `demon index` refreshes `claims/INDEX.md`.
+9. Quote numbers in papers as `1.23 [C-0001]` (see [Papers](#papers)); `demon index` refreshes
+   `claims/INDEX.md`.
 10. `demon check` verifies it all. Editing a locked prediction is reported as `prereg-integrity`.
 
 ## Commands
@@ -59,13 +60,15 @@ runs for you.
 |---|---|
 | `demon init <name>` | Create a project in `./<name>` |
 | `demon setup done` | Mark the setup conversation finished |
-| `demon new study\|claim\|decision\|review\|summary` | Create a record (`summary <key> --type <t> [--abstract-only]`) |
+| `demon new study\|claim\|decision\|review\|summary\|paper` | Create a record (`summary <key> --type <t> [--abstract-only]`, `paper <slug> [--study S-001]…`) |
 | `demon lock <study> [--amendment F]` | Lock a preregistration or amendment |
 | `demon run <study> [--exploratory] [--no-cache] -- <cmd>` | Run with provenance |
 | `demon study analysed <study> --verdict <v>` | Record the verdict (`supported`, `refuted`, `inconclusive`) |
 | `demon study reviewed\|close <study>` | Move a study on after its review |
 | `demon approve <ID>` | Human sign-off (interactive only) |
 | `demon check [--fast]` | Run the deterministic rules; exit 1 on errors |
+| `demon figure <paper> [<name>]` | Make a paper's figures from its declared runs, with provenance sidecars |
+| `demon export <paper> --out <dir> [--include <glob>]…` | Export an L2-reviewed paper as a standalone folder outside the project |
 | `demon index` | Regenerate `claims/INDEX.md` and `library/REGISTRY.md` |
 | `demon status` | Active studies, pending approvals, open decisions, and up to three `Next:` steps |
 | `demon save` | Rewrite `STATE.md`, append to the monthly log |
@@ -75,6 +78,19 @@ runs for you.
 | `demon refs [--commit]` | File PDFs dropped in `literature/refs/`, settle statuses, regenerate `WANTED.md`, `references.bib`, `summaries/INDEX.md` |
 | `demon refs add --title … \| want <key> \| show <key>` | Add a reference (the command makes the key), record who wants it, show one |
 | `demon refs fetch [<key>…]` | Download open-access arXiv PDFs (only with `auto_fetch_open_access: true`) |
+
+## Papers
+
+`demon new paper <slug>` creates `papers/<slug>/`: `paper.yaml` lists its studies, claims and
+figures, and the Markdown manuscript lives in `manuscript/*.md`. Every result number is tagged
+`1.23 [C-0001]` and `demon check` compares it with the claim; parameters and definitions go in
+`untagged_ok`. `demon figure <slug>` runs each figure script on the declared confirmatory runs
+only and records hashes in `figures/<name>.prov.json`. A paper leaves the repo only through
+`demon export <slug> --out <dir>`, and only after a passed L2 review of the whole paper made after
+its last change (`status: submitted` needs the same). The export holds the tag-free manuscript,
+figures, the listed studies, runs, claims and library code, `CLAIMS.md` (number -> claim),
+`PROVENANCE.md` and `EXPORT.json`. Nothing is committed or pushed. Converting to LaTeX is a
+by-hand step described in the `export-paper` skill.
 
 ## Literature
 

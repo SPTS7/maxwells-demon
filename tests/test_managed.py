@@ -3,8 +3,10 @@ from hypothesis import given, strategies as st
 
 from maxwells_demon.checks.budgets import tokens
 from maxwells_demon.managed import END, START, ManagedError, render_block, replace_block
+from maxwells_demon.resources import load_skills
 
 NAMES = [f"skill-{i}" for i in range(22)]
+SHIPPED = sorted(load_skills())  # the real skill list the block carries
 
 
 @given(before=st.text(), after=st.text(), block=st.text(min_size=1))
@@ -35,7 +37,9 @@ def test_out_of_order_raises():
 
 
 def test_block_within_cap():
-    assert tokens(render_block(NAMES, ".claude/skills")) <= 700
+    assert len(SHIPPED) == 30
+    assert tokens(render_block([], None)) <= 600  # the block text alone
+    assert tokens(render_block(SHIPPED, ".claude/skills")) <= 780  # plus the skill list
 
 
 def test_skills_line_optional():
@@ -56,5 +60,12 @@ def test_block_names_required_commands():
     block = render_block([], None)
     for s in ("demon lock", "demon run", "demon approve", "demon check --fast", "demon save",
               "demon sync", "library/REGISTRY.md", "claims/INDEX.md", "Demon-Role",
-              "literature/summaries/INDEX.md", "literature/WANTED.md", "demon refs"):
+              "literature/summaries/INDEX.md", "literature/WANTED.md", "demon refs",
+              "demon export"):
         assert s in block, s
+
+
+def test_block_names_paper_rules():
+    flat = " ".join(render_block([], None).split())
+    assert "`papers/<slug>/`" in flat and "`paper.yaml`" in flat
+    assert "only through `demon export`" in flat and "L2 review of the paper" in flat
