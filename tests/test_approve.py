@@ -1,0 +1,116 @@
+import io
+
+import pytest
+from typer.testing import CliRunner
+
+from maxwells_demon import gitutil
+from maxwells_demon.approve import ApproveError, approval_summary, approve, latest_approval
+from maxwells_demon.cli import app
+from maxwells_demon.frontmatter import read_md, write_md
+from maxwells_demon.new import new_claim, new_review, new_study
+
+
+class Tty:
+    def isatty(self):
+        return True
+
+
+def _commit_all(project):
+    gitutil.git(project.root, "add", "-A")
+    gitutil.git(project.root, "commit", "-q", "-m", "wip")
+
+
+def _pass_review(project, target, level="L1"):
+    p = new_review(project, target, level)
+    meta, body = read_md(p)
+    meta["result"] = "passed"
+    write_md(p, meta, body)
+    _commit_all(project)
+
+
+@pytest.fixture
+def study(project):
+    new_study(project, "x", "Q-01")
+    _commit_all(project)
+    return "S-001"
+
+
+def test_non_tty_refused_no_commit(project, study):
+    _pass_review(project, study)
+    before = gitutil.head(project.root)
+    with pytest.raises(ApproveError, match="interactive terminal"):
+        approve(project, study, stdin=io.StringIO(), input_fn=lambda _: "yes")
+    assert gitutil.head(project.root) == before
+
+
+def test_requires_passed_review(project, study):
+    with pytest.raises(ApproveError, match="review"):
+        approve(project, study, stdin=Tty(), input_fn=lambda _: "yes")
+    new_review(project, study, "L1")  # blocked
+    _commit_all(project)
+    before = gitutil.head(project.root)
+    with pytest.raises(ApproveError):
+        approve(project, study, stdin=Tty(), input_fn=lambda _: "yes")
+    assert gitutil.head(project.root) == before
+
+
+def test_level_too_low(project, study):
+    project.config.review.promotion_level = "L2"
+    _pass_review(project, study, "L1")
+    with pytest.raises(ApproveError):
+        approve(project, study, stdin=Tty(), input_fn=lambda _: "yes")
+
+
+def test_l2_satisfies_l1(project, study):
+    _pass_review(project, study, "L2")
+    approve(project, study, stdin=Tty(), input_fn=lambda _: "yes")
+
+
+def test_typed_no_aborts(project, study):
+    _pass_review(project, study)
+    before = gitutil.head(project.root)
+    with pytest.raises(ApproveError, match="aborted"):
+        approve(project, study, stdin=Tty(), input_fn=lambda _: "no")
+    assert gitutil.head(project.root) == before
+    assert latest_approval(project, study) is None
+
+
+def test_approve_commit_trailers(project, study):
+    _pass_review(project, study)
+    sha = approve(project, study, stdin=Tty(), input_fn=lambda _: "yes")
+    assert gitutil.head(project.root) == sha
+    assert gitutil.git(project.root, "log", "-1", "--format=%s") == f"approve: {study}"
+    got = gitutil.git(project.root, "log", "-1", "--format=%(trailers:key=Demon-Approved,valueonly)")
+    assert got == study
+    who = gitutil.git(project.root, "log", "-1", "--format=%(trailers:key=Demon-Approver,valueonly)")
+    assert who == gitutil.user_name(project.root)
+    assert latest_approval(project, study) == sha
+
+
+def test_claim_summary_and_approve(project, study):
+    c = new_claim(project, "E = mc^2")
+    meta, body = read_md(c)
+    meta["source"] = {"study": study, "run": "r1", "commit": "abc"}
+    meta["values"] = {"E": 1.5}
+    write_md(c, meta, body)
+    _commit_all(project)
+    _pass_review(project, "C-0001")
+    s = approval_summary(project, "C-0001")
+    assert "E = mc^2" in s and "RV-001" in s and "passed" in s
+    approve(project, "C-0001", stdin=Tty(), input_fn=lambda _: "yes")
+
+
+def test_study_summary(project, study):
+    assert "Q-01" in approval_summary(project, study)
+
+
+def test_unknown_target(project):
+    with pytest.raises(ApproveError):
+        approve(project, "S-099", stdin=Tty(), input_fn=lambda _: "yes")
+
+
+def test_cli_non_tty(project, study, monkeypatch):
+    monkeypatch.chdir(project.root)
+    r = CliRunner().invoke(app, ["approve", study])
+    assert r.exit_code == 1
+    assert "error: demon approve must be run by a person" in r.output
