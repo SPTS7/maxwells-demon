@@ -7,6 +7,8 @@ description: Use when making or changing a figure for a paper.
    data is `schematic: true`.
 2. The script reads the JSON file named by `DEMON_FIGURE_INPUTS` (run outputs and claim
    values) and saves to `DEMON_FIGURE_OUT`. No other path but the style file (step 3), and no hard-coded number.
+   If the script cannot import matplotlib, set `figure_command` in paper.yaml to the
+   project's Python; return `Ask:` before installing anything.
 3. Copy this skill's `scripts/paper.mplstyle` into `papers/<slug>/figures/` once, commit it,
    and load it as `plt.style.use(Path(__file__).with_name("paper.mplstyle"))`; that is the
    only other file a script reads. Single column is 3.4 in wide; double column 7.0 in. The
@@ -16,6 +18,7 @@ description: Use when making or changing a figure for a paper.
 6. Series differ by marker or line style as well as colour (the palette is Okabe-Ito).
 7. Use logarithmic axes for power laws.
 8. Run `demon figure <slug> <name>` (omit the name for every non-schematic figure).
-9. Commit the script, the figure and its `.prov.json` together.
+9. Commit the script, the figure and its `.prov.json` together (claim values and the
+   style file are not in the `.prov.json`).
 
 Stop if the data is not a run of a listed study: it does not go in the paper.

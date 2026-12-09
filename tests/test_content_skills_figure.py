@@ -59,3 +59,14 @@ def test_style_file_loads(tmp_path):
     assert list(rc["figure.figsize"]) == [3.4, 2.4]
     assert rc["font.size"] == 8 and rc["pdf.fonttype"] == 42
     assert len(rc["axes.prop_cycle"].by_key()["color"]) == 7
+
+
+def test_missing_matplotlib_uses_project_python_and_asks():
+    flat = " ".join(SKILL.body.split())
+    assert "`figure_command`" in flat and "project's Python" in flat
+    assert "`Ask:` before installing anything" in flat
+
+
+def test_sidecar_limitation_stated():
+    flat = " ".join(SKILL.body.split())
+    assert "not in the `.prov.json`" in flat
