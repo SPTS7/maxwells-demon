@@ -19,9 +19,13 @@ from maxwells_demon.project import Project
 _DOI = re.compile(r'10\.\d{4,9}/[^\s"<>]+')
 _ARXIV = re.compile(
     r"(?i:arxiv):\s*(\d{4}\.\d{4,5}(?:v\d+)?|[a-z-]+(?:\.[A-Z]{2})?/\d{7}(?:v\d+)?)")
-_TITLE_WORDS = 400
+_TITLE_WORDS = 80
 _MIN_TITLE_WORDS = 4
 _RATIO = 0.9
+_FRAME_WORDS = 6
+_FRAMING = ("comment on", "reply to", "response to", "erratum", "corrigendum",
+            "addendum")
+_DOI_TAIL = "]}':"
 
 NO_TOOL = "pdftotext not installed (poppler-utils); rename it to <key>.pdf by hand"
 NO_TEXT = "no text layer (scanned or protected); rename it to <key>.pdf by hand"
@@ -50,7 +54,8 @@ def _ids_in_order(text: str) -> list[tuple[str, str]]:
     found: list[tuple[int, str, str]] = []
     for m in _DOI.finditer(text):
         try:
-            found.append((m.start(), "doi", norm_doi(m.group(0))))
+            found.append((m.start(), "doi",
+                          norm_doi(m.group(0).rstrip(_DOI_TAIL + ".,;)"))))
         except ValueError:
             pass
     for m in _ARXIV.finditer(text):
@@ -76,20 +81,35 @@ def _norm(s: str) -> str:
     return " ".join(re.sub(r"[\W_]+", " ", s).split())
 
 
-def title_in(title: str, text: str) -> bool:
-    t = _norm(title)
-    n = len(t.split())
+def _title_scan(title: str, text: str) -> str | None:
+    """Return "match" if the title is in the first 80 words, "framed" if any
+    occurrence follows comment/reply/erratum wording (a paper about it, not the
+    paper itself), else None."""
+    tw = _norm(title).split()
+    n = len(tw)
     if n < _MIN_TITLE_WORDS:
-        return False
+        return None
+    t = " ".join(tw)
     words = _norm(text).split()[:_TITLE_WORDS]
-    if f" {t} " in f" {' '.join(words)} ":
-        return True
     matcher = difflib.SequenceMatcher(None, b=t)  # seq2 is the cached side
+    found = None
     for i in range(max(len(words) - n + 1, 0)):
-        matcher.set_seq1(" ".join(words[i:i + n]))
-        if matcher.ratio() >= _RATIO:
-            return True
-    return False
+        run = words[i:i + n]
+        if run != tw:
+            if run[0] != tw[0] or run[-1] != tw[-1]:
+                continue
+            matcher.set_seq1(" ".join(run))
+            if matcher.ratio() < _RATIO:
+                continue
+        before = f" {' '.join(words[max(i - _FRAME_WORDS, 0):i])} "
+        if any(f" {f} " in before for f in _FRAMING):
+            return "framed"
+        found = "match"
+    return found
+
+
+def title_in(title: str, text: str) -> bool:
+    return _title_scan(title, text) == "match"
 
 
 def _by_name(stem: str, refs: dict[str, Ref]) -> tuple[str | None, str]:
@@ -125,15 +145,26 @@ def match_pdf(name: str, text: str, refs: dict[str, Ref]) -> tuple[str | None, s
         return None, f"mentions several known papers: {', '.join(sorted(hits))}"
     if hits:
         (k, kind), = hits.items()
-        if owner.get(ids[0]) == k or title_in(refs[k].title, text):
+        scan = _title_scan(refs[k].title, text)
+        if scan == "framed":
+            return None, _framed(k)
+        if owner.get(ids[0]) == k or scan == "match":
             return k, kind
         return None, f"mentions {k} but does not look like it"
-    titled = sorted(k for k, r in refs.items() if title_in(r.title, text))
+    scans = {k: _title_scan(r.title, text) for k, r in refs.items()}
+    titled = sorted(k for k, s in scans.items() if s == "match")
     if len(titled) == 1:
         return titled[0], "title"
     if titled:
         return None, f"title matches several entries: {', '.join(titled)}"
+    framed = sorted(k for k, s in scans.items() if s == "framed")
+    if framed:
+        return None, _framed(", ".join(framed))
     return None, NO_MATCH
+
+
+def _framed(keys: str) -> str:
+    return f"reads like a comment, reply or erratum on {keys}"
 
 
 @dataclass
@@ -203,7 +234,11 @@ def intake(project: Project, refs: dict[str, Ref],
         if dst.exists() and not _same_file(src, dst):  # never overwrite
             unmatched[name] = f"also matches {key}: {target}"
             continue
-        src.rename(dst)
+        try:
+            src.rename(dst)
+        except OSError as e:
+            unmatched[name] = f"cannot rename to {target}: {e.strerror or e}"
+            continue
         renamed.append((name, key, how))
     now = {p.name: p for p in folder.iterdir() if p.is_file()}
     present = {k for k in refs
