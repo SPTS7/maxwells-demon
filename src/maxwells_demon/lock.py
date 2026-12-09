@@ -57,6 +57,20 @@ def _require_clean_outside(project: Project, sdir: Path) -> None:
         raise LockError("uncommitted changes outside the study folder:\n" + out)
 
 
+def _commit_or_restore(project: Project, paths: list[Path], yaml_path: Path,
+                       original: bytes, subject: str, trailers: dict[str, str]) -> str:
+    """Commit; on failure restore study.yaml and unstage so no lock exists without a commit."""
+    try:
+        return gitutil.commit(project.root, paths, subject, trailers)
+    except gitutil.GitError as e:
+        yaml_path.write_bytes(original)
+        try:
+            gitutil.git(project.root, "reset", "-q", "--", *[str(p) for p in paths])
+        except gitutil.GitError:
+            pass
+        raise LockError(f"lock commit failed, nothing was locked: {e}") from e
+
+
 def lock_study(project: Project, study_id: str) -> str:
     sdir = _study_dir(project, study_id)
     meta = _load(sdir)
@@ -66,12 +80,14 @@ def lock_study(project: Project, study_id: str) -> str:
     if problems:
         raise LockError("prereg.md incomplete: " + ", ".join(problems))
     _require_clean_outside(project, sdir)
-    data = read_yaml(sdir / "study.yaml")
+    yaml_path = sdir / "study.yaml"
+    original = yaml_path.read_bytes()
+    data = read_yaml(yaml_path)
     data["lock_hash"] = prereg_hash(sdir / "prereg.md")
     data["status"] = "preregistered"
-    write_yaml(sdir / "study.yaml", data)
-    return gitutil.commit(project.root, [sdir], f"lock: preregister {study_id}",
-                          {TRAILER: study_id})
+    write_yaml(yaml_path, data)
+    return _commit_or_restore(project, [sdir], yaml_path, original,
+                              f"lock: preregister {study_id}", {TRAILER: study_id})
 
 
 def lock_amendment(project: Project, study_id: str, amendment_file: Path,
@@ -95,15 +111,17 @@ def lock_amendment(project: Project, study_id: str, amendment_file: Path,
     if any(a.id == aid for a in meta.amendments):
         raise LockError(f"{aid} is already locked")
     _require_clean_outside(project, sdir)
-    data = read_yaml(sdir / "study.yaml")
+    yaml_path = sdir / "study.yaml"
+    original = yaml_path.read_bytes()
+    data = read_yaml(yaml_path)
     amend = Amendment(id=aid, hash=prereg_hash(f), results_seen=results_seen)
     entries = list(data.get("amendments") or [])
     entries.append(amend.model_dump(mode="json"))
     data["amendments"] = entries
-    write_yaml(sdir / "study.yaml", data)
-    return gitutil.commit(project.root, [f, sdir / "study.yaml"],
-                          f"lock: amend {study_id} {aid}",
-                          {TRAILER: f"{study_id}/{aid}"})
+    write_yaml(yaml_path, data)
+    return _commit_or_restore(project, [f, yaml_path], yaml_path, original,
+                              f"lock: amend {study_id} {aid}",
+                              {TRAILER: f"{study_id}/{aid}"})
 
 
 def lock_commit(project: Project, study_id: str,
