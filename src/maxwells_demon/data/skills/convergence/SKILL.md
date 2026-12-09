@@ -18,12 +18,17 @@ Resolution, step size, cutoff (geometric refinement)
 
 System size (finite-size extrapolation)
 5. Corrections go as a power of L with an exponent ω that is usually unknown, so
-   Richardson does not apply. Run at least four sizes, roughly doubling L, with the
-   statistical error of each from `uncertainty`.
-6. Fit f(L) = f∞ + a·L^(−ω) by weighted least squares (`fitting`'s rules: fix the form
-   and the sizes in `prereg.md`). Fix ω only if theory gives it, and say so.
-7. Refit with the smallest size dropped. The shift of f∞ is a systematic error; a shift
-   larger than the error of f∞ means the sizes are not asymptotic: add a larger L.
-8. Report f∞ ± stat ± syst, ω, the sizes used and χ² per degree of freedom.
+   Richardson does not apply. With ω free, run at least five sizes, roughly doubling L,
+   so the drop-one refit still has four; with fewer, fix ω from theory and say so. Take
+   each size's statistical error from `uncertainty`.
+6. Pipe `{"L": [...], "f": [...], "sigma": [...]}` (add `"omega": <value>` to fix it) to
+   `python` on this skill's `scripts/fss.py`: a weighted fit of f(L) = f∞ + a·L^(−ω).
+   ω, a and f∞ are strongly correlated, so the script scans ω and widens the error of f∞
+   over every ω within Δχ² = 1; never quote f∞'s error at the best ω alone. Fix the form
+   and the sizes in `prereg.md` (`fitting`'s rules).
+7. The script refits without the smallest size. The shift of f∞ is a systematic error;
+   a shift larger than the error of f∞, or ω pinned at the edge of the scan, means the
+   sizes are not asymptotic: add a larger L.
+8. Report f∞ ± stat ± syst, ω with its range, the sizes used and χ² per degree of freedom.
 
 Stop if you would quote a value from one resolution or one size as converged.

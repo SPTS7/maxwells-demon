@@ -1,22 +1,27 @@
 """Error bar of the mean of ONE autocorrelated series (a Monte Carlo chain, a time series).
 
-Two independent estimates; report the blocking one and check the other agrees:
+Two estimates, combined conservatively:
 - blocking (Flyvbjerg-Petersen): average neighbours pairwise, level after level; the standard
   error of the mean rises with block size until blocks are independent, then stays flat. The
   plateau level is chosen automatically (Jonsson 2018, Phys. Rev. E 98, 043304): the first
   level from which the blocked series shows no lag-1 correlation at the 99 % level.
-- tau_int (Sokal windowing): tau = 1/2 + sum_t rho(t) up to the first window W >= c * tau(W).
-  err**2 = 2 tau var / N, and the series holds about N / (2 tau) independent samples.
+- tau_int (Sokal windowing): tau = 1/2 + sum_t rho(t) up to the first window
+  W >= c * max(tau(W), 1); err**2 = 2 tau var / N, about N / (2 tau) independent samples.
+  An anticorrelated chain has tau < 1/2; it is reported, not clamped.
+"err" is the larger of the two: blocking alone runs low on chains shorter than ~1000 tau.
 
-analyse(x, min_blocks=32) -> dict; tau_int(x, c=5.0) -> (tau, tau_err, window).
-Discard burn-in before calling. "plateau": false means the series is too short for its
-autocorrelation: run longer; the error given is then a lower bound.
+analyse(x, min_blocks=32, c=5.0, min_length_tau=1000) -> dict;
+tau_int(x, c) -> (tau, tau_err, window); tau_int_full adds window_found.
+Discard burn-in before calling. "plateau": false (with a "warning") means no blocking
+plateau with >= min_blocks blocks, the tau window never closed ("window_found": false), or
+n < min_length_tau * tau_int: run longer, and treat err as a lower bound (then taken from
+the last level that still has >= min_blocks blocks).
 
 Command line: a JSON object on stdin, a JSON result on stdout.
-  {"x": [...], "min_blocks": 32, "c": 5.0}
-Prints {"mean", "err", "plateau", "plateau_block_size", "tau_int", "tau_int_err",
-"tau_int_blocking", "n", "n_eff", "err_naive", "levels", ...}, or {"error": "..."} with
-exit status 1. Needs numpy.
+  {"x": [...], "min_blocks": 32, "c": 5.0, "min_length_tau": 1000}
+Prints {"mean", "err", "err_blocking", "err_tau", "plateau", "window_found", "tau_int",
+"tau_int_err", "tau_int_blocking", "n", "n_eff", "err_naive", "levels", ...}, or
+{"error": "..."} with exit status 1. Needs numpy.
 """
 import json
 import math
@@ -48,26 +53,38 @@ def _chi2_99(dof: int) -> float:
     return dof * (1 - a + _Z99 * math.sqrt(a)) ** 3
 
 
-def tau_int(x, c: float = 5.0) -> tuple[float, float, int]:
-    """Integrated autocorrelation time, its statistical error and the summation window."""
+def tau_int_full(x, c: float = 5.0) -> tuple[float, float, int, bool]:
+    """(tau_int, its statistical error, the summation window, whether the window was found).
+
+    Sokal windowing: the first W with W >= c * max(tau(W), 1). The floor of 1 keeps the
+    window from closing at W = 1 on an anticorrelated chain, whose tau is below 1/2 and is
+    reported as such (never clamped). window_found is False when no W up to N/2 qualifies:
+    the chain is far too short for its autocorrelation, and tau is a lower bound."""
+    if not (isinstance(c, (int, float)) and math.isfinite(c) and c > 0):
+        raise ValueError(f"c must be a positive number, got {c}")
     x = _series(x, 2)
     n = x.size
     d = x - x.mean()
     f = np.fft.rfft(d, 2 * n)
     acov = np.fft.irfft(f * np.conj(f))[:n] / n
     rho = acov / acov[0]
-    tau = 0.5
-    window = n // 2
-    for w in range(1, n // 2):
-        tau += rho[w]
-        if w >= c * tau:
-            window = w
-            break
-    tau = max(tau, 0.5)  # rounding can push a white-noise sum just below 1/2
-    return float(tau), float(tau * math.sqrt(2 * (2 * window + 1) / n)), int(window)
+    w = np.arange(1, n // 2)
+    taus = 0.5 + np.cumsum(rho[1:n // 2])
+    ok = w >= c * np.maximum(taus, 1.0)
+    found = bool(ok.any())
+    k = int(np.argmax(ok)) if found else len(w) - 1
+    tau, window = float(taus[k]), int(w[k])
+    dtau = abs(tau) * math.sqrt(2 * (2 * window + 1) / n)
+    return tau, float(dtau), window, found
 
 
-def analyse(x, min_blocks: int = 32, c: float = 5.0) -> dict:
+def tau_int(x, c: float = 5.0) -> tuple[float, float, int]:
+    """Integrated autocorrelation time, its statistical error and the summation window."""
+    tau, dtau, window, _ = tau_int_full(x, c)
+    return tau, dtau, window
+
+
+def analyse(x, min_blocks: int = 32, c: float = 5.0, min_length_tau: float = 1000.0) -> dict:
     x = _series(x, min_blocks)
     n = x.size
     var = float(np.var(x, ddof=1))
@@ -79,40 +96,52 @@ def analyse(x, min_blocks: int = 32, c: float = 5.0) -> dict:
         s2 = float(np.dot(d, d) / m)
         gamma = float(np.dot(d[:-1], d[1:]) / m)
         stats.append(m * ((m - 1) * s2 / m**2 + gamma) ** 2 / s2**2 if s2 > 0 else 0.0)
-        err = math.sqrt(s2 / (m - 1)) if m > 1 else math.nan
-        levels.append({"block_size": n // m if m else 0, "n_blocks": m, "err": err})
+        levels.append({"block_size": 2 ** len(levels), "n_blocks": m,
+                       "err": math.sqrt(s2 / (m - 1))})
         y = 0.5 * (y[0:m - m % 2:2] + y[1:m - m % 2:2])
-    # Block sizes are exact powers of two: n // m is only approximate after truncation.
-    for k, lv in enumerate(levels):
-        lv["block_size"] = 2**k
     tail = np.cumsum(stats[::-1])[::-1]  # tail[k] = sum of M_j for j >= k
     chosen = len(levels) - 1
     for k in range(len(levels)):
         if tail[k] < _chi2_99(len(levels) - k):
             chosen = k
             break
-    err = levels[chosen]["err"]
-    plateau = levels[chosen]["n_blocks"] >= min_blocks
-    tau, dtau, window = tau_int(x, c)
+    listed = [lv for lv in levels if lv["n_blocks"] >= min_blocks]
+    block_ok = levels[chosen]["n_blocks"] >= min_blocks
+    # Without a trustworthy plateau, only the last level with enough blocks is usable, and
+    # only as a lower bound.
+    err_block = levels[chosen]["err"] if block_ok else listed[-1]["err"]
+    tau, dtau, window, found = tau_int_full(x, c)
+    err_tau = math.sqrt(max(2 * tau, 0.0) * var / n)
+    # Blocking is biased low on chains shorter than ~1000 tau; never report less than the
+    # tau_int estimate.
+    err = max(err_block, err_tau)
+    long_enough = n >= min_length_tau * max(tau, 0.5)
+    plateau = block_ok and found and long_enough
     out = {
-        "mean": float(x.mean()), "err": err, "plateau": plateau,
-        "plateau_block_size": levels[chosen]["block_size"],
-        "tau_int": tau, "tau_int_err": dtau, "window": window,
-        "tau_int_blocking": n * err**2 / (2 * var),
-        "n": int(n), "n_eff": n / (2 * tau), "err_naive": math.sqrt(var / n),
-        "levels": [lv for lv in levels if lv["n_blocks"] >= min_blocks],
+        "mean": float(x.mean()), "err": err, "err_blocking": err_block, "err_tau": err_tau,
+        "plateau": plateau, "plateau_block_size": levels[chosen]["block_size"],
+        "tau_int": tau, "tau_int_err": dtau, "window": window, "window_found": found,
+        "tau_int_blocking": n * err_block**2 / (2 * var),
+        "n": int(n), "n_eff": n / (2 * tau) if tau > 0 else float("inf"),
+        "err_naive": math.sqrt(var / n), "levels": listed,
     }
-    if not plateau:
-        out["warning"] = (f"no plateau with >= {min_blocks} blocks: the series is too short "
-                          f"for its autocorrelation (tau_int ~ {tau:.3g}); run longer, and "
-                          f"treat err as a lower bound")
+    reasons = []
+    if not block_ok:
+        reasons.append(f"no blocking plateau with >= {min_blocks} blocks")
+    if not found:
+        reasons.append("the tau_int window was never reached")
+    if not long_enough:
+        reasons.append(f"n = {n} is under {min_length_tau:g} tau_int (tau_int ~ {tau:.3g})")
+    if reasons:
+        out["warning"] = ("; ".join(reasons) + ": run longer; treat err as a lower bound")
     return out
 
 
 def _main() -> int:
     try:
         req = json.load(sys.stdin)
-        out = analyse(req["x"], int(req.get("min_blocks", 32)), float(req.get("c", 5.0)))
+        out = analyse(req["x"], int(req.get("min_blocks", 32)), float(req.get("c", 5.0)),
+                      float(req.get("min_length_tau", 1000.0)))
     except (ValueError, KeyError, TypeError, json.JSONDecodeError) as e:
         print(json.dumps({"error": f"{type(e).__name__}: {e}"}))
         return 1

@@ -5,7 +5,7 @@ Method: `demon new study` -> fill prereg -> `demon lock` -> `demon run` -> analy
 - If `.demon/config.yaml` says `setup: pending`, run the `setup-project` skill yourself before anything else; it interviews the user, so never delegate it.
 - Never run `demon approve`; tell the user the exact command.
 - Never edit a locked `prereg.md`; write an amendment.
-- Quote project numbers as `<number> [C-nnnn]`; find claims in `claims/INDEX.md`; never recompute a known number.
+- Quote project numbers as `<number> [C-nnnn]`; find claims in `claims/INDEX.md`; never recompute a known number (the reviewer and `discrepancy` may, to check it).
 - Check `library/REGISTRY.md` before writing code.
 - Do not read `log/`, `archive/`, run outputs or full texts unless a task needs them.
 - Commit with a `Demon-Role: pi` trailer (subagents use their role).
@@ -17,4 +17,4 @@ Strategy:
 - Prefer the cheapest decisive test. Run an exploratory pilot before every confirmatory study.
 - After a refutation, open a new study with a new hypothesis, never amend the old one. Drop a question (`plan-update`) once answered or not worth its cost.
 - Brief a subagent with the IDs, the task, its stopping point and any compute or time limit; never the conversation. Independent studies can run in parallel.
-- A return is a claim about files: before building on it, check the file exists, its numbers match the return and `demon check --fast` passes. Relay `Ask:` lines to the user verbatim.
+- A return is a claim about files: before building on it, check the file exists, the numbers you will build on match it, and `demon check --fast` passes. Relay `Ask:` lines to the user verbatim.

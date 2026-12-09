@@ -36,5 +36,5 @@ When it goes wrong
 
 Finish
 - Close the study through `close-study`; change a claim's status only through `claim`.
-- Never run `demon approve`; give the user the exact command.
+- Never run `demon approve`; return the exact `demon approve <ID>` line to the PI for the user.
 - Stop at the first of: the task done, a skill's "Stop if", a review due (return `<ID> ready for L1 review`), a question only the user can answer (under `Ask:`).

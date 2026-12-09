@@ -120,7 +120,7 @@ def test_uncertainty_covers_autocorrelation_and_systematics(needle):
 
 def test_convergence_covers_finite_size():
     body = SKILLS["convergence"].body
-    assert "L^(−ω)" in body and "four sizes" in body
+    assert "L^(−ω)" in body and "five sizes" in body and "scripts/fss.py" in body
 
 
 def test_preregister_sizes_from_pilot():
@@ -139,7 +139,8 @@ def test_validate_code_regression_test_in_tests():
 
 def test_discrepancy_order():
     body = SKILLS["discrepancy"].body
-    order = ["Reproduce", "Units", "known answer", "Convergence", "z =", "regime", "physics"]
+    order = ["z =", "Reproduce", "Units", "known answer", "Convergence", "Error bars", "regime",
+             "physics"]
     pos = [body.index(w) for w in order]
     assert pos == sorted(pos)
 
@@ -152,9 +153,19 @@ def test_derive_checks_dimensions_and_limits():
 
 def test_subagent_skills_never_ask_the_user_directly():
     for name, s in SKILLS.items():
-        if name == "setup-project":  # run by the main session, which talks to the user
-            continue
         assert "ask the user" not in s.body.lower(), name
+
+
+def test_setup_role_drafts_and_returns_ask():
+    body = AGENTS["setup"].body
+    assert "Ask: approve these changes?" in body and "without committing" in body
+    assert "Ask: approve these changes?" in SKILLS["setup-project"].body
+
+
+@pytest.mark.parametrize("where", ["researcher", "close-study", "claim"])
+def test_approve_line_returned_to_pi(where):
+    body = AGENTS[where].body if where in AGENTS else SKILLS[where].body
+    assert "demon approve" in body and "to the PI" in body
 
 
 def test_no_latex_in_shipped_text():
