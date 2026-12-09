@@ -22,6 +22,19 @@ def test_commit_with_trailers_found(project):
     assert gitutil.commits_with_trailer(root, "Demon-Lock", "S-0011") == []
 
 
+def test_commit_with_repeated_trailer(project):
+    root = project.root
+    p = _write(root, "a.txt")
+    h = gitutil.commit(root, [p], "lock", {"Demon-Lock": ["S-001", "S-001/A-01"],
+                                           "Demon-Role": "pi"})
+    assert gitutil.commits_with_trailer(root, "Demon-Lock", "S-001") == [h]
+    assert gitutil.commits_with_trailer(root, "Demon-Lock", "S-001/A-01") == [h]
+    msg = gitutil.git(root, "log", "-1", "--format=%B")
+    assert msg.count("Demon-Lock:") == 2
+    with pytest.raises(GitError):
+        gitutil.commit(root, [], "m", {"Demon-Lock": ["ok", "bad\nEvil: x"]}, allow_empty=True)
+
+
 def test_is_ancestor_order(project):
     root = project.root
     a = gitutil.head(root)

@@ -20,6 +20,7 @@ class ReviewPolicy(BaseModel):
 class DemonConfig(BaseModel):
     toolkit_version: str
     setup: Literal["pending", "done"] = "pending"
+    layout: int = 0  # number of the last applied migration; old configs load as 0
     budgets: Budgets = Field(default_factory=Budgets)
     review: ReviewPolicy = Field(default_factory=ReviewPolicy)
     require_signed_approvals: bool = False
