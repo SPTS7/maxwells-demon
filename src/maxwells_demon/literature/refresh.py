@@ -1,0 +1,141 @@
+"""What `demon refs` does: file dropped PDFs, settle statuses, regenerate the record."""
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable
+
+from maxwells_demon import gitutil
+from maxwells_demon.literature import pdfs
+from maxwells_demon.literature.render import render_bib, render_wanted
+from maxwells_demon.literature.store import (
+    RefsError,
+    load_refs,
+    pdf_dir,
+    save_refs,
+    settle_status,
+)
+from maxwells_demon.literature.summaries import load_summaries, render_summaries_index
+from maxwells_demon.project import Project
+
+GENERATED = ("literature/WANTED.md", "literature/references.bib",
+             "literature/summaries/INDEX.md")
+REFS = "literature/refs.yaml"
+STATUSES = ("wanted", "have", "summarized")
+SUBJECT = "refs: update literature record"
+TRAILER = "Demon-Refs"
+
+
+class RefsCommitError(Exception):
+    """The literature record cannot be committed."""
+
+
+@dataclass
+class RefsReport:
+    renamed: list[tuple[str, str, str]] = field(default_factory=list)
+    unmatched: list[tuple[str, str]] = field(default_factory=list)
+    status_changes: list[tuple[str, str, str]] = field(default_factory=list)
+    to_summarize: list[str] = field(default_factory=list)
+    counts: dict[str, int] = field(default_factory=dict)
+    wanted_high: int = 0
+    written: list[str] = field(default_factory=list)
+
+
+def _full_text(project: Project) -> dict[str, str]:
+    """key -> `read` of each parseable summary."""
+    return {k: rec.model.read for k, rec in load_summaries(project).items()
+            if rec.model is not None}
+
+
+def _write_if_changed(path: Path, text: str) -> bool:
+    data = text.encode("utf-8")
+    if path.is_file() and path.read_bytes() == data:
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
+    return True
+
+
+def refresh(project: Project, extract: Callable[[Path], str] | None = None) -> RefsReport:
+    refs = load_refs(project)  # a RefsError stops everything before any rename or write
+    got = pdfs.intake(project, refs, extract)  # None -> pdfs.first_pages, looked up now
+    reads = _full_text(project)
+    report = RefsReport(renamed=got.renamed, unmatched=got.unmatched)
+    for key in sorted(refs):
+        old = refs[key].status
+        new = settle_status(old, key in got.present, reads.get(key))
+        if new != old:
+            report.status_changes.append((key, old, new))
+            refs[key] = refs[key].model_copy(update={"status": new})
+    if report.status_changes:
+        save_refs(project, refs)
+    outputs = {GENERATED[0]: render_wanted(refs), GENERATED[1]: render_bib(refs),
+               GENERATED[2]: render_summaries_index(project, refs)}
+    report.written = [rel for rel, text in outputs.items()
+                      if _write_if_changed(project.root / rel, text)]
+    report.counts = {s: sum(r.status == s for r in refs.values()) for s in STATUSES}
+    report.wanted_high = sum(r.status == "wanted" and r.priority == "high"
+                             for r in refs.values())
+    report.to_summarize = sorted(k for k, r in refs.items() if r.status == "have")
+    return report
+
+
+def _fast_errors(project: Project) -> list[str]:
+    from maxwells_demon.checks import run_checks
+    return [f"{f.level.upper()} {f.rule} {f.path}: {f.message}"
+            for f in run_checks(project, fast=True) if f.level == "error"]
+
+
+def commit(project: Project, report: RefsReport) -> str | None:
+    """Commit refs.yaml and the generated files that differ from HEAD; None if none do.
+
+    The commit skips the pre-commit hook (any unrelated dirty file would otherwise be
+    checked with it), so `demon check --fast` runs here first and an error refuses it."""
+    root = project.root
+    rels = [rel for rel in (REFS, *GENERATED) if (root / rel).is_file()]
+    if not rels:
+        return None
+    out = gitutil.git(root, "status", "--porcelain", "-uall", "--", *rels)
+    changed = {line[3:] for line in out.splitlines() if line.strip()}
+    paths = [root / rel for rel in rels if rel in changed]
+    if not paths:
+        return None
+    errors = _fast_errors(project)
+    if errors:
+        raise RefsCommitError("`demon check --fast` fails; fix these first, nothing "
+                              "committed:\n" + "\n".join(errors))
+    c = report.counts
+    counts = f"{c.get('wanted', 0)}/{c.get('have', 0)}/{c.get('summarized', 0)}"
+    return gitutil.commit(root, paths, SUBJECT, {TRAILER: counts}, verify=False)
+
+
+def status_line(project: Project) -> str | None:
+    """One cheap line for `demon status` (no PDF is read), or None when nothing is due."""
+    try:
+        refs = load_refs(project)
+    except RefsError:
+        return "literature: refs.yaml is unreadable — run demon check"
+    wanted = [r for r in refs.values() if r.status == "wanted"]
+    high = sum(r.priority == "high" for r in wanted)
+    if any(r.status == "have" for r in refs.values()):
+        reads = _full_text(project)
+        due = sum(r.status == "have" and reads.get(k) != "full-text" for k, r in refs.items())
+    else:
+        due = 0
+    folder = pdf_dir(project)
+    known = {f"{k}.pdf" for k in refs}
+    new = (sum(1 for p in folder.iterdir()
+               if p.is_file() and not p.name.startswith(".") and p.name not in known)
+           if folder.is_dir() else 0)
+    parts = []
+    if wanted:
+        parts.append(f"{len(wanted)} wanted ({high} high)" if high else f"{len(wanted)} wanted")
+    if due:
+        parts.append(f"{due} to summarise")
+    if new:
+        parts.append(f"{new} new file(s) in literature/refs")
+    if not parts:
+        return None
+    return f"literature: {', '.join(parts)} — run demon refs"
+

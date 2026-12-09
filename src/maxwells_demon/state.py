@@ -81,6 +81,9 @@ def status_text(project) -> str:
              "Pending approvals:", *_bullets(facts["pending"]),
              "Open decisions:", *_bullets(facts["decisions"]),
              checks_line(project)]
+    from maxwells_demon.literature.refresh import status_line
+    if (lit := status_line(project)) is not None:
+        lines.append(lit)
     return "\n".join(lines)
 
 

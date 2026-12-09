@@ -12,7 +12,8 @@ from maxwells_demon.cli import app
 from maxwells_demon.resources import data_dir, load_agents, load_skills
 
 HOOK_EVENTS = {"session-start", "pre-tool-use", "stop"}
-GROUPS = ("study", "new", "mcp", "setup", "hook")
+GROUPS = ("study", "new", "mcp", "setup", "hook", "refs")
+BARE_OK = {"refs"}  # `demon refs` (and `demon refs --commit`) is a command in itself
 # A command mention starts a code span: `demon <word> [<word>|<word>…]`. Only backticked
 # mentions are linted: prose such as "run demon sync" is not checked, so content should
 # put every command it tells an agent to run in backticks.
@@ -36,27 +37,54 @@ def _registered():
     return top, subs
 
 
+def _bad_mentions(text: str, top, subs) -> tuple[list[str], int]:
+    """(bad mentions, number of mentions seen) in one text."""
+    bad, seen = [], 0
+    for m in MENTION.finditer(text):
+        seen += 1
+        word, rest = m.group(1), m.group(2)
+        if word not in top:
+            bad.append(f"demon {word}")
+        elif word in GROUPS:
+            if rest is None and word in BARE_OK:
+                continue
+            for w in (rest or "").split("|"):
+                if w not in subs[word]:
+                    bad.append(f"demon {word} {w or '(no subcommand)'}")
+    return bad, seen
+
+
 def test_content_names_only_real_commands():
     top, subs = _registered()
     bad, seen = [], 0
     for path in _shipped_texts():
-        for m in MENTION.finditer(path.read_text(encoding="utf-8")):
-            seen += 1
-            word, rest = m.group(1), m.group(2)
-            if word not in top:
-                bad.append(f"{path.name}: demon {word}")
-            elif word in GROUPS:
-                for w in (rest or "").split("|"):
-                    if w not in subs[word]:
-                        bad.append(f"{path.name}: demon {word} {w or '(no subcommand)'}")
+        found, n = _bad_mentions(path.read_text(encoding="utf-8"), top, subs)
+        bad += [f"{path.name}: {b}" for b in found]
+        seen += n
     assert seen > 20  # the regex really finds the mentions
     assert not bad, bad
+
+
+def test_refs_subcommand_lint():
+    top, subs = _registered()
+    ok = ("Run `demon refs`, then `demon refs --commit`; add with `demon refs add`, "
+          "see `demon refs show`, `demon refs want|fetch`.")
+    assert _bad_mentions(ok, top, subs) == ([], 5)
+    bad, _ = _bad_mentions("Try `demon refs nonsense` and `demon new`.", top, subs)
+    assert bad == ["demon refs nonsense", "demon new (no subcommand)"]
+
+
+PLAN3_SKILLS = {
+    "amend-prereg", "claim", "close-study", "convergence", "fitting", "new-study",
+    "plan-update", "preregister", "promote-routine", "record-decision", "resume", "review",
+    "run-experiment", "sanity-check", "save-state", "setup-project", "sync", "uncertainty"}
 
 
 def test_all_eighteen_skills_and_six_roles_shipped():
     assert sorted(load_agents()) == sorted(
         ["setup", "researcher", "reviewer", "writer", "librarian", "clerk"])
-    assert len(load_skills()) == 18
+    # At least Plan 3's eighteen while Plan 2's skills land; Plan 2 Task 12 restores ==.
+    assert set(load_skills()) >= PLAN3_SKILLS and len(load_skills()) >= 18
 
 
 @pytest.mark.slow

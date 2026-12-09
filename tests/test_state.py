@@ -136,3 +136,41 @@ def test_cli(project, monkeypatch):
     assert r.invoke(app, ["status"]).exit_code == 0
     res = r.invoke(app, ["save"])
     assert res.exit_code == 0 and "STATE.md" in res.output
+
+
+def test_status_mentions_wanted_papers_and_new_files(project):
+    from maxwells_demon.literature import store
+    store.add_ref(project, title="Tracer dispersion in a self-organized critical system",
+                  authors=["Christensen, Kim"], year=1996, why="background",
+                  doi="10.1103/PhysRevLett.77.107", priority="high")
+    store.add_ref(project, title="Avalanches in a sandpile model today", authors=["Bak, Per"],
+                  year=1987, why="origin", arxiv="2101.00001")
+    folder = project.root / "literature" / "refs"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "download.pdf").write_bytes(b"%PDF-1.4")
+    (folder / "bak1987avalanches.pdf").write_bytes(b"%PDF-1.4")  # known: not new
+    (folder / ".gitkeep").write_bytes(b"")
+    line = "literature: 2 wanted (1 high), 1 new file(s) in literature/refs — run demon refs"
+    assert status_text(project).splitlines()[-1] == line
+
+
+def test_status_counts_papers_to_summarise(project):
+    from maxwells_demon.literature import refresh, store
+    key = store.add_ref(project, title="Avalanches in a sandpile model today",
+                        authors=["Bak, Per"], year=1987, why="origin", arxiv="2101.00001")
+    refs = store.load_refs(project)
+    refs[key] = refs[key].model_copy(update={"status": "have"})
+    store.save_refs(project, refs)
+    assert refresh.status_line(project) == "literature: 1 to summarise — run demon refs"
+
+
+def test_status_silent_without_literature(project):
+    assert "literature" not in status_text(project)
+
+
+def test_status_survives_broken_refs_yaml(project):
+    path = project.root / "literature" / "refs.yaml"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text("a: [\n", encoding="utf-8")
+    text = status_text(project)
+    assert text.splitlines()[-1] == "literature: refs.yaml is unreadable — run demon check"
