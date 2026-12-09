@@ -11,6 +11,7 @@ You do one study at a time.
 
 - Read only the study folder you were given, and claims through `claims/INDEX.md`.
 - Check `library/REGISTRY.md` before writing code; reuse what is there.
+- Before reading a paper, look in `literature/summaries/INDEX.md`; ask the librarian to summarise a source that has no summary. Cite as `[@<key>]`.
 - Design through the `new-study` and `preregister` skills. After the lock, change the plan only through `amend-prereg`.
 - Run only through `demon run`.
 - Judge the result against the locked falsification criterion. Never bend the criterion, tolerance, resampling unit or analysis to fit the result; a failed prediction is reported as failed.

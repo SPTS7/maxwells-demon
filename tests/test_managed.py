@@ -4,7 +4,7 @@ from hypothesis import given, strategies as st
 from maxwells_demon.checks.budgets import tokens
 from maxwells_demon.managed import END, START, ManagedError, render_block, replace_block
 
-NAMES = [f"skill-{i}" for i in range(18)]
+NAMES = [f"skill-{i}" for i in range(22)]
 
 
 @given(before=st.text(), after=st.text(), block=st.text(min_size=1))
@@ -55,5 +55,6 @@ def test_block_rules():
 def test_block_names_required_commands():
     block = render_block([], None)
     for s in ("demon lock", "demon run", "demon approve", "demon check --fast", "demon save",
-              "demon sync", "library/REGISTRY.md", "claims/INDEX.md", "Demon-Role"):
+              "demon sync", "library/REGISTRY.md", "claims/INDEX.md", "Demon-Role",
+              "literature/summaries/INDEX.md", "literature/WANTED.md", "demon refs"):
         assert s in block, s
