@@ -11,6 +11,10 @@ from maxwells_demon.model.review import Review
 from maxwells_demon.model.study import StudyMeta
 from maxwells_demon.project import Project
 
+class NewError(ValueError):
+    """A record could not be created (bad input or project state)."""
+
+
 PREREG_HEADINGS = ["Hypothesis", "Measured quantity", "Predictions",
                    "Falsification criterion", "Analysis plan", "Stopping rules"]
 
@@ -57,21 +61,27 @@ def _owning_study_dir(project: Project, target: str) -> Path:
     if target.startswith("C-"):
         cpath = project.claims_dir / f"{target}.md"
         if not cpath.is_file():
-            raise ValueError(f"unknown claim {target}")
+            raise NewError(f"unknown claim {target}")
         meta, _ = read_md(cpath)
         study_id = (meta.get("source") or {}).get("study")
         if not study_id:
-            raise ValueError(f"claim {target} has no source.study")
+            raise NewError(f"claim {target} has no source.study")
     for d in sorted(project.studies_dir.glob(f"{study_id}-*")):
         if d.is_dir():
             return d
     if (project.studies_dir / study_id).is_dir():
         return project.studies_dir / study_id
-    raise ValueError(f"no study folder for {study_id}")
+    raise NewError(f"no study folder for {study_id}")
 
 
 def new_review(project: Project, target: str, level: str) -> Path:
     sdir = _owning_study_dir(project, target)
+    tfile = (project.claims_dir / f"{target}.md" if target.startswith("C-")
+             else sdir / "study.yaml")
+    if gitutil.git(project.root, "status", "--porcelain", "--", str(tfile)):
+        # reviewed_commit is HEAD: an uncommitted target would be reviewed unseen.
+        raise NewError(f"commit {tfile.relative_to(project.root).as_posix()} first; "
+                       "a review covers the committed version")
     rid = next_id(project, "review")
     reviewer = gitutil.user_name(project.root)
     review = Review(id=rid, target=target, level=level, reviewer=reviewer,

@@ -2,7 +2,7 @@ import shutil
 
 from typer.testing import CliRunner
 
-from maxwells_demon import new
+from maxwells_demon import gitutil, new
 from maxwells_demon.checks import RULES, register, run_checks
 from maxwells_demon.cli import app
 from maxwells_demon.frontmatter import read_md, write_md
@@ -63,7 +63,8 @@ def test_refs_rules(project):
 
 
 def test_refs_review_target(project):
-    new.new_study(project, "x", "Q-01")
+    d = new.new_study(project, "x", "Q-01")
+    gitutil.commit(project.root, [d], "study", {})
     r = new.new_review(project, "S-001", "L1")
     meta, body = read_md(r)
     meta["target"] = "S-099"

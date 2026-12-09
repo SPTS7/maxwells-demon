@@ -17,9 +17,12 @@ uv tool install .    # or: pip install .
 4. `demon lock S-001` commits the preregistration; its hash is now the proof of precedence.
 5. `demon run S-001 -- <cmd>` makes a confirmatory run (clean tree, cached, provenance recorded).
    Use `--exploratory` to look around; exploratory runs never confirm anything.
-6. `demon new claim "<statement>"`; set its status, values and source (study and run).
-7. `demon new review C-0001 --level L1`; a reviewer fills in findings and marks it passed.
-8. `demon approve C-0001` (a person, in a terminal) records sign-off.
+6. `demon new claim "<statement>"`; set its status, values and source (study and run), run
+   `demon index`, and commit the claim.
+7. `demon new review C-0001 --level L1` (refused while the claim has uncommitted changes);
+   a reviewer fills in findings, marks it passed, and commits the review.
+8. `demon approve C-0001` (a person, in a terminal) records sign-off. It is refused unless a
+   passed review postdates the claim's last change, so any later edit needs a fresh review.
 9. Quote numbers in papers as `1.23 [C-0001]`; `demon index` refreshes `claims/INDEX.md`.
 10. `demon check` verifies it all. Editing a locked prediction is reported as `prereg-integrity`.
 

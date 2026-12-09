@@ -122,3 +122,47 @@ def test_cli_non_tty(project, study, monkeypatch):
     r = CliRunner().invoke(app, ["approve", study])
     assert r.exit_code == 1
     assert "error: demon approve must be run by a person" in r.output
+
+
+def _claim_for(project, study):
+    c = new_claim(project, "x")
+    meta, body = read_md(c)
+    meta["source"] = {"study": study}
+    write_md(c, meta, body)
+    _commit_all(project)
+    return c
+
+
+def test_approve_refuses_stale_review(project, study):
+    from maxwells_demon.checks.claims import claim_approved
+    c = _claim_for(project, study)
+    _pass_review(project, "C-0001")
+    meta, body = read_md(c)
+    meta.update(status="exact", values={"x": 9.0})
+    write_md(c, meta, body)
+    _commit_all(project)  # promotion after the review
+    before = gitutil.head(project.root)
+    with pytest.raises(ApproveError, match="last change"):
+        approve(project, "C-0001", stdin=Tty(), input_fn=lambda _: "yes")
+    assert gitutil.head(project.root) == before
+    assert not claim_approved(project, "C-0001")
+
+
+def test_approve_refuses_dirty_target(project, study):
+    c = _claim_for(project, study)
+    _pass_review(project, "C-0001")
+    meta, body = read_md(c)
+    meta["values"] = {"x": 2.0}
+    write_md(c, meta, body)
+    with pytest.raises(ApproveError, match="uncommitted"):
+        approve(project, "C-0001", stdin=Tty(), input_fn=lambda _: "yes")
+
+
+def test_new_review_refuses_uncommitted_target(project, study):
+    from maxwells_demon.new import NewError
+    c = _claim_for(project, study)
+    meta, body = read_md(c)
+    meta["values"] = {"x": 2.0}
+    write_md(c, meta, body)
+    with pytest.raises(NewError, match="commit claims/C-0001.md first"):
+        new_review(project, "C-0001", "L1")

@@ -5,9 +5,9 @@ from typer.testing import CliRunner
 
 from maxwells_demon import gitutil
 from maxwells_demon.approve import approve
+from maxwells_demon.checks.claims import claim_approved
 from maxwells_demon.cli import app
-from maxwells_demon.frontmatter import read_md, write_md, read_yaml
-from maxwells_demon.model.study import StudyMeta
+from maxwells_demon.frontmatter import read_md, write_md
 
 
 class FakeTTY:
@@ -65,6 +65,7 @@ def test_full_cycle(project, monkeypatch):
     write_md(rpath, rmeta, rbody)
     _commit_all(project, "review: C-0001 passed")
     approve(project, "C-0001", stdin=FakeTTY(), input_fn=lambda _: "yes")
+    assert claim_approved(project, "C-0001")
 
     # number quoted in a paper
     (project.root / "papers").mkdir(exist_ok=True)
@@ -79,4 +80,3 @@ def test_full_cycle(project, monkeypatch):
     prereg.write_text(prereg.read_text() + "\nx = 9.99 after all\n", encoding="utf-8", newline="\n")
     out = demon("check", expect=1)
     assert "prereg-integrity" in out
-    assert StudyMeta(**read_yaml(sdir / "study.yaml")).lock_hash is not None

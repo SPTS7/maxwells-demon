@@ -54,6 +54,7 @@ def test_new_claim_keeps_index_current(project):
 
 def test_new_review_for_study(project):
     d = new_study(project, "x", "Q-01")
+    gitutil.commit(project.root, [d], "study", {})
     p = new_review(project, "S-001", "L1")
     assert p.parent == d / "reviews" and p.name == "RV-001-S-001.md"
     assert read_md(p)[0]["reviewed_commit"] == gitutil.head(project.root)
@@ -65,6 +66,7 @@ def test_new_review_for_claim_goes_to_source_study(project):
     meta, body = read_md(c)
     meta["source"] = {"study": "S-001", "run": "r1", "commit": "abc"}
     write_md(c, meta, body)
+    gitutil.commit(project.root, [d, c, project.claims_dir / "INDEX.md"], "claim", {})
     p = new_review(project, "C-0001", "L2")
     assert p.parent == d / "reviews"
 

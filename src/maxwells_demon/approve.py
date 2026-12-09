@@ -6,14 +6,12 @@ import sys
 from pathlib import Path
 
 from maxwells_demon import gitutil
+from maxwells_demon.checks.claims import review_qualifies, target_path
 from maxwells_demon.frontmatter import read_md, read_yaml
 from maxwells_demon.model.claim import Claim
 from maxwells_demon.model.review import Review
 from maxwells_demon.model.study import StudyMeta
 from maxwells_demon.project import Project
-
-_LEVEL = {"L1": 1, "L2": 2}
-
 
 class ApproveError(Exception):
     pass
@@ -22,9 +20,13 @@ class ApproveError(Exception):
 def _reviews_for(project: Project, target_id: str) -> list[Review]:
     found: list[Review] = []
     for path in sorted(project.studies_dir.glob("*/reviews/*.md")):
-        meta, _ = read_md(path)
-        if meta.get("target") == target_id:
-            found.append(Review(**meta))
+        try:
+            meta, _ = read_md(path)
+            if isinstance(meta, dict) and meta.get("target") == target_id:
+                found.append(Review(**meta))
+        except Exception as e:  # malformed review: refuse cleanly, never a traceback
+            rel = path.relative_to(project.root).as_posix()
+            raise ApproveError(f"malformed review {rel}: {' '.join(str(e).split())}") from e
     return found
 
 
@@ -86,11 +88,18 @@ def approve(project: Project, target_id: str, *, stdin=sys.stdin, input_fn=input
     if not stdin.isatty():
         raise ApproveError("demon approve must be run by a person in an interactive terminal")
     summary = approval_summary(project, target_id)
-    need = _LEVEL[project.config.review.promotion_level]
-    if not any(r.result == "passed" and _LEVEL[r.level] >= need
-               for r in _reviews_for(project, target_id)):
-        raise ApproveError(f"no passed review at level "
-                           f"{project.config.review.promotion_level} or higher for {target_id}")
+    reviews = _reviews_for(project, target_id)
+    level = project.config.review.promotion_level
+    path = target_path(project, target_id)
+    if path is None or not path.is_file():
+        raise ApproveError(f"unknown target {target_id}")
+    rel = path.relative_to(project.root).as_posix()
+    if gitutil.git(project.root, "status", "--porcelain", "--", str(path)):
+        raise ApproveError(f"{rel} has uncommitted changes; commit it and get it "
+                           "reviewed before approving")
+    if not review_qualifies(project, target_id, path, reviews):
+        raise ApproveError(f"no passed review of {target_id} at level {level} or higher "
+                           f"postdates the last change to {rel}; review it again")
     print(summary)
     if input_fn(f"Type 'yes' to approve {target_id}: ").strip() != "yes":
         raise ApproveError("aborted: approval not given")

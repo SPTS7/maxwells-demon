@@ -29,33 +29,60 @@ def _reviews(project) -> list:
     return [r.model for r in load_records(project) if r.kind == "review" and not r.error]
 
 
-def _approved(project, target_id: str, path: Path | None, reviews=None) -> bool:
-    """Passed review at >= promotion level and an approval, both after the last change."""
+def target_path(project, target_id: str) -> Path | None:
+    """The file whose last change a review/approval of `target_id` must postdate:
+    claims/C-nnnn.md for a claim, study.yaml for a study."""
+    if target_id.startswith("C-"):
+        return project.claims_dir / f"{target_id}.md"
+    sdir = study_dirs(project).get(target_id)
+    return sdir / "study.yaml" if sdir else None
+
+
+def _last_change(project, path: Path | None) -> str | None:
+    """Last commit touching `path`, or None if missing, uncommitted or dirty."""
     if path is None or not path.is_file():
-        return False
+        return None
     root = project.root
+    if gitutil.git(root, "status", "--porcelain", "--", str(path)):
+        return None  # uncommitted change: pending
+    return gitutil.last_commit_touching(root, path)
+
+
+def _after(root, last: str, sha: str) -> bool:
     try:
-        if gitutil.git(root, "status", "--porcelain", "--", str(path)):
-            return False  # uncommitted change: pending
-        last = gitutil.last_commit_touching(root, path)
+        return gitutil.is_ancestor(root, last, sha)
+    except gitutil.GitError:
+        return False
+
+
+def review_qualifies(project, target_id: str, path: Path | None = None,
+                     reviews=None) -> bool:
+    """The target file is clean and committed, and a passed review at >= the promotion
+    level was made at or after its last change. Shared by the checks and `demon approve`."""
+    if path is None:
+        path = target_path(project, target_id)
+    try:
+        last = _last_change(project, path)
         if last is None:
             return False
-
-        def after(sha) -> bool:
-            try:
-                return gitutil.is_ancestor(root, last, sha)
-            except gitutil.GitError:
-                return False
-
         need = _LEVEL[project.config.review.promotion_level]
-        reviewed = any(
+        return any(
             rv.target == target_id and rv.result == "passed"
-            and _LEVEL[rv.level] >= need and after(rv.reviewed_commit)
+            and _LEVEL[rv.level] >= need and _after(project.root, last, rv.reviewed_commit)
             for rv in (_reviews(project) if reviews is None else reviews))
-        if not reviewed:
-            return False
-        return any(after(c) for c in
-                   gitutil.commits_with_trailer(root, "Demon-Approved", target_id))
+    except gitutil.GitError:
+        return False
+
+
+def _approved(project, target_id: str, path: Path | None, reviews=None) -> bool:
+    """Qualifying review and an approval, both after the last change."""
+    if not review_qualifies(project, target_id, path, reviews):
+        return False
+    try:
+        last = _last_change(project, path)
+        return last is not None and any(
+            _after(project.root, last, c) for c in
+            gitutil.commits_with_trailer(project.root, "Demon-Approved", target_id))
     except gitutil.GitError:
         return False
 
