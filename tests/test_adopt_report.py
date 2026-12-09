@@ -1,0 +1,77 @@
+import re
+
+from maxwells_demon.adopt import MAPPING_FILE, report
+from maxwells_demon.adopt import start as st
+from messy_repo import mapping_yaml
+from test_adopt_apply import _g, applied  # noqa: F401
+
+
+def test_report_ok_after_canonical_apply(applied):
+    messy, proj, _ = applied
+    r = report.build(proj)
+    assert r.ok, report.render(r)
+    assert r.errors == {}
+    assert r.warnings["promotion"] == 3
+    assert not r.unmapped and not r.missing and not r.alias_problems
+    assert any("papers/paper-x" in t for t in r.todo)
+    assert any("AGENTS.md" in t for t in r.todo)
+    assert any("S-001" in t and "on-hold" in t for t in r.todo)
+    assert any("pending approval" in t and "measured" in t for t in r.todo)
+    text = report.render(r)
+    n = r.total
+    assert f"coverage: {n}/{n} files (" in text
+    assert text.splitlines()[-1] == "OK"
+    assert len(text.splitlines()) <= 60
+    assert f"{r.by_action['move']} moved" in text and f"{r.by_action['split']} split" in text
+
+
+def test_uncovered_lines_of_ledger_reported(applied):
+    _, proj, _ = applied
+    r = report.build(proj)
+    assert r.ok
+    assert r.uncovered["LEDGER.md"]
+    text = report.render(r)
+    assert re.search(r"LEDGER\.md: \d+ lines in \d+ ranges? stay only in archive/", text)
+
+
+def test_every_mapping_alias_resolves(applied):
+    messy, proj, _ = applied
+    assert report.build(proj).alias_problems == []
+    _g(messy.root, "rm", "-q", "claims/C-0002.md")
+    r = report.build(proj)
+    assert any("ledger 4.2" in p for p in r.alias_problems)
+    assert not r.ok
+
+
+def test_missing_destination_reported(applied):
+    messy, proj, _ = applied
+    _g(messy.root, "rm", "-q", "papers/paper-x/manuscript/main.tex")
+    r = report.build(proj)
+    assert ("paper_x/main.tex", "papers/paper-x/manuscript/main.tex") in r.missing
+    assert not r.ok
+    assert "papers/paper-x/manuscript/main.tex" in report.render(r)
+
+
+def test_report_before_apply_shows_unmapped(messy):
+    proj = st.start(messy.root)
+    r = report.build(proj)
+    assert not r.ok
+    assert r.total == len(r.unmapped) > 0
+    assert r.missing == [] and r.errors == {} and r.todo == []
+    assert report.render(r).splitlines()[-1].startswith("NOT OK: ")
+    (messy.root / MAPPING_FILE).write_text(mapping_yaml(messy), encoding="utf-8", newline="\n")
+    r = report.build(proj)
+    assert r.unmapped == [] and not r.ok
+    assert r.by_action["split"] == 3 and "LEDGER.md" in r.uncovered
+
+
+def test_render_caps_long_lists():
+    r = report.Report(total=40, by_action={"move": 5}, unmapped=[f"f{i}.md" for i in range(25)],
+                      missing=[(f"o{i}", f"n{i}") for i in range(30)],
+                      uncovered={"A.md": [(1, 2), (4, 5), (7, 8), (10, 11)]},
+                      todo=[f"t{i}" for i in range(15)])
+    text = report.render(r)
+    assert len(text.splitlines()) <= 60
+    assert "… 15 more" in text and "… 20 more" in text and "… 5 more" in text
+    assert "A.md: 8 lines in 4 ranges stay only in archive/ (1-2, 4-5, 7-8)" in text
+    assert text.splitlines()[-1].startswith("NOT OK: ")
