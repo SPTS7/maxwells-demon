@@ -120,6 +120,26 @@ def commit(
     return head(root)
 
 
+def porcelain_paths(root: Path, *args: str) -> list[str]:
+    """Paths `git status --porcelain -z -uall` reports. Parsed from unstripped NUL-separated
+    output: gitutil.git() strips stdout, which eats the leading space of " M <path>"."""
+    proc = _run(root, "status", "--porcelain", "-z", "-uall", *args)
+    if proc.returncode != 0:
+        raise GitError(f"git status failed: {proc.stderr.strip()}")
+    fields = proc.stdout.split("\0")
+    out: list[str] = []
+    i = 0
+    while i < len(fields):
+        entry = fields[i]
+        i += 1
+        if len(entry) < 4:
+            continue
+        out.append(entry[3:])
+        if "R" in entry[:2] or "C" in entry[:2]:
+            i += 1  # a rename or copy is followed by its source path
+    return out
+
+
 def user_name(root: Path) -> str:
     ident = git(root, "var", "GIT_COMMITTER_IDENT")
     return ident.rsplit(" <", 1)[0]

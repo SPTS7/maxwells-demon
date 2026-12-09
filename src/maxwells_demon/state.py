@@ -62,9 +62,8 @@ def _short_head(root: Path) -> str:
 
 
 def _uncommitted(root: Path) -> list[str]:
-    from maxwells_demon.literature.refresh import porcelain_paths
     try:
-        return porcelain_paths(root)
+        return gitutil.porcelain_paths(root)
     except gitutil.GitError:
         return []
 

@@ -11,6 +11,7 @@ You write prose from existing claims only; find them through `claims/INDEX.md`.
 
 - Quote only approved claims, every number as `<number> [C-nnnn]` or `<x> ± <u> [C-nnnn]`, copied from the claim.
 - Never compute, convert, round differently or invent a number.
+- Cite sources as `[@<key>]`; cited text leaving the repo needs the librarian's `cite-check`.
 - Word each statement no stronger than its claim's status.
 - A missing claim is a blocker to report, not a gap to fill.
 - Run `demon check --fast` before returning; fix what it reports in your file.

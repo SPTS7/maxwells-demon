@@ -60,26 +60,6 @@ def _write_if_changed(path: Path, text: str) -> bool:
     return True
 
 
-def porcelain_paths(root: Path, *args: str) -> list[str]:
-    """Paths `git status --porcelain -z -uall` reports. Parsed from unstripped NUL-separated
-    output: gitutil.git() strips stdout, which eats the leading space of " M <path>"."""
-    proc = gitutil._run(root, "status", "--porcelain", "-z", "-uall", *args)
-    if proc.returncode != 0:
-        raise gitutil.GitError(f"git status failed: {proc.stderr.strip()}")
-    fields = proc.stdout.split("\0")
-    out: list[str] = []
-    i = 0
-    while i < len(fields):
-        entry = fields[i]
-        i += 1
-        if len(entry) < 4:
-            continue
-        out.append(entry[3:])
-        if "R" in entry[:2] or "C" in entry[:2]:
-            i += 1  # a rename or copy is followed by its source path
-    return out
-
-
 def refresh(project: Project, extract: Callable[[Path], str] | None = None) -> RefsReport:
     refs = load_refs(project)  # a RefsError stops everything before any rename or write
     got = pdfs.intake(project, refs, extract)  # None -> pdfs.first_pages, looked up now
@@ -135,7 +115,7 @@ def commit(project: Project, report: RefsReport) -> str | None:
     rels = [rel for rel in (REFS, *GENERATED) if (root / rel).is_file()]
     if not rels:
         return None
-    changed = set(porcelain_paths(root, "--", *rels))
+    changed = set(gitutil.porcelain_paths(root, "--", *rels))
     paths = [root / rel for rel in rels if rel in changed]
     if not paths:
         return None
