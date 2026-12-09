@@ -32,7 +32,7 @@ def _study(project, r) -> list[Finding]:
         if problem:
             bad(rel(project, prereg), f"{m.id} imported preregistration: {problem}")
     known = {a.id for a in m.amendments}
-    for aid, commit in sorted(imp.amendments.items()):
+    for aid, src in sorted(imp.amendments.items()):
         if aid not in known:
             bad(r.rel, f"{m.id} imported amendment {aid} is not among the study's "
                        "locked amendments")
@@ -41,7 +41,7 @@ def _study(project, r) -> list[Finding]:
                  if _AMENDMENT_NAME.match(p.name)]
         if not files:
             continue  # prereg-integrity reports the missing file
-        problem = verify(project.root, commit, imp.path,
+        problem = verify(project.root, src.commit, src.path,
                          files[0].read_text(encoding="utf-8"))
         if problem:
             bad(rel(project, files[0]), f"{m.id} imported amendment {aid}: {problem}")

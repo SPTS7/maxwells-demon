@@ -13,6 +13,7 @@ from maxwells_demon.checks import run_checks
 from maxwells_demon.frontmatter import read_md, read_yaml, write_md, write_yaml
 from maxwells_demon.index import write_claims_index
 from maxwells_demon.lock import content_hash
+from maxwells_demon.model.study import StudyMeta
 from maxwells_demon.new import new_claim, new_study
 from messy_repo import AMENDMENT, PREREG
 
@@ -153,6 +154,13 @@ def test_verify_ignores_crlf(messy):
     assert verify(root, c, "crlf.md", "\n\n" + PREREG + "\n") is None
 
 
+def test_verify_ignores_bom(messy):
+    root = messy.root
+    _write(root, "bom.md", "\ufeff" + PREREG)
+    c = _commit(root, "bom", day="2025-03-10")
+    assert verify(root, c, "bom.md", PREREG) is None
+
+
 def test_commit_date(messy):
     assert commit_date(messy.root, messy.c_prereg) == datetime.date(2025, 1, 14)
 
@@ -182,9 +190,10 @@ def _imported_study(project, commit_key="prereg", amend=False):
         _write(root, afile.relative_to(root).as_posix(), AMENDMENT)
         data["amendments"] = [{"id": "A-01", "hash": content_hash(AMENDMENT.encode()),
                                "results_seen": True}]
-        imported["amendments"] = {"A-01": c_amend}
+        imported["amendments"] = {"A-01": {"commit": c_amend, "path": "old/LEDGER.md"}}
     data["imported"] = imported
     write_yaml(sdir / "study.yaml", data)
+    StudyMeta(**read_yaml(sdir / "study.yaml"))  # the rule must see a valid study
     _commit(root, "import study")
     return sdir, {"c1": c1, "prereg": c_prereg, "amend": c_amend}
 
@@ -217,13 +226,63 @@ def test_rule_flags_missing_lock_hash(project):
 def test_rule_flags_amendment_problems(project):
     sdir, c = _imported_study(project, amend=True)
     data = read_yaml(sdir / "study.yaml")
-    data["imported"]["amendments"] = {"A-01": c["prereg"], "A-02": c["amend"]}
+    data["imported"]["amendments"] = {
+        "A-01": {"commit": c["prereg"], "path": "old/LEDGER.md"},
+        "A-02": {"commit": c["amend"], "path": "old/LEDGER.md"}}
     write_yaml(sdir / "study.yaml", data)
     _commit(project.root, "bad amendments")
     msgs = [f.message for f in _rule(project)]
     assert any("A-01" in m and "does not contain" in m for m in msgs)
     assert any("A-02" in m and "not" in m for m in msgs)
     assert len(msgs) == 2
+
+
+def test_rule_amendment_from_its_own_old_file(project):
+    """An amendment moved from a separate old file is verified against that file."""
+    sdir, _ = _imported_study(project, amend=True)
+    _write(project.root, "old/amend-1.md", "# Amendment\n\n" + AMENDMENT)
+    c_sep = _commit(project.root, "separate amendment file")
+    data = read_yaml(sdir / "study.yaml")
+    data["imported"]["amendments"] = {"A-01": {"commit": c_sep, "path": "old/amend-1.md"}}
+    write_yaml(sdir / "study.yaml", data)
+    _commit(project.root, "point at the separate file")
+    assert _rule(project) == []
+
+
+def test_rule_amendment_wrong_own_path_is_flagged(project):
+    sdir, c = _imported_study(project, amend=True)
+    data = read_yaml(sdir / "study.yaml")
+    data["imported"]["amendments"] = {"A-01": {"commit": c["amend"],
+                                               "path": "old/missing.md"}}
+    write_yaml(sdir / "study.yaml", data)
+    _commit(project.root, "wrong path")
+    msgs = [f.message for f in _rule(project)]
+    assert len(msgs) == 1 and "A-01" in msgs[0] and "old/missing.md" in msgs[0]
+
+
+def test_imported_schema():
+    from pydantic import ValidationError
+
+    def meta(imported):
+        return StudyMeta(id="S-001", slug="x", question="Q-01", status="on-hold",
+                         imported=imported)
+
+    s = meta({"path": "LEDGER.md", "commit": "abc",
+              "amendments": {"A-01": {"commit": "def", "path": "notes/a 1.md"}}})
+    assert s.imported.amendments["A-01"].path == "notes/a 1.md"
+    assert s.imported.amendments["A-01"].commit == "def"
+    bad = ["a\\b.md", "/abs.md", "C:x.md", "c:/x.md", ""]
+    for p in bad:
+        with pytest.raises(ValidationError):
+            meta({"path": p, "commit": "abc"})
+        with pytest.raises(ValidationError):
+            meta({"path": "L.md", "commit": "abc",
+                  "amendments": {"A-01": {"commit": "def", "path": p}}})
+    with pytest.raises(ValidationError):  # the old shape: a bare commit
+        meta({"path": "L.md", "commit": "abc", "amendments": {"A-01": "def"}})
+    with pytest.raises(ValidationError):  # unknown key
+        meta({"path": "L.md", "commit": "abc",
+              "amendments": {"A-01": {"commit": "def", "path": "a.md", "x": 1}}})
 
 
 def test_rule_is_slow(project):
