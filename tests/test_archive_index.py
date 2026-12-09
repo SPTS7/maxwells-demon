@@ -85,3 +85,34 @@ def test_cli_index_writes_archive_index(project, monkeypatch):
 
 def test_fresh_project_still_clean(project):
     assert run_checks(project) == []
+
+
+def test_ignored_files_do_not_count(project):
+    (project.root / ".gitignore").write_text(".DS_Store\n__pycache__/\n", encoding="utf-8")
+    _put(project, "a.md")
+    write_archive_index(project)
+    _put(project, ".DS_Store")
+    _put(project, "pkg/__pycache__/x.pyc")
+    assert "(unlisted) | 1 |" in render_archive_index(project)
+    assert _gen(project) == []
+
+
+def test_bookkeeping_only_at_top_level(project):
+    _put(project, "INDEX.md")
+    _put(project, "reasons.yaml", "reasons: []\n")
+    _put(project, "sub/INDEX.md")
+    _put(project, "sub/.gitkeep")
+    assert "(unlisted) | 1 |" in render_archive_index(project)
+
+
+def test_cli_prints_relative_paths_and_skips_empty_archive(project, monkeypatch):
+    monkeypatch.chdir(project.root)
+    r = CliRunner().invoke(app, ["index"])
+    assert r.exit_code == 0, r.output
+    assert "wrote claims/INDEX.md" in r.output
+    assert "wrote library/REGISTRY.md" in r.output
+    assert "archive/INDEX.md" not in r.output
+    assert not (project.root / "archive" / "INDEX.md").exists()
+    _put(project, "a.md")
+    r = CliRunner().invoke(app, ["index"])
+    assert "wrote archive/INDEX.md" in r.output

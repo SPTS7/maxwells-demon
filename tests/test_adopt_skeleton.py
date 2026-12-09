@@ -136,3 +136,10 @@ def test_applied_skeleton_passes_paper_schema(moved):
     write_yaml(moved.root / ".demon" / "config.yaml", scaffold.new_config().model_dump())
     proj = Project(moved.root, scaffold.new_config())
     assert [f for f in run_checks(proj) if f.rule.startswith("paper")] == []
+
+
+def test_gitkeep_not_fooled_by_ignored_only_contents(moved):
+    (moved.root / "decisions").mkdir()
+    (moved.root / "decisions" / ".DS_Store").write_text("x", encoding="utf-8")
+    (moved.root / ".gitignore").write_text(".DS_Store\n", encoding="utf-8")
+    assert "decisions/.gitkeep" in files(moved.root, _mapping(moved))

@@ -1,6 +1,7 @@
 """Generated claims index: lets agents find a claim without opening every file.
 
 Holds only what changes with claim files; approval state lives in `demon status`."""
+import subprocess
 from pathlib import Path
 
 from maxwells_demon import archive, gitutil
@@ -35,7 +36,7 @@ def write_claims_index(project) -> Path:
 
 
 ARCHIVE_INDEX = "archive/INDEX.md"
-_BOOKKEEPING = {"INDEX.md", "reasons.yaml", ".gitkeep"}
+_BOOKKEEPING = {"INDEX.md", "reasons.yaml"}
 
 
 def archive_index_path(project) -> Path:
@@ -43,12 +44,21 @@ def archive_index_path(project) -> Path:
 
 
 def archive_files(project) -> list[str]:
-    """Posix paths below archive/ that an index row can count."""
-    base = Path(project.root) / "archive"
-    if not base.is_dir():
-        return []
-    return sorted(p.relative_to(base).as_posix() for p in base.rglob("*")
-                  if p.is_file() and p.name not in _BOOKKEEPING)
+    """Posix paths below archive/ that an index row can count: tracked or untracked but
+    not ignored (so .DS_Store and __pycache__ never matter), minus bookkeeping."""
+    root = Path(project.root)
+    try:
+        proc = subprocess.run(["git", "ls-files", "-z", "--cached", "--others",
+                               "--exclude-standard", "--", "archive/"],
+                              cwd=root, capture_output=True, check=True)
+        paths = [x.decode("utf-8", "surrogateescape") for x in proc.stdout.split(b"\0") if x]
+        paths = [x for x in paths if (root / x).is_file()]
+    except (OSError, subprocess.CalledProcessError):
+        base = root / "archive"
+        paths = ([p.relative_to(root).as_posix() for p in base.rglob("*") if p.is_file()]
+                 if base.is_dir() else [])
+    rels = (x.removeprefix("archive/") for x in paths)
+    return sorted(r for r in rels if r not in _BOOKKEEPING and r.rsplit("/", 1)[-1] != ".gitkeep")
 
 
 def _matches(rel: str, pattern: str) -> bool:
