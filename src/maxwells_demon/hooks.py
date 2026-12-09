@@ -15,9 +15,10 @@ from maxwells_demon.frontmatter import read_yaml
 from maxwells_demon.lock import _AMENDMENT_NAME
 from maxwells_demon.model.study import StudyMeta
 from maxwells_demon.project import Project
-from maxwells_demon.state import status_text
+from maxwells_demon.state import checks_line, status_text
 
-SETUP_PENDING = "Setup pending: use the setup agent (skill setup-project) before any other work."
+SETUP_PENDING = ("Setup pending: before any other work, run the setup-project skill yourself "
+                 "in this conversation (it interviews the user; do not delegate it).")
 CONTEXT_LIMIT = 6000
 TRUNCATED = "… truncated; read STATE.md"
 EDIT_TOOLS = ("Edit", "Write", "MultiEdit")
@@ -50,10 +51,12 @@ def session_start(payload: dict, project: Project | None = None) -> tuple[int, s
     parts = []
     if proj.config.setup == "pending":
         parts.append(SETUP_PENDING)
-    parts.append(status_text(proj))
     state = proj.root / "STATE.md"
-    if state.is_file():
-        parts += ["", state.read_text(encoding="utf-8", errors="replace").rstrip("\n")]
+    if state.is_file():  # STATE.md already lists studies, approvals and decisions
+        parts += [checks_line(proj), "",
+                  state.read_text(encoding="utf-8", errors="replace").rstrip("\n")]
+    else:
+        parts.append(status_text(proj))
     out = "\n".join(parts) + "\n"
     if len(out) > CONTEXT_LIMIT:
         keep = out[:CONTEXT_LIMIT - len(TRUNCATED) - 2]

@@ -237,8 +237,8 @@ def build_plan(project: Project) -> SyncPlan:
             left.add(rel)
     left |= {rel for rel in prev.left if rel not in rendered and _read(project, rel) is not None}
 
-    main = "generic" if "generic" in harnesses else (harnesses[0] if harnesses else None)
-    block = render_block(list(skills), skills_dirs.get(main) if main else None)
+    # Claude Code lists skills to the model itself; only the generic harness needs the line.
+    block = render_block(list(skills), skills_dirs.get("generic"))
     _stage(project, plan, AGENTS_MD, _agents_md(project, block))
 
     settings_text = _read_text(project, SETTINGS)

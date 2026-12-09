@@ -119,9 +119,17 @@ def test_sync_writes_agents_skills_settings_ci_and_ownership(proj):
         ".claude/skills/claim/SKILL.md", ".claude/skills/resume/SKILL.md", CI_PATH}
     for rel, digest in gen["files"].items():
         assert hashlib.sha256((proj.root / rel).read_bytes()).hexdigest() == digest
-    assert ("Skills (load on demand): .claude/skills/<name>/SKILL.md — claim, resume"
-            in read(proj, "AGENTS.md"))
+    # Claude Code lists skills itself: no skills line in the managed block.
+    assert "Skills (load on demand)" not in read(proj, "AGENTS.md")
     assert not (proj.root / ".mcp.json").exists()
+
+
+def test_skills_line_only_for_generic_harness(proj):
+    _set_harnesses(proj, ["claude-code", "generic"])
+    commit_all(proj)
+    run_sync(proj)
+    assert ("Skills (load on demand): .agents/skills/<name>/SKILL.md — claim, resume"
+            in read(proj, "AGENTS.md"))
 
 
 def test_sync_commit_has_trailer_and_only_generated_paths(proj):
@@ -134,7 +142,7 @@ def test_sync_commit_has_trailer_and_only_generated_paths(proj):
     msg = git(proj, "log", "-1", "--format=%B")
     assert msg.startswith("chore: demon sync") and f"Demon-Sync: {maxwells_demon.__version__}" in msg
     files = set(git(proj, "show", "--name-only", "--format=", "HEAD").split())
-    assert files == {".claude/skills/extra/SKILL.md", "AGENTS.md", ".demon/generated.json"}
+    assert files == {".claude/skills/extra/SKILL.md", ".demon/generated.json"}
     status = git(proj, "status", "--porcelain")
     assert " M PLAN.md" in status and "?? notes.txt" in status
 
@@ -267,6 +275,7 @@ def test_project_override_wins(proj):
 
 
 def test_agents_md_user_text_untouched(proj):
+    _with_generic(proj)  # the generic harness lists skills in the block
     text = read(proj, "AGENTS.md")
     text = "Above — π\n" + text + "\nBelow the block, user text.\n"
     _write(proj.root / "AGENTS.md", text)
@@ -292,7 +301,7 @@ def test_missing_agents_md_recreated(proj):
     commit_all(proj)
     run_sync(proj)
     text = read(proj, "AGENTS.md")
-    assert text.startswith("# p\n") and START in text and "claim, resume" in text
+    assert text.startswith("# p\n") and START in text and "You are the PI" in text
 
 
 def test_older_demon_refuses_sync(proj, monkeypatch):
@@ -611,6 +620,12 @@ def test_git_hook_reinstalled_and_chained(proj):
     assert HOOK_MARKER in (hooks / "pre-commit").read_text()
 
 
+def _with_generic(p):
+    _set_harnesses(p, ["claude-code", "generic"])
+    commit_all(p)
+    run_sync(p)
+
+
 def _fail_commit_once(p, monkeypatch):
     """Run a sync whose commit fails, as if the process died after writing."""
     from maxwells_demon.gitutil import GitError
@@ -626,6 +641,7 @@ def _fail_commit_once(p, monkeypatch):
 
 
 def test_journal_records_path_and_hash(proj, monkeypatch):
+    _with_generic(proj)  # so a new skill also rewrites the AGENTS.md block
     add_extra_skill(proj)
     _fail_commit_once(proj, monkeypatch)
     lines = _journal(proj).read_text(encoding="utf-8").splitlines()
@@ -650,6 +666,7 @@ def test_journal_records_tombstone_for_deletion(proj, monkeypatch):
 
 
 def test_crash_then_user_edit_of_leftover_refuses(proj, monkeypatch):
+    _with_generic(proj)  # so a new skill also rewrites the AGENTS.md block
     add_extra_skill(proj)
     _fail_commit_once(proj, monkeypatch)
     with (proj.root / "AGENTS.md").open("a", encoding="utf-8") as f:
@@ -663,6 +680,7 @@ def test_crash_then_user_edit_of_leftover_refuses(proj, monkeypatch):
 
 
 def test_leftover_still_matching_is_committed(proj, monkeypatch):
+    _with_generic(proj)  # so a new skill also rewrites the AGENTS.md block
     add_extra_skill(proj)
     _fail_commit_once(proj, monkeypatch)
     assert run_sync(proj) is not None

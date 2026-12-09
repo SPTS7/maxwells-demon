@@ -5,7 +5,7 @@ from pathlib import Path
 from maxwells_demon import gitutil
 from maxwells_demon.checks import run_checks
 from maxwells_demon.checks.claims import (PROMOTED, claim_approved, committed_reviews,
-                                          study_approved)
+                                          review_qualifies, study_approved)
 from maxwells_demon.checks.records import load_records
 
 AUTO = ("Snapshot", "Active studies", "Pending approvals", "Open decisions")
@@ -28,9 +28,13 @@ def _facts(project) -> dict:
     studies = sorted((r.model for r in ok if r.kind == "study"), key=lambda s: s.id)
     claims = sorted((r.model for r in ok if r.kind == "claim"), key=lambda c: c.id)
     decisions = sorted((r.model for r in ok if r.kind == "decision"), key=lambda d: d.id)
-    pending = [f"{c.id} ({c.status}) claim awaits review and approval" for c in claims
+    def awaits(target_id: str) -> str:
+        return ("awaits approval" if review_qualifies(project, target_id, reviews=reviews)
+                else "awaits review and approval")
+
+    pending = [f"{c.id} ({c.status}) claim {awaits(c.id)}" for c in claims
                if c.status in PROMOTED and not claim_approved(project, c, reviews)]
-    pending += [f"{s.id} (closed) study awaits review and approval" for s in studies
+    pending += [f"{s.id} (closed) study {awaits(s.id)}" for s in studies
                 if s.status == "closed" and not study_approved(project, s, reviews)]
     return {
         "active": [f"{s.id} {s.slug}: {s.status}" for s in studies if s.status not in INACTIVE],
@@ -65,15 +69,18 @@ def _uncommitted(root: Path) -> list[str]:
     return [line[3:] for line in out.splitlines() if line.strip()]
 
 
-def status_text(project) -> str:
-    facts = _facts(project)
+def checks_line(project) -> str:
     findings = run_checks(project, fast=True)
     errors = sum(f.level == "error" for f in findings)
-    warnings = len(findings) - errors
+    return f"Checks (fast): {errors} errors, {len(findings) - errors} warnings"
+
+
+def status_text(project) -> str:
+    facts = _facts(project)
     lines = ["Active studies:", *_bullets(facts["active"]),
              "Pending approvals:", *_bullets(facts["pending"]),
              "Open decisions:", *_bullets(facts["decisions"]),
-             f"Checks (fast): {errors} errors, {warnings} warnings"]
+             checks_line(project)]
     return "\n".join(lines)
 
 

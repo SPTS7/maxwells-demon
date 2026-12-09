@@ -90,6 +90,25 @@ def test_save_appends_monthly_log(project):
     assert text.count("- (fill in: what was done)") == 2
 
 
+def test_pending_wording_follows_review(project):
+    from maxwells_demon.frontmatter import read_yaml, write_yaml
+    from maxwells_demon.new import new_review, new_study
+    sdir = new_study(project, "x", "Q-01")
+    data = read_yaml(sdir / "study.yaml")
+    data.update(mode="exploratory", status="closed", verdict="exploratory")
+    write_yaml(sdir / "study.yaml", data)
+    _commit(project)
+    assert "S-001 (closed) study awaits review and approval" in status_text(project)
+    p = new_review(project, "S-001", "L1")
+    meta, body = read_md(p)
+    meta["result"] = "passed"
+    write_md(p, meta, body)
+    _commit(project)
+    out = status_text(project)
+    assert "S-001 (closed) study awaits approval" in out
+    assert "awaits review" not in out
+
+
 def test_status_lists_pending(project):
     _claim(project, "measured")
     _commit(project)

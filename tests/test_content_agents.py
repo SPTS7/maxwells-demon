@@ -35,6 +35,12 @@ def test_required_mentions(role, needles):
         assert n in AGENTS[role].body, f"{role}: {n}"
 
 
+def test_setup_role_is_for_reconfiguration_not_first_interview():
+    d = AGENTS["setup"].description.lower()
+    assert "reconfigur" in d and "adopt" in d
+    assert "setup: pending" not in d
+
+
 def test_no_role_mentions_running_approve_itself():
     for name, a in AGENTS.items():
         text = " ".join([a.description, a.inputs, a.output, a.body])

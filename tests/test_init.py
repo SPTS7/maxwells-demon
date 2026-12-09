@@ -114,7 +114,7 @@ def test_init_writes_agents_md_with_block_and_project_section(tmp_path):
     p = init_project(tmp_path / "p", "p")
     text = (p.root / "AGENTS.md").read_text()
     assert text.startswith("# p\n")
-    block = render_block(list(load_skills()), ".claude/skills")
+    block = render_block(list(load_skills()), None)  # claude-code lists skills itself
     assert f"{START}\n{block}\n{END}" in text
     assert text.index(END) < text.index("## This project")
     assert text.rstrip().endswith("Not set up yet — run the setup-project skill.")
