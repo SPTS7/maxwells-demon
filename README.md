@@ -20,6 +20,16 @@ uv tool install git+https://github.com/SPTS7/maxwells-demon
 
 Upgrade with `uv tool upgrade maxwells-demon`. From a local checkout: `uv tool install .`
 
+## Just say what you want
+
+In an agent session you never need to type `demon` commands: the agent maps your request to the
+right skill and runs the commands itself (only `demon approve` stays yours; it prints that line
+ready to paste). Say "test whether the avalanche exponent depends on lattice size" and it opens
+a study, drafts the preregistration, has it reviewed and locks it; say "I dropped two PDFs in
+literature/refs" and it runs `demon refs` and summarises them. Each reply that changes the
+project ends with `Next:` and the step `demon status` suggests. The commands below are what it
+runs for you.
+
 ## Life cycle
 
 1. `demon init <name>` creates a project (git repo, pre-commit hook running `demon check --fast`,
@@ -57,7 +67,7 @@ Upgrade with `uv tool upgrade maxwells-demon`. From a local checkout: `uv tool i
 | `demon approve <ID>` | Human sign-off (interactive only) |
 | `demon check [--fast]` | Run the deterministic rules; exit 1 on errors |
 | `demon index` | Regenerate `claims/INDEX.md` and `library/REGISTRY.md` |
-| `demon status` | Active studies, pending approvals, open decisions |
+| `demon status` | Active studies, pending approvals, open decisions, and up to three `Next:` steps |
 | `demon save` | Rewrite `STATE.md`, append to the monthly log |
 | `demon sync [--dry-run] [--no-commit]` | Regenerate harness files (agents, skills, hooks, MCP, CI) |
 | `demon mcp add <preset>` | Declare an MCP server (or a custom one: `--command`/`--url`, `--capability`), then sync |
