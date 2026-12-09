@@ -1,0 +1,198 @@
+"""Numbers in Markdown manuscripts: untagged-number warnings, `untagged_ok`, tag
+stripping and the quote map (consumed by export)."""
+import pytest
+from hypothesis import assume, given, settings, strategies as st
+from paperkit import make_paper
+
+from maxwells_demon.checks import run_checks
+from maxwells_demon.checks.numbers import TAG
+from maxwells_demon.checks.paper_numbers import Quote, mask, quotes, strip_tags, untagged
+from maxwells_demon.papers import ManuscriptFile
+
+
+def _untagged(project):
+    return [f for f in run_checks(project, fast=True) if f.rule == "untagged-number"]
+
+
+def _nums(text, ok=()):
+    return [n for _, n in untagged(text, list(ok))]
+
+
+# --- what needs a tag ------------------------------------------------------------
+
+@pytest.mark.parametrize("text, expected", [
+    ("x is 0.5 here", ["0.5"]),
+    ("a rate of 1e-3 per step", ["1e-3"]),
+    ("a rate of 2.5E+4 per step", ["2.5E+4"]),
+    ("a rate of 1.2 × 10^-3 per step", ["1.2e-3"]),
+    ("we find 3 ± 1 events", ["3"]),
+    ("we find 3 +/- 1 events", ["3"]),
+    ("an efficiency of 50% overall", ["50"]),
+    ("an efficiency of 12.5 % overall", ["12.5"]),
+    ("a shift of -0.25 units", ["-0.25"]),
+    ("range 0.7-0.8 seen", ["0.7", "0.8"]),
+    ("x is 0.731 ± 0.002 here", ["0.731"]),  # the uncertainty belongs to the value
+])
+def test_forms_that_need_a_tag(text, expected):
+    assert _nums(text) == expected
+
+
+def test_integers_years_and_sections_not_reported():
+    text = "In 2026 we ran 12 samples (Section 3), with L = 64 and N=1000 sites.\n"
+    assert untagged(text, []) == []
+
+
+@pytest.mark.parametrize("text", [
+    "see version 1.2.3 of the code",
+    "see Section 3.2 for details",
+    "as in Fig. 2.1 and Eq. (4.5)",
+    "the v1.5 release",
+])
+def test_versions_and_cross_references_not_reported(text):
+    assert untagged(text, []) == []
+
+
+def test_tagged_number_and_its_uncertainty_not_reported():
+    text = ("x = 0.731 ± 0.002 [C-0001] and y = **5.04** [C-0002], "
+            "z = 1.2e-3 GeV [C-0003], w = 12.5% [C-0004]\n")
+    assert untagged(text, []) == []
+
+
+def test_tag_not_attached_to_a_number_leaves_the_number_reported():
+    # the numbers rule warns about the unchecked tag; this one still sees the value
+    assert _nums("0.5 as shown in Table 2 [C-0001]") == ["0.5"]
+
+
+@pytest.mark.parametrize("text", [
+    "```python\nx = 0.5\n```\n",
+    "~~~\ny = 1e-3\n~~~\n",
+    "set `alpha = 0.5` in the config\n",
+    "<!-- draft: 0.5 maybe -->\n",
+    "<!--\nmulti 0.25\nline -->\n",
+    "![a](figures/fig0.5.png)\n",
+    "[the code](https://example.org/v1.2/x)\n",
+    "see https://arxiv.org/abs/2101.00001v2 for it\n",
+])
+def test_masked_regions_not_reported(text):
+    assert untagged(text, []) == []
+
+
+def test_crlf_line_numbers():
+    text = "# Title\r\n\r\nx is 0.5\r\nand 1e-3\r\n"
+    assert untagged(text, []) == [(3, "0.5"), (4, "1e-3")]
+
+
+def test_untagged_ok_matches_numerically():
+    text = "beta = 0.50, step 0.001, other 0.25\n"
+    assert _nums(text, [0.5, "1e-3"]) == ["0.25"]
+    assert _nums("a 50% cut", [50]) == []
+    assert _nums("x 0.5", ["not a number"]) == ["0.5"]  # unreadable entries are ignored
+
+
+# --- the rule --------------------------------------------------------------------
+
+def test_untagged_decimal_reported_once_per_file(project):
+    make_paper(project, files={
+        "manuscript/main.md": "# T\n\nx is 0.5 and y is 1e-3.\n\nz = 2.5%\n",
+        "manuscript/appendix/a.md": "w = 0.75\n",
+        "manuscript/clean.md": "N = 64 sites in 2026.\n",
+    })
+    found = {f.path: f for f in _untagged(project)}
+    assert set(found) == {"papers/paper-a/manuscript/main.md",
+                          "papers/paper-a/manuscript/appendix/a.md"}
+    main = found["papers/paper-a/manuscript/main.md"]
+    assert main.level == "warning"
+    assert main.message == (
+        "3 untagged numbers: line 3 (0.5), line 3 (1e-3), line 5 (2.5) — tag them "
+        "[C-nnnn] or list parameters under untagged_ok in paper.yaml")
+
+
+def test_more_than_eight_are_summarised(project):
+    body = "".join(f"x{i} = 0.{i + 1}\n" for i in range(11))
+    make_paper(project, files={"manuscript/main.md": body})
+    [f] = _untagged(project)
+    assert f.message.startswith("11 untagged numbers: line 1 (0.1), ")
+    assert "line 8 (0.8), … and 3 more — tag them" in f.message
+    assert "line 9 " not in f.message
+
+
+def test_untagged_ok_in_paper_yaml(project):
+    make_paper(project, files={"manuscript/main.md": "beta = 0.50, step 0.001\n"},
+               untagged_ok=[0.5, "1e-3"])
+    assert _untagged(project) == []
+
+
+def test_crlf_and_empty_manuscript(project):
+    make_paper(project, files={"manuscript/main.md": "",
+                               "manuscript/b.md": "# T\r\n\r\nx is 0.5\r\n"})
+    [f] = _untagged(project)
+    assert f.path == "papers/paper-a/manuscript/b.md"
+    assert "line 3 (0.5)" in f.message
+
+
+def test_dropped_and_broken_papers_skipped(project):
+    make_paper(project, "gone", status="dropped", files={"manuscript/main.md": "0.5\n"})
+    d = project.root / "papers" / "broken" / "manuscript"
+    d.mkdir(parents=True)
+    (d / "main.md").write_text("0.5\n", encoding="utf-8")
+    (d.parent / "paper.yaml").write_text("slug: [\n", encoding="utf-8")
+    assert _untagged(project) == []
+
+
+def test_non_utf8_and_non_md_files_ignored(project):
+    make_paper(project, files={"manuscript/main.md": "# T\n"})
+    m = project.root / "papers" / "paper-a" / "manuscript"
+    (m / "latin.md").write_bytes("caf\xe9 0.5\n".encode("latin-1"))
+    (m / "notes.tex").write_text("x = 0.5\n", encoding="utf-8")
+    (m / "fig.pdf").write_bytes(b"%PDF-1.4\x00\xff 0.5")
+    assert _untagged(project) == []
+
+
+# --- quotes and strip_tags (consumed by export) ----------------------------------
+
+def test_quotes_one_per_number_tag():
+    f = ManuscriptFile(path=None, rel="papers/p/manuscript/main.md",
+                       text="# T\n\nx = 0.731 ± 0.002 [C-0001]\nas shown below [C-0002]\n"
+                            "y = 5.0 cm^-1 [C-0003]\n")
+    assert quotes(f) == [Quote(3, "0.731", "C-0001"), Quote(5, "5.0", "C-0003")]
+
+
+def test_strip_tags_examples():
+    assert strip_tags("x = 0.5 [C-0001], y\r\n") == "x = 0.5, y\r\n"
+    assert strip_tags("a\t[C-12345] b") == "a b"
+    assert strip_tags("[C-01] [D-0001]") == "[C-01] [D-0001]"
+
+
+_TEXT = st.text(alphabet=st.characters(codec="utf-8") | st.sampled_from(
+    list("[]C-0123 \t\r\n")), max_size=200)
+
+
+@settings(deadline=None)
+@given(_TEXT)
+def test_strip_tags_without_tags_is_identity(t):
+    assume(not TAG.search(t))
+    assert strip_tags(t) == t
+
+
+@settings(deadline=None)
+@given(_TEXT, st.lists(st.tuples(st.integers(0, 200), st.integers(0, 99999)), max_size=5))
+def test_strip_tags_removes_inserted_tags_only(t, inserts):
+    assume(not TAG.search(t))
+    # a tag is inserted with one leading space, after a character that is not blank
+    # (strip_tags also removes blanks before a tag, which the original would lose)
+    offsets = sorted({min(o, len(t)) for o, _ in inserts}, reverse=True)
+    offsets = [o for o in offsets if o > 0 and t[o - 1] not in " \t"]
+    s = t
+    for o, (_, n) in zip(offsets, inserts):
+        s = s[:o] + f" [C-{n:04d}]" + s[o:]
+    assert strip_tags(s) == t
+
+
+@settings(deadline=None)
+@given(_TEXT | st.text(alphabet=st.sampled_from(list("`~<!->()[]h:/ps\n0.5")), max_size=200))
+def test_mask_preserves_length_and_newlines(t):
+    m = mask(t)
+    assert len(m) == len(t)
+    assert [i for i, c in enumerate(m) if c == "\n"] == [i for i, c in enumerate(t) if c == "\n"]
+    assert all(a == b or a == " " for a, b in zip(m, t))
+    untagged(t, [])  # never raises
