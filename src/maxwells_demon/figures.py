@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 from pathlib import Path, PurePosixPath
@@ -156,6 +157,28 @@ def _inside(p: Path, folder: Path) -> bool:
         return False
 
 
+# The script runs in its own process group so a timeout stops everything it started.
+_GROUP: dict = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt"
+                else {"start_new_session": True})
+
+
+def _kill_tree(proc: subprocess.Popen) -> None:
+    """Kill the script and every process it started, then reap it."""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                       capture_output=True, check=False)
+    else:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
+    proc.wait()
+
+
 def make_figure(project: Project, slug: str, name: str) -> Path:
     rec = get_paper(project, slug)
     fig = _figure(rec, name)
@@ -185,15 +208,20 @@ def make_figure(project: Project, slug: str, name: str) -> Path:
         cmd = [*rec.model.figure_command, str(script)]
         timeout = rec.model.figure_timeout
         try:
-            code = subprocess.run(cmd, cwd=project.root, env=env,
-                                  timeout=timeout).returncode
-        except subprocess.TimeoutExpired as e:
-            raise FigureError(f"figure {name}: script timed out after {timeout} s "
-                              f"(figure_timeout in paper.yaml); {fig.output} left "
-                              "unchanged") from e
+            proc = subprocess.Popen(cmd, cwd=project.root, env=env, **_GROUP)
         except OSError as e:
             raise FigureError(f"figure {name}: cannot execute {cmd[0]!r}: "
                               f"{e.strerror or e}") from e
+        try:
+            code = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired as e:
+            _kill_tree(proc)
+            raise FigureError(f"figure {name}: script timed out after {timeout} s "
+                              f"(figure_timeout in paper.yaml); {fig.output} left "
+                              "unchanged") from e
+        except BaseException:  # Ctrl-C: the script runs in its own group, stop it too
+            _kill_tree(proc)
+            raise
         if code != 0:
             raise FigureError(f"figure {name}: script exited with status {code}; "
                               f"{fig.output} left unchanged")

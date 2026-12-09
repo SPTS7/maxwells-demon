@@ -62,8 +62,10 @@ class Figure(BaseModel):
             raise ValueError("a schematic figure takes no script and no runs")
         if not self.schematic and self.script is None:
             raise ValueError("a figure needs a script (or schematic: true)")
-        if self.output.endswith(".prov.json") or (self.script or "").endswith(".prov.json"):
-            raise ValueError("output and script cannot be a .prov.json (provenance sidecar)")
+        for p in (self.output, self.script or ""):
+            if p.endswith((".prov.json", ".inputs.json")):
+                raise ValueError(f"{p!r}: .prov.json and .inputs.json names are reserved "
+                                 "for demon")
         if self.output == self.script:
             raise ValueError("output and script must be different files")
         return self
@@ -97,7 +99,12 @@ class PaperMeta(BaseModel):
     def _figure_names(cls, v: dict[str, Figure]) -> dict[str, Figure]:
         _each(FIGURE_NAME, "figure name", list(v))
         scripts = {f.script for f in v.values() if f.script}
+        seen: dict[str, str] = {}
         for name, f in v.items():
             if f.output in scripts:
                 raise ValueError(f"figure {name}: output {f.output} is a figure script")
+            if f.output in seen:
+                raise ValueError(f"figures {seen[f.output]} and {name} have the same "
+                                 f"output {f.output}")
+            seen[f.output] = name
         return v

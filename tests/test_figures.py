@@ -1,6 +1,8 @@
 """`demon figure`: run-scoped inputs, provenance sidecars and the `figures` rule."""
 import json
+import os
 import sys
+import time
 
 import pytest
 from pydantic import ValidationError
@@ -453,3 +455,40 @@ def test_rule_loads_runs_once(project, monkeypatch):
     from maxwells_demon.checks import figures as rule
     assert rule.figures_rule(project) == []
     assert len(calls) == 1
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX process groups")
+def test_timeout_kills_the_whole_process_tree(project, tmp_path):
+    pidfile = tmp_path / "grandchild.pid"
+    script = ("import subprocess, sys, time, pathlib\n"
+              "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+              f"pathlib.Path({str(pidfile)!r}).write_text(str(p.pid))\n"
+              "time.sleep(60)\n")
+    rec, _, _ = _setup(project, script=script)
+    data = read_yaml(rec.dir / "paper.yaml")
+    data["figure_timeout"] = 2
+    write_yaml(rec.dir / "paper.yaml", data)
+    with pytest.raises(FigureError, match="timed out"):
+        make_figure(project, "paper-a", "fig1")
+    pid = int(pidfile.read_text())
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.1)
+    else:
+        os.kill(pid, 9)
+        pytest.fail("grandchild survived the timeout")
+
+
+@pytest.mark.parametrize("figs", [
+    {"a": {"output": "figures/x.txt", "script": "figures/a.py"},
+     "b": {"output": "figures/x.txt", "script": "figures/b.py"}},
+    {"a": {"output": "figures/a.inputs.json", "script": "figures/a.py"}},
+    {"a": {"output": "figures/a.txt", "script": "figures/a.inputs.json"}},
+])
+def test_duplicate_outputs_and_inputs_json_refused(figs):
+    with pytest.raises(ValidationError):
+        PaperMeta.model_validate({"slug": "p", "figures": figs})

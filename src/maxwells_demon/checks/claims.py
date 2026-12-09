@@ -50,9 +50,18 @@ def committed_review_records(project, target_id: str | None = None) -> list:
     return [r for r in recs if r.rel in tracked and r.rel not in changed]
 
 
+def _study_review(r) -> bool:
+    """A study or claim review file lives in `studies/<dir>/reviews/`."""
+    parts = r.rel.split("/")
+    return len(parts) == 4 and parts[0] == "studies" and parts[2] == "reviews"
+
+
 def committed_reviews(project, target_id: str | None = None) -> list[Review]:
-    """Reviews whose file is tracked and clean; see `committed_review_records`."""
-    return [r.model for r in committed_review_records(project, target_id)]
+    """Study and claim reviews (files under `studies/*/reviews/` only; a paper review
+    never counts for a study or claim) that are tracked and clean; see
+    `committed_review_records`."""
+    return [r.model for r in committed_review_records(project, target_id)
+            if _study_review(r)]
 
 
 def target_path(project, target_id: str) -> Path | None:

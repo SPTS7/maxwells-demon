@@ -8,6 +8,7 @@ from pathlib import Path
 
 from maxwells_demon import cache, gitutil
 from maxwells_demon.checks.claims import (approval_commits, committed_review_records,
+                                          committed_reviews,
                                           review_qualifies, target_path, verdict_problems)
 from maxwells_demon.checks.prereg import lock_provenance, prereg_integrity
 from maxwells_demon.checks.records import RunRecord, load_runs
@@ -359,7 +360,7 @@ def approve(project: Project, target_id: str, *, stdin=sys.stdin, input_fn=input
                                f"demon study close {target_id}")
     # Only committed review files count: one that exists only in the working tree
     # (or was edited since it was committed) satisfies nothing.
-    reviews = [r.model for r in committed_review_records(project, target_id)]
+    reviews = committed_reviews(project, target_id)
     if not review_qualifies(project, target_id, path, reviews):
         hint = ""
         if len(reviews) < len(all_reviews):
