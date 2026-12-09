@@ -1,0 +1,151 @@
+"""Claude Code adapter: agents, skills, and merges into settings.json and .mcp.json."""
+import json
+
+from maxwells_demon.adapters import Rendered, adapter
+from maxwells_demon.model.agent import RETURN_CONTRACT, TIERS, AgentDef
+from maxwells_demon.model.mcp import McpConfig
+from maxwells_demon.model.skill import SkillDef
+
+HOOK_COMMANDS = {"SessionStart": "demon hook session-start",
+                 "PreToolUse": "demon hook pre-tool-use",
+                 "Stop": "demon hook stop"}
+PRETOOL_MATCHER = "Edit|Write|MultiEdit|Bash"
+BUILTIN_TOOLS = {"read": ["Read", "Grep", "Glob"], "edit": ["Edit", "Write"],
+                 "shell": ["Bash"], "web": ["WebSearch", "WebFetch"]}
+_DEMON_PREFIX = "demon hook "
+
+
+def _scalar(v: str) -> str:
+    """A YAML scalar: plain when safe, else a JSON string (valid YAML)."""
+    safe = (v and v[0].isalnum() and ": " not in v and " #" not in v and not v.endswith(":")
+            and v.lower() not in ("true", "false", "null", "yes", "no")
+            and not v.replace(".", "").isdigit())
+    return v if safe else json.dumps(v)
+
+
+def front_matter(**kv: str) -> str:
+    return "---\n" + "".join(f"{k}: {_scalar(v)}\n" for k, v in kv.items()) + "---\n"
+
+
+def footer(agent: AgentDef) -> str:
+    return (f"May edit: {', '.join(agent.may_edit) or 'nothing'}\n"
+            f"Output: {agent.output}\n{RETURN_CONTRACT}\n"
+            f"Commit with the trailer `Demon-Role: {agent.name}`.\n")
+
+
+def with_footer(agent: AgentDef) -> str:
+    body = agent.body if agent.body.endswith("\n") else agent.body + "\n"
+    return body + "\n" + footer(agent)
+
+
+def skill_files(skills: dict[str, SkillDef], root: str) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for name, s in skills.items():
+        for rel, text in s.files.items():
+            if rel != "SKILL.md":
+                out[f"{root}/{name}/{rel}"] = text
+        out[f"{root}/{name}/SKILL.md"] = (
+            front_matter(name=s.name, description=s.description) + s.body)
+    return out
+
+
+def tools_for(agent: AgentDef, mcp: McpConfig) -> list[str]:
+    tools: list[str] = []
+
+    def add(t: str) -> None:
+        if t not in tools:
+            tools.append(t)
+
+    for cap, names in BUILTIN_TOOLS.items():
+        if cap in agent.capabilities:
+            for t in names:
+                add(t)
+    for cap in agent.capabilities:
+        if cap in BUILTIN_TOOLS:
+            continue
+        for server, listed in mcp.providers(cap):
+            if listed:
+                for t in listed:
+                    add(f"mcp__{server.name}__{t}")
+            else:
+                add(f"mcp__{server.name}__*")  # docs: a whole server needs the wildcard
+    return tools
+
+
+@adapter("claude-code")
+def render(project, agents, skills, mcp) -> Rendered:
+    r = Rendered(skills_dir=".claude/skills")
+    for name, a in agents.items():
+        r.files[f".claude/agents/{name}.md"] = front_matter(
+            name=a.name, description=a.description,
+            tools=", ".join(tools_for(a, mcp)), model=TIERS[a.tier]) + with_footer(a)
+    r.files.update(skill_files(skills, ".claude/skills"))
+    return r
+
+
+def _load_object(existing: str | None) -> dict:
+    if existing is None:
+        return {}
+    try:
+        data = json.loads(existing)
+    except json.JSONDecodeError as e:
+        raise ValueError(f"not valid JSON: {e}") from e
+    if not isinstance(data, dict):
+        raise ValueError("not a JSON object")
+    return data
+
+
+def _dump(data: dict) -> str:
+    return json.dumps(data, indent=2) + "\n"
+
+
+def _is_demon(item) -> bool:
+    return (isinstance(item, dict) and isinstance(item.get("command"), str)
+            and item["command"].startswith(_DEMON_PREFIX))
+
+
+def merge_settings(existing: str | None) -> str:
+    data = _load_object(existing)
+    hooks = data.get("hooks", {})
+    if not isinstance(hooks, dict):
+        raise ValueError("'hooks' is not an object")
+    for event, command in HOOK_COMMANDS.items():
+        groups = hooks.get(event, [])
+        if not isinstance(groups, list):
+            raise ValueError(f"hooks.{event} is not a list")
+        kept = []
+        for g in groups:
+            if isinstance(g, dict) and isinstance(g.get("hooks"), list):
+                inner = [h for h in g["hooks"] if not _is_demon(h)]
+                if len(inner) != len(g["hooks"]):
+                    if not inner:
+                        continue
+                    g = {**g, "hooks": inner}
+            kept.append(g)
+        group: dict = {"hooks": [{"type": "command", "command": command}]}
+        if event == "PreToolUse":
+            group = {"matcher": PRETOOL_MATCHER, **group}
+        hooks[event] = [*kept, group]
+    data["hooks"] = hooks
+    return _dump(data)
+
+
+def merge_mcp_json(existing: str | None, mcp: McpConfig, owned_before: list[str]) -> str | None:
+    if existing is None and not mcp.servers:
+        return None
+    data = _load_object(existing)
+    servers = data.get("mcpServers", {})
+    if not isinstance(servers, dict):
+        raise ValueError("'mcpServers' is not an object")
+    servers = {k: v for k, v in servers.items() if k not in owned_before}
+    for s in mcp.servers:
+        if s.name in servers:
+            raise ValueError(f"MCP server {s.name!r} already exists in .mcp.json and is not demon's")
+        if s.command is not None:
+            entry: dict = {"command": s.command[0], "args": s.command[1:],
+                           "env": {n: "${" + n + "}" for n in s.env}}
+        else:
+            entry = {"type": "http", "url": s.url}
+        servers[s.name] = entry
+    data["mcpServers"] = servers
+    return _dump(data)
