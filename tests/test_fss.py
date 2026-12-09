@@ -102,3 +102,23 @@ def test_main_reads_json_stdin():
 def test_main_error_keeps_json_contract():
     code, out = _run({"L": [1, 2], "f": [1, 2], "sigma": [1, 1]})
     assert code == 1 and "error" in out
+
+
+def test_drop_smallest_false_alarm_rate_low():
+    alarms = sum("not asymptotic" in fss.fit(*synth(sigma=5e-3, seed=s)).get("warning", "")
+                 for s in range(200))
+    assert alarms <= 0.08 * 200
+
+
+def test_drop_smallest_significance_reported():
+    out = fss.fit(*synth())
+    assert isinstance(out["drop_smallest"]["significant"], bool)
+
+
+def test_chi2_p_value_reported():
+    out = fss.fit(*synth(sigma=5e-3, seed=3))
+    assert 0 <= out["chi2_p"] <= 1
+    sizes = np.array(L, float)
+    bad = fss.fit(sizes.tolist(), (2 + sizes**-1.0 + 0.05 * (-1) ** np.arange(5)).tolist(),
+                  [1e-3] * 5)
+    assert bad["chi2_p"] < 0.01 and "p =" in bad["warning"]

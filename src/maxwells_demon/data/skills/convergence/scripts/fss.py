@@ -11,7 +11,8 @@ refit still has 4); omega fixed (from theory: say so) needs >= 4.
 Command line: a JSON object on stdin, a JSON result on stdout.
   {"L": [...], "f": [...], "sigma": [...], "omega": null, "omega_min": 0.05, "omega_max": 5}
 Prints {"f_inf", "f_inf_err", "a", "omega", "omega_lo", "omega_hi", "omega_free", "chi2",
-"dof", "chi2_dof", "drop_smallest": {"sizes", "f_inf", "f_inf_err", "shift"}, "warning"?},
+"dof", "chi2_dof", "chi2_p", "drop_smallest": {"sizes", "f_inf", "f_inf_err", "shift",
+"shift_err", "significant"}, "warning"?},
 or {"error": "..."} with exit status 1. Needs numpy.
 """
 import json
@@ -33,6 +34,15 @@ def _arrays(L, f, sigma):
         raise ValueError("sizes must be distinct")
     order = np.argsort(L)
     return L[order], f[order], s[order]
+
+
+def chi2_sf(chi2: float, dof: int) -> float:
+    """P(chi-squared with dof degrees of freedom >= chi2), Wilson-Hilferty approximation."""
+    if dof <= 0:
+        return float("nan")
+    a = 2 / (9 * dof)
+    z = ((chi2 / dof) ** (1 / 3) - (1 - a)) / math.sqrt(a)
+    return 0.5 * math.erfc(z / math.sqrt(2))
 
 
 def _linear(L, f, s, omega):
@@ -80,19 +90,28 @@ def fit(L, f, sigma, omega=None, omega_min: float = 0.05, omega_max: float = 5.0
     drop = _core(L[1:], f[1:], s[1:], omega, grid)
     out["omega_free"] = omega is None
     out["chi2_dof"] = out["chi2"] / out["dof"] if out["dof"] > 0 else float("nan")
+    shift = drop["f_inf"] - out["f_inf"]
+    # The two fits share all but one size, so the shift's own error is roughly the
+    # quadrature difference of their errors; only a shift beyond 2 of those is a signal.
+    shift_err = math.sqrt(max(drop["f_inf_err"] ** 2 - out["f_inf_err"] ** 2, 0.0))
+    if shift_err == 0.0:  # degenerate (omega profile wider with all sizes): be conservative
+        shift_err = drop["f_inf_err"]
     out["drop_smallest"] = {"sizes": L[1:].tolist(), "f_inf": drop["f_inf"],
-                            "f_inf_err": drop["f_inf_err"],
-                            "shift": drop["f_inf"] - out["f_inf"]}
+                            "f_inf_err": drop["f_inf_err"], "shift": shift,
+                            "shift_err": shift_err,
+                            "significant": bool(abs(shift) > 2 * shift_err)}
+    out["chi2_p"] = chi2_sf(out["chi2"], out["dof"])
     warnings = []
     if out.pop("edge"):
         warnings.append("omega is not constrained inside the scanned range: fix it from "
                         "theory or add sizes")
     drop.pop("edge")
-    if abs(out["drop_smallest"]["shift"]) > out["f_inf_err"]:
-        warnings.append("dropping the smallest size shifts f_inf by more than its error: "
-                        "the sizes are not asymptotic; add a larger L")
-    if out["dof"] > 0 and out["chi2_dof"] > 3:
-        warnings.append(f"chi2/dof = {out['chi2_dof']:.3g}: the model does not fit")
+    if out["drop_smallest"]["significant"]:
+        warnings.append("dropping the smallest size shifts f_inf by more than twice the "
+                        "shift's error: the sizes are not asymptotic; add a larger L")
+    if out["dof"] > 0 and out["chi2_p"] < 0.01:
+        warnings.append(f"chi2/dof = {out['chi2_dof']:.3g}, p = {out['chi2_p']:.2g}: "
+                        f"the model does not fit")
     if warnings:
         out["warning"] = "; ".join(warnings)
     return out
