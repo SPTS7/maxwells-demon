@@ -80,11 +80,14 @@ PLAN3_SKILLS = {
     "run-experiment", "sanity-check", "save-state", "setup-project", "sync", "uncertainty"}
 
 
-def test_all_eighteen_skills_and_six_roles_shipped():
+PLAN2_SKILLS = {"find-papers", "summarize-paper", "literature-review", "cite-check"}
+
+
+def test_all_skills_and_six_roles_shipped():
     assert sorted(load_agents()) == sorted(
         ["setup", "researcher", "reviewer", "writer", "librarian", "clerk"])
-    # At least Plan 3's eighteen while Plan 2's skills land; Plan 2 Task 12 restores ==.
-    assert set(load_skills()) >= PLAN3_SKILLS and len(load_skills()) >= 18
+    assert set(load_skills()) == PLAN3_SKILLS | PLAN2_SKILLS
+    assert len(load_skills()) == 22
 
 
 @pytest.mark.slow
@@ -98,3 +101,7 @@ def test_wheel_contains_data(tmp_path):
     for rel in ("agents/researcher.md", "skills/preregister/SKILL.md",
                 "skills/uncertainty/scripts/bootstrap.py", "templates/project/AGENTS.md"):
         assert f"maxwells_demon/data/{rel}" in names, rel
+    assert ("maxwells_demon/data/skills/summarize-paper/LICENSE-academic-article-summarizer.txt"
+            in names)
+    assert any(re.fullmatch(r"[^/]+\.dist-info/licenses/THIRD_PARTY_NOTICES\.md", n)
+               for n in names)
