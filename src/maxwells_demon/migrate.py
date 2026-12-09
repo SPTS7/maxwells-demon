@@ -6,16 +6,14 @@ ignores are not covered by that, so a migration may never write over an existing
 that is not tracked, and a move or delete of an ignored file is undone by hand."""
 from __future__ import annotations
 
-import io
 import os
-import shutil
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Callable
 
 import maxwells_demon
 from maxwells_demon import gitutil, migrations, sync, versioning
-from maxwells_demon.frontmatter import _yaml, read_yaml
+from maxwells_demon.frontmatter import read_yaml, write_yaml
 from maxwells_demon.migrations import Delete, Migration, Move, Op, Write
 from maxwells_demon.model.config import DemonConfig
 from maxwells_demon.project import Project
@@ -66,17 +64,25 @@ class Applied:
 
 
 class _Undo:
-    """Changes to untracked (ignored) files, which a git reset cannot restore."""
+    """Changes to untracked (ignored) files, which a git reset cannot restore. Run before
+    the reset and clean, so a file moved to a place git does not ignore is back home
+    before `git clean` could remove it."""
 
     def __init__(self):
-        self.actions: list[Callable[[], None]] = []
+        self.actions: list[tuple[str, Callable[[], object]]] = []
 
-    def run(self) -> None:
-        for fn in reversed(self.actions):
+    def add(self, what: str, fn: Callable[[], object]) -> None:
+        self.actions.append((what, fn))
+
+    def run(self) -> list[str]:
+        """Undo in reverse order; return what could not be undone."""
+        problems: list[str] = []
+        for what, fn in reversed(self.actions):
             try:
                 fn()
-            except OSError:
-                pass
+            except OSError as e:
+                problems.append(f"{what}: {e}")
+        return problems
 
 
 def _bad(m: Migration, path: str, why: str) -> MigrateError:
@@ -119,12 +125,15 @@ def _execute(project: Project, m: Migration, op: Op, undo: _Undo) -> None:
             gitutil.git(project.root, "mv", "--", op.src, op.dst)
         else:
             os.rename(src, dst)
-            undo.actions.append(lambda: (src.parent.mkdir(parents=True, exist_ok=True),
-                                         os.rename(dst, src)))
+            undo.add(f"could not move {op.dst} back to {op.src}",
+                     lambda: (src.parent.mkdir(parents=True, exist_ok=True),
+                              os.rename(dst, src)))
     elif isinstance(op, Write):
         p = _resolve(project, m, op.path)
         if _exists(p) and not (p.is_file() and _tracked(project, op.path)):
             raise _bad(m, op.path, "exists and is not a tracked file; not overwritten")
+        if not _exists(p):  # a new file, maybe where git ignores it: remove on roll-back
+            undo.add(f"could not remove {op.path}", lambda: p.unlink(missing_ok=True))
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(op.text.replace("\r\n", "\n").encode("utf-8"))
     elif isinstance(op, Delete):
@@ -140,16 +149,16 @@ def _execute(project: Project, m: Migration, op: Op, undo: _Undo) -> None:
         else:
             data = p.read_bytes()
             p.unlink()
-            undo.actions.append(lambda: (p.parent.mkdir(parents=True, exist_ok=True),
-                                         p.write_bytes(data)))
+            undo.add(f"could not restore deleted {op.path}",
+                     lambda: (p.parent.mkdir(parents=True, exist_ok=True),
+                              p.write_bytes(data)))
     else:
         raise _bad(m, repr(op), "is not a migration operation")
 
 
 def _write_config(project: Project, layout: int, version: str) -> None:
     path = project.root / CONFIG
-    y = _yaml()
-    data = y.load(path.read_text(encoding="utf-8"))
+    data = read_yaml(path)  # round-trip: comments and key order are kept
     data["toolkit_version"] = version
     if "layout" in data:
         data["layout"] = layout
@@ -157,15 +166,27 @@ def _write_config(project: Project, layout: int, version: str) -> None:
         keys = list(data)
         pos = keys.index("setup") + 1 if "setup" in keys else len(keys)
         data.insert(pos, "layout", layout)
-    buf = io.StringIO()
-    y.dump(data, buf)
-    path.write_bytes(buf.getvalue().encode("utf-8"))
+    write_yaml(path, data)
 
 
-def _rollback(project: Project, undo: _Undo) -> None:
-    gitutil.git(project.root, "reset", "-q", "--hard", "HEAD")
-    gitutil.git(project.root, "clean", "-qfd")
-    undo.run()
+def _rollback(project: Project, undo: _Undo) -> list[str]:
+    """Undo ignored-file changes, then reset tracked files and remove new untracked ones
+    (safe: the tree was clean before). Returns what could not be restored; when anything
+    could not, `git clean` is skipped so no user file is removed."""
+    problems = undo.run()
+    try:
+        gitutil.git(project.root, "reset", "-q", "--hard", "HEAD")
+        if not problems:
+            gitutil.git(project.root, "clean", "-qfd")
+        else:
+            problems.append("untracked files were left in place (git clean skipped)")
+    except Exception as e:
+        problems.append(str(e))
+    return problems
+
+
+def _incomplete(problems: list[str]) -> str:
+    return "; roll-back incomplete: " + "; ".join(problems)
 
 
 def _changed_paths(project: Project) -> list[str]:
@@ -181,10 +202,7 @@ def run(project: Project, *, dry_run: bool = False,
     global last_plan
     last_plan = ""
     versioning.require_not_older(project)
-    top = migrations.latest()
-    if project.config.layout > top:
-        raise MigrateError(f"this project's layout ({project.config.layout}) is newer than "
-                           f"this demon knows ({top}); upgrade: uv tool upgrade maxwells-demon")
+    top = migrations.latest()  # a layout above it was refused by require_not_older
     todo = pending(project)
     version = maxwells_demon.__version__
     if not todo and project.config.toolkit_version == version:
@@ -208,18 +226,22 @@ def run(project: Project, *, dry_run: bool = False,
         applied.synced = sorted(set(plan.write) | set(plan.delete))
         sync.apply(project, plan, commit=False)
         last_plan = applied.render()
-        if dry_run or not confirm(last_plan):
-            _rollback(project, undo)
-            return None
-        paths = _changed_paths(project)
-        return gitutil.commit(project.root, [Path(p) for p in paths],
-                              f"chore: demon migrate layout {applied.from_layout} -> {top}",
-                              {TRAILER: str(top)}, verify=False)
+        if not dry_run and confirm(last_plan):
+            paths = _changed_paths(project)
+            return gitutil.commit(project.root, [Path(p) for p in paths],
+                                  f"chore: demon migrate layout {applied.from_layout} -> {top}",
+                                  {TRAILER: str(top)}, verify=False)
     except BaseException as e:
-        try:
-            _rollback(project, undo)
-        except Exception:
-            pass
-        if isinstance(e, MigrateError) or not isinstance(e, Exception):
+        problems = _rollback(project, undo)
+        if not isinstance(e, Exception):
             raise
-        raise MigrateError(f"migrate failed and was rolled back: {e}") from e
+        msg = str(e) if isinstance(e, MigrateError) else f"migrate failed: {e}"
+        if problems:
+            raise MigrateError(msg + _incomplete(problems)) from e
+        if isinstance(e, MigrateError):
+            raise
+        raise MigrateError(msg + " (rolled back)") from e
+    problems = _rollback(project, undo)  # dry run, or declined
+    if problems:
+        raise MigrateError("nothing committed" + _incomplete(problems))
+    return None

@@ -253,6 +253,66 @@ def test_write_over_ignored_file_refused(old, monkeypatch):
     assert ign.read_text(encoding="utf-8") == "user data\n"
 
 
+def _ignored(old, name="keep.txt"):
+    ign = old.root / ".demon" / "cache" / name
+    ign.parent.mkdir(parents=True, exist_ok=True)
+    ign.write_text("user data\n", encoding="utf-8")
+    assert _status(old.root) == ""  # ignored
+    return ign
+
+
+def test_failure_restores_ignored_file_moved_to_unignored_place(old, monkeypatch):
+    ign = _ignored(old)
+    _fake(monkeypatch, lambda p: [Move(".demon/cache/keep.txt", "notes/keep.txt"),
+                                  Delete("does/not/exist")])
+    with pytest.raises(migrate.MigrateError) as e:
+        migrate.run(old, confirm=_yes)
+    assert "does/not/exist" in str(e.value)
+    assert ign.read_text(encoding="utf-8") == "user data\n"
+    assert not (old.root / "notes" / "keep.txt").exists()
+    assert _status(old.root) == ""
+
+
+def test_decline_restores_ignored_file_moved_to_unignored_place(old, monkeypatch):
+    ign = _ignored(old)
+    _fake(monkeypatch, lambda p: [Move(".demon/cache/keep.txt", "notes/keep.txt")]
+          if (p.root / ".demon/cache/keep.txt").exists() else [])
+    assert migrate.run(old, confirm=_no) is None
+    assert ign.read_text(encoding="utf-8") == "user data\n"
+    assert _status(old.root) == ""
+
+
+def test_failure_removes_new_ignored_write(old, monkeypatch):
+    _fake(monkeypatch, lambda p: [Write(".demon/cache/new.txt", "x\n"),
+                                  Delete("does/not/exist")])
+    with pytest.raises(migrate.MigrateError):
+        migrate.run(old, confirm=_yes)
+    assert not (old.root / ".demon" / "cache" / "new.txt").exists()
+
+
+def test_undo_failure_is_reported(old, monkeypatch):
+    ign = _ignored(old)
+    _fake(monkeypatch, lambda p: [Move(".demon/cache/keep.txt", "notes/keep.txt"),
+                                  Delete("does/not/exist")])
+    real = migrate.os.rename
+    calls = []
+
+    def rename(a, b):
+        calls.append((a, b))
+        if len(calls) > 1:  # the undo
+            raise OSError("disk says no")
+        return real(a, b)
+
+    monkeypatch.setattr(migrate.os, "rename", rename)
+    with pytest.raises(migrate.MigrateError) as e:
+        migrate.run(old, confirm=_yes)
+    assert "disk says no" in str(e.value)
+    assert ".demon/cache/keep.txt" in str(e.value) and "notes/keep.txt" in str(e.value)
+    assert not ign.exists()
+    # not cleaned away: the user's file is still where the move left it
+    assert (old.root / "notes" / "keep.txt").read_text(encoding="utf-8") == "user data\n"
+
+
 def test_failure_restores_moved_ignored_file(old, monkeypatch):
     ign = old.root / ".demon" / "cache" / "keep.txt"
     ign.parent.mkdir(parents=True, exist_ok=True)
