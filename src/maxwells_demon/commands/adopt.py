@@ -113,7 +113,7 @@ def register(app: typer.Typer) -> None:
         res = resolve(mapping, items)
         titles = {"B0": "plan", **{b.id: b.title for b in mapping.batches}}
         for batch, s in approval.status(proj).items():
-            typer.echo(f"{batch} {titles.get(batch, '')}: {s}")
+            typer.echo(" ".join(x for x in (batch, titles.get(batch, "")) if x) + f": {s}")
         typer.echo(f"unmapped: {len(res.unmapped)}")
         for p in res.unmapped[:10]:
             typer.echo(f"  {p}")

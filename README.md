@@ -69,7 +69,7 @@ runs for you.
 | `demon check [--fast]` | Run the deterministic rules; exit 1 on errors |
 | `demon figure <paper> [<name>]` | Make a paper's figures from its declared runs, with provenance sidecars |
 | `demon export <paper> --out <dir> [--include <glob>]…` | Export an L2-reviewed paper as a standalone folder outside the project |
-| `demon index` | Regenerate `claims/INDEX.md` and `library/REGISTRY.md` |
+| `demon index` | Regenerate `claims/INDEX.md`, `library/REGISTRY.md` and `archive/INDEX.md` |
 | `demon status` | Active studies, pending approvals, open decisions, and up to three `Next:` steps |
 | `demon save` | Rewrite `STATE.md`, append to the monthly log |
 | `demon sync [--dry-run] [--no-commit]` | Regenerate harness files (agents, skills, hooks, MCP, CI) |

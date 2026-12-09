@@ -27,8 +27,8 @@ LOCKED_MSG = ("prereg.md of {sid} is locked. Write an amendment in amendments/A-
               "and lock it: demon lock {sid} --amendment <file>")
 _WS = r"""(?:\s|\\\r?\n)"""  # whitespace, or a shell line continuation
 APPROVE_RE = re.compile(
-    rf"""(?:^|[\s;&|(/\\'"])demon(?:\.exe)?['"]?{_WS}+(?:-\S+{_WS}+)*(?:adopt{_WS}+)?['"]?approve\b"""
-    rf"""|maxwells_demon\S*{_WS}+(?:adopt{_WS}+)?['"]?approve\b""", re.IGNORECASE)
+    rf"""(?:^|[\s;&|(/\\'"])demon(?:\.exe)?['"]?{_WS}+(?:-\S+{_WS}+)*(?:['"]?adopt['"]?{_WS}+)?['"]?approve\b"""
+    rf"""|maxwells_demon\S*{_WS}+(?:['"]?adopt['"]?{_WS}+)?['"]?approve\b""", re.IGNORECASE)
 APPROVE_MSG = ("demon approve is for the user only. Tell the user to run it in their own terminal. "
                "(This check matches the text of the command, so it also stops a command that only "
                "mentions it, such as an echo; rephrase that one.)")

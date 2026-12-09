@@ -69,7 +69,7 @@ def test_status_unmapped_before_mapping(messy, monkeypatch):
     st.start(messy.root)
     r = run(messy.root, monkeypatch, "status")
     assert r.exit_code == 0
-    assert "unmapped: 2" in r.output or "unmapped:" in r.output
+    assert "unmapped: 21\n" in r.output
 
 
 def test_approve_without_tty_exits_1(messy, monkeypatch):
@@ -163,13 +163,14 @@ def test_guide_uses_project_override(messy, monkeypatch):
 
 @pytest.mark.parametrize("cmd", [
     "demon adopt approve B1", "cd p && demon adopt approve B1", "uv run demon adopt approve B2",
-    "demon.exe adopt approve B1", "demon -v adopt   approve B1", "demon adopt \\\n approve B1",
+    "demon.exe adopt approve B1", "demon -v adopt   approve B1", "demon adopt \\\n approve B1", "demon \"adopt\" approve B1", "demon 'adopt' approve B1",
     "python -m maxwells_demon adopt approve B1"])
 def test_hook_blocks_adopt_approve(cmd):
     assert APPROVE_RE.search(cmd)
 
 
 @pytest.mark.parametrize("cmd", ["demon adopt status", "demon adopt show B1",
-                                 "demon adopt apply --dry-run", "demon adopt guide"])
+                                 "demon adopt apply --dry-run", "demon adopt guide",
+                                 "demon adopt outline approve.md"])
 def test_hook_allows_other_adopt_commands(cmd):
     assert not APPROVE_RE.search(cmd)
