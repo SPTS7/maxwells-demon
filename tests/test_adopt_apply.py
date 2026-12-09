@@ -101,6 +101,23 @@ def test_existing_untracked_write_target_blocks(messy):
     assert any("log/2025-01.md" in b and "exists" in b for b in ap.plan(proj).blocked)
 
 
+@pytest.mark.parametrize("name", [".gitignore", ".gitattributes"])
+def test_non_utf8_file_demon_appends_to_blocks_in_plan(messy, name):
+    (messy.root / name).write_bytes(b"# caf\xe9\n__pycache__/\n")
+    _commit(messy.root, "2025-03-10", "latin-1 file")
+    text = mapping_yaml(messy)
+    if name == ".gitattributes":
+        text += ("      - from: .gitattributes\n        action: keep\n"
+                 "        reason: attributes\n")
+    proj = ready(messy, mapping=text)
+    head = _g(messy.root, "rev-parse", "HEAD")
+    p = ap.plan(proj)
+    assert any(name in b and "UTF-8" in b for b in p.blocked), p.blocked
+    with pytest.raises(AdoptError):
+        ap.apply(proj)
+    assert _g(messy.root, "rev-parse", "HEAD") == head
+
+
 def test_apply_makes_one_commit_with_trailers(applied):
     messy, proj, sha = applied
     root = messy.root

@@ -52,8 +52,28 @@ def _appended(old: str, lines: list[str]) -> str | None:
     return old + sep + "\n".join(missing) + "\n"
 
 
+APPENDED = (".gitignore", ".gitattributes")  # tracked files the skeleton appends lines to
+
+
 def _read(path: Path) -> str:
-    return path.read_text(encoding="utf-8") if path.is_file() else ""
+    if not path.is_file():
+        return ""
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        raise AdoptError(f"{path.name}: not UTF-8; demon appends lines to it. Re-save it as "
+                         "UTF-8 and commit, or archive it") from None
+
+
+def unreadable(root, names=APPENDED) -> list[str]:
+    """Problems with the files among `names` the skeleton would append to."""
+    out = []
+    for name in names:
+        try:
+            _read(_root(root) / name)
+        except AdoptError as e:
+            out.append(str(e))
+    return out
 
 
 def _cell(text: str) -> str:

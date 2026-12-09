@@ -441,6 +441,9 @@ def plan(project) -> ApplyPlan:
         blocked.append(f"{len(res.unmapped)} files unmapped (first {_FIRST}: "
                        f"{', '.join(res.unmapped[:_FIRST])}); add entries for them")
     blocked += problems(mapping, res, items)
+    staying = [n for n in skeleton.APPENDED  # moved or archived away: nothing to append to
+               if n not in res.assigned or res.assigned[n][1].action == "keep"]
+    blocked += skeleton.unreadable(root, staying)
     for batch, s in approval.status(project).items():
         if s != "approved":
             blocked.append(f"{batch} is {s}; the user runs: demon adopt approve {batch}")
