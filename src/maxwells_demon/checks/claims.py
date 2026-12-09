@@ -332,16 +332,28 @@ def _run_problem(runs: dict, sid, run) -> str | None:
     return None
 
 
+def _imported_with_commit(src: dict) -> bool:
+    """An adopted claim: a non-empty `source.imported` label and a `source.commit`.
+    Its backing is the original commit, checked by import-provenance; it is still
+    pending under `promotion` until reviewed and approved like any claim."""
+    label, commit = src.get("imported"), src.get("commit")
+    return (isinstance(label, str) and bool(label.strip())
+            and isinstance(commit, str) and bool(commit.strip()))
+
+
 @register("backing")
 def backing(project) -> list[Finding]:
     """measured needs a successful confirmatory run of its study; exact needs one or a
-    non-empty source.derivation (spec 5.3, 9)."""
+    non-empty source.derivation (spec 5.3, 9). An imported claim with its original
+    commit is exempt (see `_imported_with_commit`)."""
     out = []
     runs = {(r.study_id, r.model.run_id): r.model for r in load_runs(project) if not r.error}
     for r in load_records(project):
         if r.kind != "claim" or r.error or r.model.status not in BACKED:
             continue
         src = r.model.source
+        if _imported_with_commit(src):
+            continue  # backed by its original commit (import-provenance); still pending
         problem = _run_problem(runs, src.get("study"), src.get("run"))
         if problem is None:
             continue
