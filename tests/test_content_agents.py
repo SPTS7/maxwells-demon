@@ -20,7 +20,26 @@ def test_tiers():
 
 
 def test_reviewer_edits_only_reviews():
-    assert AGENTS["reviewer"].may_edit == ["studies/*/reviews/**"]
+    assert AGENTS["reviewer"].may_edit == ["studies/*/reviews/**", "papers/*/reviews/**"]
+
+
+def test_reviewer_may_edit_paper_reviews():
+    assert "papers/*/reviews/**" in AGENTS["reviewer"].may_edit
+
+
+def test_writer_has_shell_and_paper_paths():
+    w = AGENTS["writer"]
+    assert "shell" in w.capabilities
+    for p in ("papers/*/paper.yaml", "papers/*/manuscript/**", "papers/*/figures/**",
+              "**/summary*.md"):
+        assert p in w.may_edit, p
+
+
+def test_writer_does_not_export():
+    hits = [s for s in re.split(r"(?<=[.;!?])\s+|\n", AGENTS["writer"].body)
+            if "demon export" in s]
+    assert hits
+    assert all("not" in s.lower() or "never" in s.lower() for s in hits), hits
 
 
 @pytest.mark.parametrize("role,needles", [
@@ -28,8 +47,8 @@ def test_reviewer_edits_only_reviews():
     ("librarian", ["demon refs show", "demon refs", "find-papers", "summarize-paper",
                    "literature-review", "cite-check", "literature/WANTED.md",
                    "literature/summaries/INDEX.md", "checks.citation"]),
-    ("reviewer", ["demon new review", "FATAL"]),
-    ("writer", ["[C-nnnn]"]),
+    ("reviewer", ["demon new review", "FATAL", "--level L2"]),
+    ("writer", ["[C-nnnn]", "demon figure", "paper.yaml"]),
     ("clerk", ["demon save"]),
     ("setup", ["setup-project", "demon setup done"]),
 ])
