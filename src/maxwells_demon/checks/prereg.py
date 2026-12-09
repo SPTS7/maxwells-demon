@@ -86,3 +86,20 @@ def lock_provenance(project) -> list[Finding]:
                 bad(rel(project, f),
                     f"amendment {a.id} differs from the version locked in {alock[:12]}")
     return out
+
+
+@register("amendment-unlocked")
+def amendment_unlocked(project) -> list[Finding]:
+    """An amendment file nobody locked changes nothing; say so before it is relied on."""
+    out = []
+    for r in load_records(project):
+        if r.kind != "study" or r.error:
+            continue
+        locked = {a.id for a in r.model.amendments}
+        for p in sorted((r.path.parent / "amendments").glob("A-*.md")):
+            m = _AMENDMENT_NAME.match(p.name)
+            if m and m.group(1) not in locked:
+                out.append(Finding("warning", "amendment-unlocked", rel(project, p),
+                                   f"amendment {m.group(1)} of {r.model.id} is not locked; "
+                                   f"run `demon lock {r.model.id} --amendment {rel(project, p)}`"))
+    return out

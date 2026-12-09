@@ -559,3 +559,15 @@ def test_refuted_or_superseded_bare_tag_is_error(project):
     _set(c, status="open", superseded_by="C-0002")
     f = _rules(run_checks(project, fast=True), "numbers")
     assert len(f) == 1 and "superseded" in f[0].message
+
+
+def test_unlocked_amendment_warns(project):
+    from maxwells_demon.lock import lock_amendment
+    sdir = _study(project)
+    lock_study(project, "S-001")
+    a = sdir / "amendments" / "A-01-2026-12-09.md"
+    a.write_text("# change\n", encoding="utf-8", newline="\n")
+    f = _rules(run_checks(project, fast=True), "amendment-unlocked")
+    assert len(f) == 1 and f[0].level == "warning" and f[0].path.endswith(a.name)
+    lock_amendment(project, "S-001", a, results_seen=False)
+    assert _rules(run_checks(project, fast=True), "amendment-unlocked") == []
