@@ -56,3 +56,53 @@ def test_cli_version():
     r = CliRunner().invoke(app, ["--version"])
     assert r.exit_code == 0
     assert "0.1.0" in r.output
+
+
+def test_gitignore_covers_python_caches(tmp_path):
+    p = init_project(tmp_path / "p", "p")
+    lines = (p.root / ".gitignore").read_text().split()
+    for pat in ("__pycache__/", "*.pyc", ".pytest_cache/"):
+        assert pat in lines
+
+
+@pytest.fixture
+def no_identity(tmp_path, monkeypatch):
+    for k in ("AUTHOR_NAME", "AUTHOR_EMAIL", "COMMITTER_NAME", "COMMITTER_EMAIL"):
+        monkeypatch.delenv(f"GIT_{k}", raising=False)
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.delenv("EMAIL", raising=False)
+
+
+def test_init_without_git_identity_creates_nothing(tmp_path, monkeypatch, no_identity):
+    monkeypatch.chdir(tmp_path)
+    r = CliRunner().invoke(app, ["init", "demo"])
+    assert r.exit_code == 1
+    assert r.output.strip().splitlines() == [
+        "error: git user.name/user.email not set "
+        "(git config --global user.name 'Your Name'; "
+        "git config --global user.email you@example.com)"]
+    assert not (tmp_path / "demo").exists()
+
+
+def test_init_git_failure_removes_what_was_created(tmp_path, monkeypatch):
+    from maxwells_demon import gitutil, scaffold
+
+    def failing(*a, **k):
+        raise gitutil.GitError("simulated")
+
+    monkeypatch.setattr(scaffold.gitutil, "commit", failing)
+    monkeypatch.chdir(tmp_path)
+    r = CliRunner().invoke(app, ["init", "demo"])
+    assert r.exit_code == 1 and "error:" in r.output and "Traceback" not in r.output
+    assert not (tmp_path / "demo").exists()
+    # an existing empty repo keeps its .git but nothing else
+    existing = tmp_path / "repo"
+    existing.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=existing, check=True)
+    r = CliRunner().invoke(app, ["init", "repo"])
+    assert r.exit_code == 1
+    assert [p.name for p in existing.iterdir()] == [".git"]

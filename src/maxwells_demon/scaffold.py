@@ -1,4 +1,4 @@
-import os
+import shutil
 import stat
 import subprocess
 from pathlib import Path
@@ -37,7 +37,11 @@ class InitError(RuntimeError):
     """init_project refused to touch the target directory."""
 
 
-GITIGNORE = ".demon/store/\n.demon/cache/\nliterature/refs/\n.venv/\n"
+GITIGNORE = (".demon/store/\n.demon/cache/\nliterature/refs/\n.venv/\n"
+             "__pycache__/\n*.pyc\n.pytest_cache/\n")
+
+IDENTITY_ERROR = ("git user.name/user.email not set (git config --global user.name "
+                  "'Your Name'; git config --global user.email you@example.com)")
 
 
 def _git(root: Path, *args: str) -> None:
@@ -80,12 +84,47 @@ def install_git_hook(project: Project) -> bool:
     return _install_git_hook(project) is None
 
 
+def _has_identity(cwd: Path) -> bool:
+    """Both author and committer identity resolve from config or environment
+    (no guessing from the host name)."""
+    for var in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"):
+        proc = subprocess.run(["git", "-c", "user.useConfigOnly=true", "var", var],
+                              cwd=cwd, capture_output=True)
+        if proc.returncode != 0:
+            return False
+    return True
+
+
 def init_project(path: Path, name: str) -> Project:
     root = Path(path)
     if (root / ".demon").exists():
         raise InitError(f"{root} already contains .demon/; refusing to re-initialise")
     if root.exists() and any(p.name != ".git" for p in root.iterdir()):
         raise InitError(f"{root} is not empty; run init in a new or empty directory")
+    probe = root if root.is_dir() else next(p for p in root.parents if p.is_dir())
+    if not _has_identity(probe):
+        raise InitError(IDENTITY_ERROR)
+    root_existed, git_existed = root.exists(), (root / ".git").exists()
+    try:
+        return _scaffold(root, name)
+    except (gitutil.GitError, subprocess.CalledProcessError, OSError) as e:
+        # Leave things as they were: drop the folder we made, or everything but a prior .git.
+        if not root_existed:
+            shutil.rmtree(root, ignore_errors=True)
+        elif root.is_dir():
+            for p in root.iterdir():
+                if p.name == ".git" and git_existed:
+                    continue
+                if p.is_dir() and not p.is_symlink():
+                    shutil.rmtree(p, ignore_errors=True)
+                else:
+                    p.unlink(missing_ok=True)
+        detail = e.stderr.decode(errors="replace").strip() if isinstance(
+            e, subprocess.CalledProcessError) and e.stderr else str(e)
+        raise InitError(f"init failed, nothing was created: {detail}") from e
+
+
+def _scaffold(root: Path, name: str) -> Project:
     root.mkdir(parents=True, exist_ok=True)
     for d in DIRS:
         (root / d).mkdir(parents=True, exist_ok=True)
