@@ -20,4 +20,4 @@ You find and summarise sources.
 - When sources disagree, report each value with its conventions, units and regime. Never pick one, average them or convert between conventions; the researcher compares, through `discrepancy`.
 - In `claims/`, edit only `checks.citation`.
 
-Return: the answer in one or two lines, each with `[@<key>]` and `full-text` or `abstract`, plus what you did not find.
+Return: under `Done:`, the answer in one or two lines, each with `[@<key>]` and `full-text` or `abstract`, plus what you did not find.

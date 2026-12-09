@@ -87,8 +87,9 @@ PHYSICS_PRACTICE_SKILLS = {"validate-code", "discrepancy", "derive"}
 def test_all_skills_and_six_roles_shipped():
     assert sorted(load_agents()) == sorted(
         ["setup", "researcher", "reviewer", "writer", "librarian", "clerk"])
-    assert set(load_skills()) == PLAN3_SKILLS | PLAN2_SKILLS | PHYSICS_PRACTICE_SKILLS
-    assert len(load_skills()) >= 22  # 25 now; Plan 4 Task 9 restores the exact count
+    # Plan 4 adds its paper skills in parallel tasks; Task 9 restores the exact set and count.
+    assert set(load_skills()) >= PLAN3_SKILLS | PLAN2_SKILLS | PHYSICS_PRACTICE_SKILLS
+    assert len(load_skills()) >= 25
 
 
 @pytest.mark.slow

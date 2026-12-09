@@ -59,10 +59,31 @@ def test_reviewer_rules(needle):
 
 
 def test_prereg_checklist_lives_in_review_skill():
-    body = SKILLS["review"].body
+    """Its own file, so the reviewer never reads the skill's "if you are a subagent" steps."""
+    text = SKILLS["review"].files["prereg-checklist.md"]
     for needle in ("resampling unit", "stopping", "basis", "tolerance", "falsifiable"):
-        assert needle in body, needle
+        assert needle in text, needle
     assert "expected precision" not in AGENTS["reviewer"].body  # moved, not duplicated
+    assert "expected precision" not in SKILLS["review"].body
+    assert "review/prereg-checklist.md" in AGENTS["reviewer"].body
+
+
+def test_prereg_checklist_allows_blocks_not_raw_samples():
+    text = SKILLS["review"].files["prereg-checklist.md"]
+    line = next(x for x in text.splitlines() if "resampling unit" in x)
+    assert "blocking.py" in line and "plateau" in line and "burn-in" in line
+    assert "Never raw correlated samples" in line
+
+
+def test_reviewer_recomputes_in_one_place():
+    body = AGENTS["reviewer"].body
+    assert body.count("python -c") == 1 and body.lower().count("recompute") <= 2
+
+
+def test_reviewer_return_uses_contract_fields():
+    body = AGENTS["reviewer"].body
+    assert "Under `Verdict:`" in body and "under `Done:`" in body
+    assert "falsification criterion" in body and "excluded the alternative" not in body
 
 
 @pytest.mark.parametrize("needle", ["Markdown", "LaTeX", "we find", "preliminary",
