@@ -29,6 +29,8 @@ def register(app: typer.Typer) -> None:
         man = plan.manifest
         typer.echo(f"exported {paper} at {man['source_commit'][:7]} to {out}: "
                    f"{len(man['files'])} files ({len(man['library'])} library modules)")
+        for w in plan.warnings:
+            typer.echo(f"warning: {w}")
         for m in plan.missing:
             typer.echo(f"missing: {m}")
         typer.echo("Not pushed; the companion repository is yours to commit.")

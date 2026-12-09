@@ -5,7 +5,8 @@ exported, from a clean tree whose checks pass. The export holds the paper's manu
 (claim tags stripped from Markdown; every other file byte-for-byte), its figures with
 run-scoped inputs rewritten to the export's own paths, the listed studies (without
 `reviews/` and `notes/`) with their large outputs fetched from the store, the listed
-claims, the library modules the exported scripts import, `CLAIMS.md` (the number ->
+claims, the tracked code named on the needed runs' command lines (`<script path>`,
+`-m pkg.mod`), the library modules the exported scripts import, `CLAIMS.md` (the number ->
 claim map the tags carried), `PROVENANCE.md` and `EXPORT.json`.
 
 The output folder may be a companion repository: only files the previous `EXPORT.json`
@@ -19,7 +20,7 @@ import re
 import shlex
 import shutil
 from dataclasses import dataclass, field
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from maxwells_demon import __version__, gitutil
 from maxwells_demon.cache import file_sha256, object_path
@@ -51,6 +52,7 @@ class ExportPlan:
     texts: dict[str, str] = field(default_factory=dict)    # destination -> text
     remove: list[str] = field(default_factory=list)        # stale files of the last export
     missing: list[str] = field(default_factory=list)       # "<run ref>/outputs/<rel>"
+    warnings: list[str] = field(default_factory=list)      # printed, never fatal
     manifest: dict = field(default_factory=dict)
 
 
@@ -137,6 +139,66 @@ def library_closure(project: Project, entries: list[Path]) -> list[str]:
                         found.add(c)
                         todo.append((root / c, c))
     return sorted(found)
+
+
+# ---------------------------------------------------------------- run code
+
+def _project_rel(root: Path, arg: str) -> str | None:
+    """`arg` as a posix path relative to the project root (runs start there), or None
+    when it is not a path inside the project."""
+    if not arg or arg.startswith("-"):
+        return None
+    try:
+        p = Path(arg)
+        p = p if p.is_absolute() else root / p
+        r = Path(os.path.normpath(p)).relative_to(root).as_posix()
+    except (ValueError, OSError):
+        return None
+    return None if r == "." else r
+
+
+def _exists(root: Path, r: str) -> bool:
+    try:
+        return root.joinpath(*r.split("/")).exists()
+    except (OSError, ValueError):
+        return False
+
+
+def run_code(root: Path, command: list[str], tracked: set[str]) -> tuple[list[str], list[str]]:
+    """(tracked files, project paths that are not tracked files) named on a run's
+    command line: any argument that is a project path, and the module of `-m pkg.mod`
+    with the `__init__.py` of the packages above it."""
+    found: list[str] = []
+    other: list[str] = []
+    for k, arg in enumerate(command):
+        if k > 0 and command[k - 1] == "-m":
+            stem = arg.replace(".", "/")
+            hits = [c for c in (f"{stem}.py", f"{stem}/__main__.py", f"{stem}/__init__.py")
+                    if c in tracked]
+            if not hits:
+                if _exists(root, arg.split(".")[0]) or _exists(root, f"{stem}.py"):
+                    other.append(arg)
+                continue
+            parent = PurePosixPath(hits[0]).parent
+            while parent != PurePosixPath("."):
+                init = f"{parent.as_posix()}/__init__.py"
+                if init in tracked:
+                    hits.append(init)
+                parent = parent.parent
+            found += hits
+            continue
+        r = _project_rel(root, arg)
+        if r is None:
+            continue
+        if r in tracked:
+            found.append(r)
+        elif _exists(root, r):
+            other.append(r)
+    return list(dict.fromkeys(found)), list(dict.fromkeys(other))
+
+
+def _absolute(arg: str) -> bool:
+    return os.path.isabs(arg) or PureWindowsPath(arg).is_absolute() or arg.startswith("/")
 
 
 # ---------------------------------------------------------------- build
@@ -351,16 +413,33 @@ def build_export(project: Project, slug: str, out: Path, include: list[str] = ()
     for cid in paper.claims:
         copy(f"claims/{cid}.md", f"claims/{cid}.md")
 
+    # the code that produced the runs, as named on their command lines
+    tracked_set = set(tracked)
+    code: list[str] = []
+    untracked: list[str] = []
+    for ref in sorted(needed):
+        found, other = run_code(root, list(needed[ref].model.command or []), tracked_set)
+        code += found
+        untracked += [f"{o} ({ref})" for o in other]
+    code = list(dict.fromkeys(code))
+    for p in code:
+        if p not in plan.copies:
+            copy(p, p)
+    if untracked:
+        plan.warnings.append("run code not exported (not a tracked file): "
+                             + ", ".join(dict.fromkeys(untracked)))
+
     # library
     entries = [src for d, src in sorted(plan.copies.items())
                if d.endswith(".py") and d.split("/")[0] in ("studies", "figures")
                and not _RUN_OUTPUT.match(d) and _inside(src, root)]
-    library = library_closure(project, entries)
+    entries += [root.joinpath(*p.split("/")) for p in code if p.endswith(".py")]
+    library = sorted(set(library_closure(project, entries))
+                     | {p for p in code if p.startswith("library/")})
     for p in library:
         copy(p, p)
 
     # references, environment, includes
-    tracked_set = set(tracked)
     if "literature/references.bib" in tracked_set and any(cite_keys(f) for f in md_files):
         copy("references.bib", "literature/references.bib")
     for p in _TOP_FILES:
@@ -395,9 +474,10 @@ def build_export(project: Project, slug: str, out: Path, include: list[str] = ()
         paired = {m.start(2) - 1 for m in NUMBER_TAG.finditer(f.text)}
         bare += [(f.rel, f.text.count("\n", 0, m.start()) + 1, m.group(1))
                  for m in TAG.finditer(f.text) if m.start() not in paired]
-    lines += ["", "Claim tags without a number (tags without a number, removed on export):", "",
-              "| file | line | claim |", "|---|---|---|"]
-    lines += [f"| {rel} | {line} | {cid} |" for rel, line, cid in bare]
+    if bare:
+        lines += ["", "Claim tags without a number (removed on export):", "",
+                  "| file | line | claim |", "|---|---|---|"]
+        lines += [f"| {rel} | {line} | {cid} |" for rel, line, cid in bare]
     plan.texts["CLAIMS.md"] = "\n".join(lines) + "\n"
 
     # PROVENANCE.md
@@ -410,6 +490,10 @@ def build_export(project: Project, slug: str, out: Path, include: list[str] = ()
                 f"{sid} ({getattr(studies.get(sid), 'verdict', None) or 'no verdict'})"
                 for sid in paper.studies) or "none"),
             "", "Regenerate a figure from this folder (POSIX shell):", ""]
+    absolute = next((a for a in paper.figure_command if _absolute(a)), None)
+    if figure_runs and absolute:
+        plan.warnings.append(f"figure_command {absolute} is absolute: the absolute "
+                             "interpreter path will be published in PROVENANCE.md")
     figs = []
     for name in figure_runs:
         fig = paper.figures[name]
@@ -448,7 +532,7 @@ def build_export(project: Project, slug: str, out: Path, include: list[str] = ()
         "paper": slug, "title": paper.title, "source_commit": source_commit,
         "toolkit_version": __version__, "review": review,
         "studies": list(paper.studies), "claims": list(paper.claims),
-        "runs": sorted(needed), "library": library, "missing_outputs": list(plan.missing),
+        "runs": sorted(needed), "run_code": code, "library": library, "missing_outputs": list(plan.missing),
         "files": dict(sorted(files.items())),
     }
     return plan
