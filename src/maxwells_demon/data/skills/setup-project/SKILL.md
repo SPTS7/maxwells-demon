@@ -2,7 +2,7 @@
 name: setup-project
 description: "Use when `.demon/config.yaml` has `setup: pending`."
 ---
-If `.demon/adopt/` exists, follow the `adopt-project` skill instead (`demon adopt guide` prints it).
+If `.demon/adopt/` exists and setup is pending, follow the `adopt-project` skill instead (`demon adopt guide` prints it).
 
 Ask one topic at a time, in this order (a subagent returns unanswered topics under `Ask:` to the PI); wait for each answer, and ask a follow-up only where the answer is too vague to write down.
 

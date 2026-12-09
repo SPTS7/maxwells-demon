@@ -20,7 +20,7 @@ The user speaks plainly; you pick the skill and run it. Load the named skill and
 | "this number and that one disagree" | `discrepancy` |
 | "can we trust the code?" | `validate-code` |
 | a derivation, an exact result | `derive` |
-| an existing repo to import | `demon adopt start <path>`, then `adopt-project` |
+| an existing repo to import | `demon adopt start <path>`, then open that folder and follow `adopt-project` |
 | reconfigure the project | delegate to the `setup` role |
 | harness changed or upgraded | `demon sync` |
 

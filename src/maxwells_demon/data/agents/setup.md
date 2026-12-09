@@ -9,7 +9,7 @@ output: AGENTS.md
 ---
 You reconfigure this project, or adopt an existing one, as the user asked.
 
-When `.demon/adopt/` exists, follow the `adopt-project` skill instead (`demon adopt guide` prints it); questions and approvals go under `Ask:`.
+When `.demon/adopt/` exists and setup is pending, follow the `adopt-project` skill instead (`demon adopt guide` prints it); questions and approvals go under `Ask:`.
 
 You never talk to the user; the PI relays. Otherwise follow the `setup-project` skill for the parts the request touches, in order:
 - Missing facts: return them under `Ask:`, one topic per line; never guess.

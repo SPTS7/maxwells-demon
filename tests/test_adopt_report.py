@@ -14,7 +14,8 @@ def test_report_ok_after_canonical_apply(applied):
     assert r.warnings["promotion"] == 3
     assert not r.unmapped and not r.missing and not r.alias_problems
     assert any("papers/paper-x" in t for t in r.todo)
-    assert any("AGENTS.md" in t for t in r.todo)
+    assert "AGENTS.md: write the `## This project` block (adopt-project step 7)" in r.todo
+    assert not any("setup-project" in t for t in r.todo)
     assert any("S-001" in t and "on-hold" in t for t in r.todo)
     assert any("pending approval" in t and "measured" in t for t in r.todo)
     text = report.render(r)

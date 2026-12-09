@@ -95,7 +95,7 @@ def _todo(project: Project) -> list[str]:
                             f"figures)")
     agents = root / "AGENTS.md"
     if agents.is_file() and _PLACEHOLDER in agents.read_text(encoding="utf-8", errors="replace"):
-        todo.append("AGENTS.md: still the setup placeholder; run the setup-project skill")
+        todo.append("AGENTS.md: write the `## This project` block (adopt-project step 7)")
     records = [r for r in load_records(project) if not r.error]
     reviews = committed_reviews(project)
     pending = Counter(r.model.status for r in records if r.kind == "claim"

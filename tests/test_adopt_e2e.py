@@ -93,6 +93,9 @@ def test_import_end_to_end(adopted):
     assert r.exit_code == 0 and r.output.split()[0] == "C-0002", r.output
     r = demon("status")
     assert r.exit_code == 0, r.output
+    nxt = r.output.split("Next:\n", 1)[1].splitlines()
+    assert nxt[0] == "- write the `## This project` block (adopt-project step 7)", r.output
+    assert "setup-project" not in r.output
     assert _git(root, "log", "--grep=Demon-Lock", "--format=%H").split() == [head]
     assert _git(root, "branch", "--show-current").strip() == "demon-adopt"
     assert _git(root, "rev-parse", "main").strip() == base
@@ -107,10 +110,17 @@ def test_import_end_to_end(adopted):
     agents = root / "AGENTS.md"
     text = agents.read_text(encoding="utf-8")
     start = text.index("## This project")
+    # Step 7, literally: the project block and STATE.md, shown to the user (here: assumed
+    # yes), committed with the setup trailer, then `demon setup done`.
     agents.write_text(text[:start] + PROJECT_BLOCK, encoding="utf-8", newline="\n")
-    _git(root, "add", "AGENTS.md")
-    _git(root, "commit", "-q", "--no-verify", "-m", "docs: describe the project",
-         "--trailer", "Demon-Role: pi")
+    state = root / "STATE.md"
+    st_text = state.read_text(encoding="utf-8")
+    st_text = st_text.replace("## Half-done work\n", "## Half-done work\n\n- S-001 on hold.\n")
+    st_text = st_text.replace("## Next steps\n", "## Next steps\n\n- review C-0001.\n")
+    state.write_text(st_text, encoding="utf-8", newline="\n")
+    _git(root, "add", "AGENTS.md", "STATE.md")
+    _git(root, "commit", "-q", "-m", "setup: describe the imported project",
+         "--trailer", "Demon-Role: setup")
     r = demon("setup", "done")
     assert r.exit_code == 0, r.output
     assert "setup: done" in (root / ".demon" / "config.yaml").read_text(encoding="utf-8")

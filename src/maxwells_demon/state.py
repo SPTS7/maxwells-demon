@@ -7,6 +7,7 @@ from maxwells_demon.checks import run_checks
 from maxwells_demon.checks.claims import (PROMOTED, claim_approved, committed_reviews,
                                           review_qualifies, study_approved)
 from maxwells_demon.checks.records import load_records
+from maxwells_demon.frontmatter import read_yaml
 
 AUTO = ("Snapshot", "Active studies", "Pending approvals", "Open decisions")
 MANUAL = ("Half-done work", "Next steps")
@@ -14,6 +15,21 @@ INACTIVE = ("closed", "dropped", "on-hold")
 LIST_LIMIT = 6
 PATH_LIMIT = 10
 SETUP_STEP = "setup pending → `setup-project` (you run it with the user; never delegate)"
+ADOPT_STEP = "write the `## This project` block (adopt-project step 7)"
+ADOPT_MAPPING_STEP = "import in progress → follow `adopt-project` (`demon adopt guide`)"
+
+
+def _setup_step(project) -> str:
+    """The pending-setup step: an import in progress routes to adopt-project."""
+    from maxwells_demon.adopt import STATE_FILE
+    path = project.root / STATE_FILE
+    if not path.is_file():
+        return SETUP_STEP
+    try:
+        stage = (read_yaml(path) or {}).get("stage")
+    except Exception:  # an unreadable state file still means an import is in progress
+        stage = None
+    return ADOPT_STEP if stage == "applied" else ADOPT_MAPPING_STEP
 
 
 def _cap(items: list[str], limit: int | None) -> list[str]:
@@ -95,7 +111,7 @@ def status_text(project, setup_step: bool = True) -> str:
         lines.append(lit)
     steps = next_steps(project, errors=counts[0])
     if setup_step and project.config.setup == "pending":
-        steps = [SETUP_STEP, *steps][:LIMIT]
+        steps = [_setup_step(project), *steps][:LIMIT]
     lines += ["Next:", *_bullets(steps, "- nothing due")]
     return "\n".join(lines)
 
