@@ -180,7 +180,7 @@ def test_exploratory_run_cannot_back_exact(project):
 # --- promotion / pending-use ------------------------------------------------
 
 def test_promotion_commit_allowed_but_pending(project):
-    _claim(project, "measured")
+    _claim(project, "exact", source={"derivation": "by symmetry"})
     _commit_all(project, "promote C-0001")
     assert _errors(run_checks(project, fast=True)) == []
     full = run_checks(project)
@@ -190,7 +190,7 @@ def test_promotion_commit_allowed_but_pending(project):
 
 
 def test_pending_claim_quoted_is_error(project):
-    _claim(project, "measured")
+    _claim(project, "exact", source={"derivation": "by symmetry"})
     (project.root / "log").mkdir(exist_ok=True)
     (project.root / "log" / "x.md").write_text("0.73 [C-0001]\n", encoding="utf-8")
     _commit_all(project)
@@ -219,7 +219,7 @@ def test_pending_claim_backing_closed_verdict(project):
 
 def test_approved_claim_clean(project):
     _study(project)
-    c = _claim(project, "measured", source={"study": "S-001"})
+    c = _claim(project, "exact", source={"study": "S-001", "derivation": "by symmetry"})
     _commit_all(project, "promote")
     (project.root / "STATE.md").write_text("x = 0.73 [C-0001]\n", encoding="utf-8")
     _commit_all(project)
@@ -452,3 +452,71 @@ def test_decision_id_pattern_unified(project):
                                                     encoding="utf-8")
     assert "D-001" in scan_ids(project)
     assert _rules(run_checks(project, fast=True), "schema") == []
+
+
+# --- backing ----------------------------------------------------------------
+
+def _locked_run(project, code="pass", exploratory=False):
+    from maxwells_demon.runs import RunError
+    sdir = project.root / "studies"
+    if not list(sdir.glob("S-001-*")):
+        _study(project)
+        lock_study(project, "S-001")
+    try:
+        return run_study(project, "S-001", [sys.executable, "-c", code],
+                         exploratory=exploratory, no_cache=True).run_id
+    except RunError:
+        runs = sorted(p.name for p in next(sdir.glob("S-001-*")).joinpath("runs").glob("R-*"))
+        return runs[-1]
+
+
+def _backing(project):
+    return _rules(run_checks(project, fast=True), "backing")
+
+
+def test_backing_measured_needs_run(project):
+    _study(project)
+    _claim(project, "measured", source={"study": "S-001"})
+    f = _backing(project)
+    assert len(f) == 1 and f[0].level == "error" and f[0].path == "claims/C-0001.md"
+
+
+def test_backing_unknown_run(project):
+    _locked_run(project)
+    _claim(project, "measured", source={"study": "S-001", "run": "R-20000101-000000-abcdef"})
+    assert _backing(project)
+
+
+def test_backing_good_confirmatory_run(project):
+    rid = _locked_run(project)
+    _claim(project, "measured", source={"study": "S-001", "run": rid})
+    assert _backing(project) == []
+
+
+def test_backing_run_of_another_study(project):
+    rid = _locked_run(project)
+    new_study(project, "other", "Q-01")
+    _claim(project, "measured", source={"study": "S-002", "run": rid})
+    assert _backing(project)
+
+
+def test_backing_failed_run(project):
+    rid = _locked_run(project, code="raise SystemExit(3)")
+    _claim(project, "measured", source={"study": "S-001", "run": rid})
+    assert _backing(project)
+
+
+def test_backing_exploratory_run(project):
+    rid = _locked_run(project, exploratory=True)
+    _claim(project, "exact", source={"study": "S-001", "run": rid})
+    assert _backing(project)
+
+
+def test_backing_exact_by_derivation(project):
+    _claim(project, "exact", source={"derivation": "notes/proof.md, eq. 3"})
+    assert _backing(project) == []
+    _claim(project, "exact", source={"derivation": "  "})
+    f = _backing(project)
+    assert len(f) == 1 and f[0].path == "claims/C-0002.md"
+    _claim(project, "measured", source={"derivation": "a proof"})
+    assert len(_backing(project)) == 2  # measured needs a run

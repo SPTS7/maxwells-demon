@@ -130,6 +130,48 @@ def exploratory_backing(project) -> list[Finding]:
     return out
 
 
+def _run_problem(runs: dict, sid, run) -> str | None:
+    """Why `run` cannot back a claim from study `sid`, or None if it can."""
+    if not run:
+        return "no source.run given"
+    if not sid:
+        return "source.run given without source.study"
+    m = runs.get((sid, run))
+    if m is None:
+        return f"source.run {run} is not a run of {sid}"
+    if m.exit_code != 0:
+        return f"source.run {run} failed (exit code {m.exit_code})"
+    if m.mode != "confirmatory":
+        return f"source.run {run} is {m.mode}, not confirmatory"
+    return None
+
+
+@register("backing")
+def backing(project) -> list[Finding]:
+    """measured needs a successful confirmatory run of its study; exact needs one or a
+    non-empty source.derivation (spec 5.3, 9)."""
+    out = []
+    runs = {(r.study_id, r.model.run_id): r.model for r in load_runs(project) if not r.error}
+    for r in load_records(project):
+        if r.kind != "claim" or r.error or r.model.status not in BACKED:
+            continue
+        src = r.model.source
+        problem = _run_problem(runs, src.get("study"), src.get("run"))
+        if problem is None:
+            continue
+        derivation = src.get("derivation")
+        if r.model.status == "exact":
+            if isinstance(derivation, str) and derivation.strip():
+                continue
+            msg = (f"exact claim {r.model.id} needs a successful confirmatory source.run "
+                   f"or a source.derivation: {problem}")
+        else:
+            msg = (f"measured claim {r.model.id} needs a successful confirmatory "
+                   f"source.run of source.study: {problem}")
+        out.append(Finding("error", "backing", r.rel, msg))
+    return out
+
+
 @register("promotion", fast=False)
 def promotion(project) -> list[Finding]:
     out = []
