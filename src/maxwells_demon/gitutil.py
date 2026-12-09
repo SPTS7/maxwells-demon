@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import subprocess
-from fnmatch import fnmatch
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 
@@ -118,7 +118,7 @@ def tracked_tree(root: Path, exclude: list[str]) -> list[tuple[str, str]]:
             continue
         meta, path = rec.split("\t", 1)
         sha = meta.split()[1]
-        if any(fnmatch(path, p) for p in patterns):
+        if any(fnmatchcase(path, p) for p in patterns):
             continue
         entries.append((path, sha))
     entries.sort()

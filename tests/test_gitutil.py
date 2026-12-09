@@ -103,3 +103,14 @@ def test_git_error_and_user_name(project):
     with pytest.raises(GitError):
         gitutil.git(project.root, "nonsense-cmd")
     assert gitutil.user_name(project.root) == "Test"
+
+
+def test_tracked_tree_matching_is_case_sensitive_everywhere(project, monkeypatch):
+    import os
+    root = project.root
+    f = _write(root, "log/x.md")
+    gitutil.commit(root, [f], "f", {})
+    # Simulate a case-folding OS (Windows): fnmatch would normalise case.
+    monkeypatch.setattr(os.path, "normcase", lambda s: s.lower())
+    paths = [p for p, _ in gitutil.tracked_tree(root, ["LOG/*"])]
+    assert "log/x.md" in paths

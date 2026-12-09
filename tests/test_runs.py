@@ -1,0 +1,157 @@
+import sys
+
+import pytest
+from typer.testing import CliRunner
+
+from maxwells_demon import cache, gitutil
+from maxwells_demon.cli import app
+from maxwells_demon.frontmatter import read_yaml
+from maxwells_demon.lock import lock_study
+from maxwells_demon.new import PREREG_HEADINGS, new_study
+from maxwells_demon.runs import RunError, run_study
+
+SCRIPT = (
+    "import os, pathlib\n"
+    "pathlib.Path(os.environ['COUNTER']).open('a').write('x')\n"
+    "d = pathlib.Path(os.environ['DEMON_RUN_DIR'])\n"
+    "d.joinpath('out.txt').write_text(pathlib.Path(os.environ['DEMON_PARAMS']).read_text())\n"
+)
+CMD = [sys.executable, "-c", SCRIPT]
+
+
+@pytest.fixture
+def counter(tmp_path, monkeypatch):
+    c = tmp_path / "counter.txt"
+    monkeypatch.setenv("COUNTER", str(c))
+    return c
+
+
+def _count(c):
+    return len(c.read_text()) if c.exists() else 0
+
+
+@pytest.fixture
+def study(project):
+    sdir = new_study(project, "demo", "Q-01")
+    body = "\n".join(f"## {h}\n\ncontent for {h}\n" for h in PREREG_HEADINGS)
+    (sdir / "prereg.md").write_text(body, encoding="utf-8", newline="\n")
+    gitutil.commit(project.root, [sdir], "fill prereg", {})
+    return sdir
+
+
+@pytest.fixture
+def locked(project, study):
+    lock_study(project, "S-001")
+    return study
+
+
+def test_confirmatory_requires_lock(project, study, counter):
+    with pytest.raises(RunError, match="lock"):
+        run_study(project, "S-001", CMD)
+    assert _count(counter) == 0
+
+
+def test_confirmatory_requires_clean_tree(project, locked, counter):
+    (project.root / "stray.txt").write_text("x")
+    with pytest.raises(RunError, match="clean"):
+        run_study(project, "S-001", CMD)
+    assert _count(counter) == 0
+
+
+def test_prereg_edit_after_lock_blocks(project, locked, counter):
+    with (locked / "prereg.md").open("a", encoding="utf-8") as f:
+        f.write(" ")
+    gitutil.commit(project.root, [locked / "prereg.md"], "edit", {})
+    with pytest.raises(RunError, match="amendment"):
+        run_study(project, "S-001", CMD)
+    assert _count(counter) == 0
+
+
+def test_run_writes_metadata_and_trailer(project, locked, counter):
+    meta = run_study(project, "S-001", CMD)
+    found = gitutil.commits_with_trailer(project.root, "Demon-Run", meta.run_id)
+    assert len(found) == 1
+    assert meta.seed == 0 and meta.params["seed"] == 0
+    assert meta.mode == "confirmatory" and meta.exit_code == 0 and not meta.dirty
+    assert meta.lock_hash == read_yaml(locked / "study.yaml")["lock_hash"]
+    assert set(meta.outputs) == {"out.txt"}
+    rdir = locked / "runs" / meta.run_id
+    assert (rdir / "metadata.json").is_file()
+    assert (rdir / "outputs" / "out.txt").is_file()
+    assert meta.commit != found[0]
+    assert read_yaml(locked / "study.yaml")["status"] == "running"
+    assert gitutil.is_clean(project.root)
+    changed = gitutil.git(project.root, "show", "--name-only", "--format=", found[0])
+    assert "study.yaml" in changed  # status bump rides in the single run commit
+
+
+def test_second_identical_run_is_cache_hit(project, locked, counter, capsys):
+    first = run_study(project, "S-001", CMD)
+    second = run_study(project, "S-001", CMD)
+    assert _count(counter) == 1
+    assert second.cache_hit_of == first.run_id
+    assert second.run_id != first.run_id
+    assert second.outputs == first.outputs
+    assert (locked / "runs" / second.run_id / "outputs" / "out.txt").is_file()
+    assert "cache hit: reusing " + first.run_id in capsys.readouterr().out
+    third = run_study(project, "S-001", CMD, no_cache=True)
+    assert _count(counter) == 2 and third.cache_hit_of is None
+
+
+def test_exploratory_cache_does_not_satisfy_confirmatory(project, study, counter):
+    ex = run_study(project, "S-001", CMD, exploratory=True)
+    assert ex.mode == "exploratory" and ex.lock_hash is None
+    lock_study(project, "S-001")
+    conf = run_study(project, "S-001", CMD)
+    assert _count(counter) == 2
+    assert conf.cache_hit_of is None and conf.mode == "confirmatory"
+    assert conf.cache_key != ex.cache_key
+
+
+def test_confirmatory_ignores_record_with_foreign_provenance(project, locked, counter):
+    first = run_study(project, "S-001", CMD)
+    forged = first.model_copy(update={"run_id": "R-forged", "lock_hash": None,
+                                      "mode": "exploratory"})
+    cache.record(project, forged)
+    second = run_study(project, "S-001", CMD)
+    assert _count(counter) == 2 and second.cache_hit_of is None
+
+
+def test_exploratory_allows_dirty(project, study, counter):
+    (project.root / "stray.txt").write_text("x")
+    meta = run_study(project, "S-001", CMD, exploratory=True)
+    assert meta.dirty is True
+    assert (project.root / "stray.txt").exists()
+
+
+def test_large_output_stays_in_store(project, locked, counter):
+    project.config.large_file_bytes = 10
+    big = [sys.executable, "-c",
+           "import os,pathlib;pathlib.Path(os.environ['DEMON_RUN_DIR'],'big.bin')"
+           ".write_bytes(b'x'*100)"]
+    meta = run_study(project, "S-001", big)
+    assert meta.stored_only == ["big.bin"] and "big.bin" in meta.outputs
+    assert not (locked / "runs" / meta.run_id / "outputs" / "big.bin").exists()
+    assert (project.store_dir / meta.cache_key / "big.bin").is_file()
+    hit = run_study(project, "S-001", big)
+    assert hit.cache_hit_of == meta.run_id and hit.stored_only == ["big.bin"]
+
+
+def test_failed_run_not_cached(project, locked, counter):
+    bad = [sys.executable, "-c", "import sys; sys.exit(3)"]
+    with pytest.raises(RunError):
+        run_study(project, "S-001", bad)
+    runs = [p for p in (locked / "runs").iterdir() if p.name.startswith("R-")]
+    assert len(runs) == 1
+    assert gitutil.commits_with_trailer(project.root, "Demon-Run", runs[0].name)
+    assert '"exit_code": 3' in (runs[0] / "metadata.json").read_text()
+    again = run_study(project, "S-001", CMD)
+    assert again.cache_hit_of is None
+
+
+def test_cli(project, locked, counter, monkeypatch):
+    monkeypatch.chdir(project.root)
+    r = CliRunner().invoke(app, ["run", "S-001", "--", *CMD])
+    assert r.exit_code == 0, r.output
+    r = CliRunner().invoke(app, ["run", "S-009", "--", *CMD])
+    assert r.exit_code == 1 and "error:" in r.output
