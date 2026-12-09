@@ -8,7 +8,8 @@
 # maxwells-demon
 
 A toolkit (`demon`) that enforces the scientific method in physics research: predictions are
-locked before results, every number in a paper traces to an approved claim, and a human signs off.
+locked before results, every tagged number in a paper is checked against its claim, and a human
+signs off.
 
 ## Install
 
@@ -47,6 +48,13 @@ uv tool install .    # or: pip install .
 | `demon index` | Regenerate `claims/INDEX.md` |
 | `demon status` | Active studies, pending approvals, open decisions |
 | `demon save` | Rewrite `STATE.md`, append to the monthly log |
+
+## Notes
+
+- The run cache keys git-tracked files only: when a run reads git-ignored data, use `--no-cache`.
+  Run outputs are kept by content hash in `.demon/store/objects/`; large ones are not committed.
+- Provenance lives in commit trailers (`Demon-Lock`, `Demon-Run`, `Demon-Approved`): merge
+  branches with merge commits (no squash or rebase merges) and use full-depth clones in CI.
 
 ## Logo
 
