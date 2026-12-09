@@ -2,7 +2,7 @@ from pathlib import Path
 
 import typer
 
-from maxwells_demon.index import write_claims_index
+from maxwells_demon.index import write_archive_index, write_claims_index
 from maxwells_demon.project import Project
 from maxwells_demon.registry import write_registry
 from maxwells_demon.state import save_state, status_text
@@ -11,9 +11,10 @@ from maxwells_demon.state import save_state, status_text
 def register(app: typer.Typer) -> None:
     @app.command("index")
     def index() -> None:
-        """Regenerate claims/INDEX.md and library/REGISTRY.md."""
+        """Regenerate claims/INDEX.md, library/REGISTRY.md and archive/INDEX.md."""
         proj = Project.find(Path.cwd())
-        for path in (write_claims_index(proj), write_registry(proj)):
+        for path in (write_claims_index(proj), write_registry(proj),
+                     write_archive_index(proj)):
             typer.echo(f"wrote {path.name}")
 
     @app.command("status")
