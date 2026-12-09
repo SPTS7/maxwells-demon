@@ -24,7 +24,10 @@ def test_reviewer_edits_only_reviews():
 
 
 @pytest.mark.parametrize("role,needles", [
-    ("researcher", ["demon run", "library/REGISTRY.md"]),
+    ("researcher", ["demon run", "library/REGISTRY.md", "literature/summaries/INDEX.md"]),
+    ("librarian", ["demon refs show", "demon refs", "find-papers", "summarize-paper",
+                   "literature-review", "cite-check", "literature/WANTED.md",
+                   "literature/summaries/INDEX.md", "checks.citation"]),
     ("reviewer", ["demon new review", "FATAL"]),
     ("writer", ["[C-nnnn]"]),
     ("clerk", ["demon save"]),
@@ -54,3 +57,16 @@ def test_roles_that_run_demon_have_shell():
     for name, a in AGENTS.items():
         if "demon " in a.body:
             assert "shell" in a.capabilities, name
+
+
+def test_librarian_never_downloads():
+    body = AGENTS["librarian"].body
+    for sentence in re.split(r"(?<=[.;!?])\s+|\n", body):
+        if "download" in sentence.lower():
+            assert "never" in sentence.lower(), sentence
+
+
+def test_claim_skill_mentions_source_ref():
+    from maxwells_demon.resources import load_skills
+    body = load_skills()["claim"].body
+    assert "source: {ref:" in body and "cite-check" in body

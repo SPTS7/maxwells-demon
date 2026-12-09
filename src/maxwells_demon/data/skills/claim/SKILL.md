@@ -3,7 +3,7 @@ name: claim
 description: Use when recording a result or changing what is known.
 ---
 1. `demon new claim "<statement>"`.
-2. Fill `values` with the preregistered uncertainty (e.g. `ci95: [lo, hi]` or `<name>_err`), `units`, and `source`: `study` and `run` (`derivation` for `exact`; `doi` or a reference for `literature`).
+2. Fill `values` with the preregistered uncertainty (e.g. `ci95: [lo, hi]` or `<name>_err`), `units`, and `source`: `study` and `run` (`derivation` for `exact`; `source: {ref: <key>}` (or `doi`) for `literature`, then `cite-check`).
 3. Set `status` to one of `exact measured literature open refuted`. `checks` is a separate map of key to `verified unverified blocked inferred`; never mix the two.
 4. `demon index`; commit with `--trailer "Demon-Role: <your role>"`.
 5. For `measured`, `exact` or `refuted`: get an L1 review (`review` skill; a subagent returns to the PI there), then give the user `demon approve C-nnnn`.

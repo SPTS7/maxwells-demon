@@ -10,4 +10,5 @@ Method: `demon new study` -> fill prereg -> `demon lock` -> `demon run` -> analy
 - Do not read `log/`, `archive/`, run outputs or full texts unless a task needs them.
 - Commit with a `Demon-Role: pi` trailer (subagents use their role).
 - Before stopping run `demon check --fast` and `demon save`.
-- Never hand-edit `.claude/agents`, `.claude/skills`, `INDEX.md` or `REGISTRY.md`; use `demon sync` / `demon index`.
+- Sources: `literature/summaries/INDEX.md` -> summary -> full text only for what it lacks; cite as `[@<key>]`; new sources through `find-papers`. Never download papers; the user works through `literature/WANTED.md` and runs `demon refs`.
+- Never hand-edit `.claude/agents`, `.claude/skills`, `INDEX.md`, `REGISTRY.md` or `literature/` generated files; use `demon sync` / `demon index` / `demon refs`.
