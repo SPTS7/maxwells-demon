@@ -9,7 +9,7 @@ description: Use when a study is about to make its first confirmatory run.
    - Falsification criterion: the result that would count against the hypothesis.
    - Analysis plan: estimator, uncertainty method, resampling unit (seed, run, sample), burn-in and cuts; confirmatory seeds and data disjoint from exploratory ones.
    - Stopping rules: a fixed N whose expected precision resolves the tolerance; never "until it agrees".
-   Take N and burn-in from an exploratory pilot, recorded in `study.md`: variance per resampling unit, burn-in, τ_int, wall time per run. For a half-width δ well below the tolerance, N ≈ (2 σ_unit / δ)² units at 95 %; samples from one chain count as N_eff = N / (2 τ_int), not N. Each prediction states its basis: a derivation, a claim, `[@<key>]` or the pilot.
+   Take N and burn-in from an exploratory pilot, recorded in `study.md`: variance per resampling unit, burn-in, τ_int, wall time per run. For a half-width δ ≤ tol/2, including syst, N ≈ (2 σ_unit / δ)² units at 95 %; samples from one chain count as N_eff = N / (2 τ_int), not N. Each prediction states its basis: a derivation, a claim, `[@<key>]` or the pilot.
 2. Commit, then get an L1 review (`review` skill; a subagent returns to the PI there); fix every FATAL and MAJOR finding.
 3. `demon lock <sid>`; it names any empty section.
 

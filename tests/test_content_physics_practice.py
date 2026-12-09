@@ -118,7 +118,8 @@ def test_validate_code_regression_test_in_tests():
 
 def test_discrepancy_order():
     body = SKILLS["discrepancy"].body
-    order = ["Reproduce", "Units", "known answer", "Convergence", "z =", "regime", "physics"]
+    order = ["z =", "Reproduce", "Units", "known answer", "Convergence", "Error bars", "regime",
+             "physics"]
     pos = [body.index(w) for w in order]
     assert pos == sorted(pos)
 
