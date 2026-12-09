@@ -51,6 +51,11 @@ def literature(project) -> list[Finding]:
             bad(f"key {rec.model.key} differs from the file name ({key})")
         if key not in refs:
             bad(f"no entry for {key} in {REFS}")
+        else:
+            for kind in ("doi", "arxiv"):
+                mine, theirs = getattr(rec.model.ids, kind), getattr(refs[key].ids, kind)
+                if mine is not None and mine != theirs:
+                    bad(f"ids.{kind} {mine} differs from {REFS} ({theirs or 'none'})")
         missing = missing_sections(rec)
         if missing:
             bad(f"{rec.model.read} summary needs text under: {', '.join(missing)}")

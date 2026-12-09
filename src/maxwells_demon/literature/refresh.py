@@ -63,6 +63,7 @@ def _write_if_changed(path: Path, text: str) -> bool:
 
 def refresh(project: Project, extract: Callable[[Path], str] | None = None) -> RefsReport:
     refs = load_refs(project)  # a RefsError stops everything before any rename or write
+    pdf_dir(project).mkdir(parents=True, exist_ok=True)  # where the user drops PDFs
     got = pdfs.intake(project, refs, extract)  # None -> pdfs.first_pages, looked up now
     reads = _full_text(project)
     report = RefsReport(renamed=got.renamed, unmatched=got.unmatched)

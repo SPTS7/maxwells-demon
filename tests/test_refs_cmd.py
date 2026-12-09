@@ -410,3 +410,12 @@ def test_commit_refused_while_a_summary_is_uncommitted(project, monkeypatch, tmp
     subprocess.run(["git", "clone", "-q", str(project.root), str(clone)], check=True)
     errors = [f for f in run_checks(Project.find(clone), fast=True) if f.level == "error"]
     assert not errors, errors
+
+
+
+def test_refs_creates_the_drop_folder(project, monkeypatch):
+    folder = project.root / "literature" / "refs"
+    shutil.rmtree(folder, ignore_errors=True)
+    r = _cli(project, monkeypatch)
+    assert r.exit_code == 0, r.output + r.stderr
+    assert folder.is_dir()
