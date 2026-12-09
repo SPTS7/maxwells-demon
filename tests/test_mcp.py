@@ -234,3 +234,62 @@ def test_agent_capability_without_server_warns_unless_web(project, shipped):
     assert len(w) == 1 and "agent scout needs a literature-search server" in w[0].message
     _agent(project, "scout", "[read, web, literature-search]")
     assert _warns(project) == []
+
+
+def test_cli_add_refuses_uncommitted_mcp_yaml(project, monkeypatch):
+    monkeypatch.chdir(project.root)
+    assert CliRunner().invoke(app, ["mcp", "add", "arxiv"]).exit_code == 0
+    path = project.root / ".demon" / "mcp.yaml"
+    path.write_text(path.read_text(encoding="utf-8") + "# my note\n", encoding="utf-8")
+    head = gitutil.head(project.root)
+    r = CliRunner().invoke(app, ["mcp", "add", "x", "--command", "uvx x",
+                                 "--capability", "literature-search"])
+    assert r.exit_code == 1
+    assert "commit or discard your edits to .demon/mcp.yaml first" in r.output
+    assert "# my note" in path.read_text(encoding="utf-8")
+    assert gitutil.head(project.root) == head
+
+
+def test_cli_add_refuses_untracked_mcp_yaml(project, monkeypatch):
+    monkeypatch.chdir(project.root)
+    mcp.add_server(project, _srv())  # written by hand, never committed
+    r = CliRunner().invoke(app, ["mcp", "add", "arxiv"])
+    assert r.exit_code == 1
+    assert "commit or discard your edits to .demon/mcp.yaml first" in r.output
+
+
+def test_cli_add_after_crash_continues(project, monkeypatch):
+    """A previous add that died before its commit left mcp.yaml as demon wrote it."""
+    from maxwells_demon import sync
+    monkeypatch.chdir(project.root)
+    real = sync.gitutil.commit
+
+    def boom(*a, **k):
+        raise gitutil.GitError("simulated crash")
+
+    monkeypatch.setattr(sync.gitutil, "commit", boom)
+    assert CliRunner().invoke(app, ["mcp", "add", "arxiv"]).exit_code == 1
+    monkeypatch.setattr(sync.gitutil, "commit", real)
+    r = CliRunner().invoke(app, ["mcp", "add", "x", "--command", "uvx x",
+                                 "--capability", "literature-search"])
+    assert r.exit_code == 0, r.output
+    assert gitutil.is_clean(project.root)
+    assert [s.name for s in load_mcp(project).servers] == ["arxiv", "x"]
+
+
+def test_duplicate_server_names_rejected(project):
+    (project.root / ".demon").mkdir(exist_ok=True)
+    srv = "  - name: lit\n    command: [uvx, x]\n    capabilities: {literature-search: []}\n"
+    (project.root / ".demon" / "mcp.yaml").write_text("servers:\n" + srv + srv,
+                                                     encoding="utf-8")
+    with pytest.raises(ValueError, match=r"\.demon/mcp\.yaml.*'lit'"):
+        load_mcp(project)
+
+
+def test_cli_list_reports_bad_mcp_yaml(project, monkeypatch):
+    monkeypatch.chdir(project.root)
+    srv = "  - name: lit\n    command: [uvx, x]\n    capabilities: {literature-search: []}\n"
+    (project.root / ".demon" / "mcp.yaml").write_text("servers:\n" + srv + srv,
+                                                     encoding="utf-8")
+    r = CliRunner().invoke(app, ["mcp", "list"])
+    assert r.exit_code == 1 and "lit" in r.output and "Traceback" not in r.output

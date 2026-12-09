@@ -609,3 +609,63 @@ def test_git_hook_reinstalled_and_chained(proj):
     run_sync(proj)
     assert (hooks / "pre-commit.local").read_text() == "#!/bin/sh\necho foreign\n"
     assert HOOK_MARKER in (hooks / "pre-commit").read_text()
+
+
+def _fail_commit_once(p, monkeypatch):
+    """Run a sync whose commit fails, as if the process died after writing."""
+    from maxwells_demon.gitutil import GitError
+    real = sync.gitutil.commit
+
+    def boom(*a, **k):
+        raise GitError("simulated crash before commit")
+
+    monkeypatch.setattr(sync.gitutil, "commit", boom)
+    with pytest.raises(GitError):
+        run_sync(p)
+    monkeypatch.setattr(sync.gitutil, "commit", real)
+
+
+def test_journal_records_path_and_hash(proj, monkeypatch):
+    add_extra_skill(proj)
+    _fail_commit_once(proj, monkeypatch)
+    lines = _journal(proj).read_text(encoding="utf-8").splitlines()
+    entries = dict(ln.split("\t") for ln in lines)
+    rel = ".claude/skills/extra/SKILL.md"
+    assert entries[rel] == hashlib.sha256((proj.root / rel).read_bytes()).hexdigest()
+    assert entries["AGENTS.md"] == hashlib.sha256(
+        (proj.root / "AGENTS.md").read_bytes()).hexdigest()
+
+
+def test_journal_records_tombstone_for_deletion(proj, monkeypatch):
+    add_extra_skill(proj)
+    run_sync(proj)
+    shutil.rmtree(proj.root / ".demon/skills/extra")
+    commit_all(proj)
+    _fail_commit_once(proj, monkeypatch)
+    entries = dict(ln.split("\t") for ln in
+                   _journal(proj).read_text(encoding="utf-8").splitlines())
+    assert entries[".claude/skills/extra/SKILL.md"] == "-"
+    assert run_sync(proj) is not None  # still absent: the deletion is committed
+    assert git(proj, "status", "--porcelain") == ""
+
+
+def test_crash_then_user_edit_of_leftover_refuses(proj, monkeypatch):
+    add_extra_skill(proj)
+    _fail_commit_once(proj, monkeypatch)
+    with (proj.root / "AGENTS.md").open("a", encoding="utf-8") as f:
+        f.write("user WIP\n")
+    before = head(proj)
+    r = cli(proj, monkeypatch)
+    assert r.exit_code == 1, r.output
+    assert "uncommitted changes in files sync would rewrite: AGENTS.md" in r.output
+    assert head(proj) == before
+    assert "user WIP" in read(proj, "AGENTS.md")
+
+
+def test_leftover_still_matching_is_committed(proj, monkeypatch):
+    add_extra_skill(proj)
+    _fail_commit_once(proj, monkeypatch)
+    assert run_sync(proj) is not None
+    files = set(git(proj, "show", "--name-only", "--format=", "HEAD").split())
+    assert "AGENTS.md" in files and ".claude/skills/extra/SKILL.md" in files
+    assert git(proj, "status", "--porcelain") == ""

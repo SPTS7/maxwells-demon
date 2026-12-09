@@ -80,25 +80,42 @@ def register(app: typer.Typer) -> None:
             _fail("--env is for a custom server (--command or --url with --capability); "
                   "a preset declares its own env vars")
         proj = Project.find(Path.cwd())
-        # Listed before the write, so a sync that fails afterwards still commits the
-        # declaration on the next `demon sync`.
+        # Hand edits would be lost (the file is rewritten from the model) and then swept
+        # into the sync commit, so they must be committed or discarded first. A file left
+        # by an earlier add that died before its commit is demon's own: carry on.
         try:
-            journaled = sync.journal_add(proj, [sync.MCP_YAML])
-        except OSError as e:
-            _fail(f"cannot record the pending sync ({e}); nothing was changed")
+            edited = sync.uncommitted(proj, [sync.MCP_YAML])
+            journal = sync.journal_read(proj)
+        except GitError as e:
+            _fail(str(e))
+        if edited and not (sync.MCP_YAML in journal
+                           and sync.disk_hash(proj, sync.MCP_YAML) == journal[sync.MCP_YAML]):
+            _fail(f"commit or discard your edits to {sync.MCP_YAML} first "
+                  "(demon mcp add rewrites it and does not keep comments)")
+        before: dict[str, str] | None = None
+
+        def record(text: str) -> None:
+            # Listed (with the hash of what is written) before the write, so a sync that
+            # fails afterwards still commits the declaration on the next `demon sync`.
+            nonlocal before
+            before = sync.journal_add(proj, {sync.MCP_YAML: sync.sha256_text(text)})
+
         try:
             if preset:
-                server = mcp.add_preset(proj, name)
+                server = mcp.add_preset(proj, name, record)
             else:
                 server = McpServer(
                     name=name,
                     command=split_command(command) if command is not None else None,
                     url=url, env=env,
                     capabilities=dict(mcp.parse_capability(c) for c in capability))
-                mcp.add_server(proj, server)
+                mcp.add_server(proj, server, record)
         except (mcp.McpError, ValidationError, ValueError) as e:
-            sync.journal_discard(proj, journaled)  # nothing was written
-            _fail(" ".join(str(e).split()))
+            _fail(" ".join(str(e).split()))  # raised before anything was recorded or written
+        except OSError as e:
+            if before is not None:
+                sync.journal_restore(proj, before)
+            _fail(f"cannot write {sync.MCP_YAML} ({e}); nothing was changed")
         typer.echo(f"added {server.name}")
         for var in server.env:
             value = f"={ENV_HINTS[var]}" if var in ENV_HINTS else ""
@@ -110,7 +127,10 @@ def register(app: typer.Typer) -> None:
     def list_() -> None:
         """List declared servers and available presets."""
         proj = Project.find(Path.cwd())
-        declared = load_mcp(proj).servers
+        try:
+            declared = load_mcp(proj).servers
+        except ValueError as e:
+            _fail(" ".join(str(e).split()))
         for s in declared:
             typer.echo(f"declared {s.name}: {_caps(s)}")
         names = {s.name for s in declared}
