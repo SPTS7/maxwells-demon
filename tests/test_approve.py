@@ -283,8 +283,10 @@ def test_summary_capped_at_80_lines(project):
     code = ("import os, pathlib; d = pathlib.Path(os.environ['DEMON_RUN_DIR']); "
             "[(d / f'o{i:02}.txt').write_text(f'value {i}\\n') for i in range(60)]")
     _run(project, "S-001", code)
+    _pass_review(project, "S-001")
     s = approval_summary(project, "S-001")
     lines = s.splitlines()
+    assert any("RV-001" in ln for ln in lines)  # reviews are never cut by the cap
     assert "prediction line 0" in s and "prediction line 14" in s
     assert "prediction line 15" not in s
     rel = (sdir / "prereg.md").relative_to(project.root).as_posix()
@@ -305,3 +307,14 @@ def test_claim_summary_shows_source_study_prediction(project):
     _commit_all(project)
     s = approval_summary(project, "C-0001")
     assert "CLAIMPRED-6170" in s and "CLAIMOUT-2290" in s
+
+
+def test_claim_bad_source_study_ignored(project):
+    (project.root / "studies" / "S-1x-evil").mkdir(parents=True)
+    c = new_claim(project, "x")
+    m, body = read_md(c)
+    m["source"] = {"study": "S-1*"}
+    write_md(c, m, body)
+    _commit_all(project)
+    s = approval_summary(project, "C-0001")
+    assert "Predictions" not in s

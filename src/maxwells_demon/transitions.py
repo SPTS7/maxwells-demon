@@ -44,13 +44,12 @@ def _verdict_md_problem(project: Project, sid: str, sdir) -> str | None:
     return None
 
 
-def _preflight(project: Project) -> None:
-    # The transition commit skips the pre-commit hook, so run its checks here instead.
+def _check_errors(project: Project) -> list[str]:
+    # The transition commit skips the pre-commit hook, so run its checks here instead,
+    # on the tree as it will be committed (study.yaml already written).
     from maxwells_demon.checks import run_checks
-    errors = [f for f in run_checks(project, fast=True) if f.level == "error"]
-    if errors:
-        raise TransitionError("`demon check --fast` fails; fix these first:\n" + "\n".join(
-            f"{f.level.upper()} {f.rule} {f.path}: {f.message}" for f in errors))
+    return [f"{f.level.upper()} {f.rule} {f.path}: {f.message}"
+            for f in run_checks(project, fast=True) if f.level == "error"]
 
 
 def _plan(project: Project, sid: str, sdir, meta: StudyMeta, to: str,
@@ -123,11 +122,19 @@ def advance(project: Project, study_id: str, to: Target, verdict: str | None = N
     except Exception as e:
         raise TransitionError(f"malformed {rel}: {' '.join(str(e).split())}") from e
     changes = _plan(project, study_id, sdir, meta, to, verdict)
-    _preflight(project)
     original = yaml_path.read_bytes()
     data = read_yaml(yaml_path)
     data.update(changes)
     write_yaml(yaml_path, data)
+    try:
+        errors = _check_errors(project)
+    except BaseException:
+        yaml_path.write_bytes(original)
+        raise
+    if errors:
+        yaml_path.write_bytes(original)
+        raise TransitionError("`demon check --fast` fails; fix these first, nothing "
+                              "changed:\n" + "\n".join(errors))
     try:
         # Preflighted above and only demon's own file: skip the hook.
         return gitutil.commit(project.root, [yaml_path], f"study: {study_id} {to}",

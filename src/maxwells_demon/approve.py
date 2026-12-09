@@ -2,19 +2,24 @@
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
 from maxwells_demon import cache, gitutil
 from maxwells_demon.checks.claims import (committed_review_records, review_qualifies,
                                           target_path, verdict_problems)
+from maxwells_demon.checks.prereg import lock_provenance, prereg_integrity
 from maxwells_demon.checks.records import RunRecord, load_runs
 from maxwells_demon.frontmatter import read_md, read_yaml
+from maxwells_demon.lock import lock_commit
 from maxwells_demon.model.claim import Claim
 from maxwells_demon.model.review import Review
 from maxwells_demon.model.study import StudyMeta
 from maxwells_demon.project import Project
+from maxwells_demon.transitions import _verdict_md_problem
 
+_STUDY_ID = re.compile(r"^S-\d+$")
 MAX_LINES = 80
 SECTION_LINES = 15
 AMENDMENT_LINES = 5
@@ -88,13 +93,29 @@ def _read_text(path: Path) -> str | None:
         return None
 
 
-def _prereg_lines(project: Project, sdir: Path) -> list[str]:
-    """The locked prediction and falsification criterion, as the person must see them."""
+def _decode(data: bytes | None) -> str | None:
+    if data is None:
+        return None
+    try:
+        return data.decode("utf-8").replace("\r\n", "\n")
+    except UnicodeDecodeError:
+        return None
+
+
+def _prereg_lines(project: Project, sdir: Path, sid: str) -> list[str]:
+    """The prediction and falsification criterion as locked by the Demon-Lock commit
+    (never the working copy, which may have been edited since)."""
     prereg = sdir / "prereg.md"
     where = _rel(project, prereg)
-    text = _read_text(prereg)
+    lock = lock_commit(project, sid)
+    if lock is not None:
+        text = _decode(gitutil.show_bytes(project.root, lock, where))
+        source = f"locked in {lock[:12]}"
+    else:
+        text = _read_text(prereg)
+        source = "NOT LOCKED"
     if text is None:
-        return [f"Predictions: {where} is missing or unreadable"]
+        return [f"Predictions: {where} is missing or unreadable ({source})"]
     sections: dict[str, list[str]] = {}
     current: str | None = None
     for line in text.split("\n"):
@@ -106,9 +127,34 @@ def _prereg_lines(project: Project, sdir: Path) -> list[str]:
     out: list[str] = []
     for heading in ("Predictions", "Falsification criterion"):
         body = _trim(sections.get(heading, []))
-        out.append(f"{heading} ({where}):" + ("" if body else " (empty)"))
+        out.append(f"{heading} ({where}, {source}):" + ("" if body else " (empty)"))
         out += _capped(body, SECTION_LINES, where)
     return out
+
+
+def _strip_front(text: str) -> str:
+    if text.startswith("---\n"):
+        end = text.find("\n---\n", 3)
+        if end != -1:
+            return text[end + 5:]
+    return text
+
+
+def _locked_amendment(project: Project, sdir: Path, sid: str, aid: str):
+    """(path, text, source) of an amendment as its Demon-Lock commit stored it."""
+    lock = lock_commit(project, sid, aid)
+    adir = _rel(project, sdir / "amendments")
+    if lock is not None:
+        names = gitutil.git(project.root, "diff-tree", "--no-commit-id", "--name-only",
+                            "-r", "--root", lock).splitlines()
+        for name in names:
+            if name.startswith(f"{adir}/{aid}-") and name.endswith(".md"):
+                return (name, _decode(gitutil.show_bytes(project.root, lock, name)),
+                        f"locked in {lock[:12]}")
+    files = sorted((sdir / "amendments").glob(f"{aid}-*.md"))
+    if not files:
+        return None, None, "NOT LOCKED"
+    return _rel(project, files[0]), _read_text(files[0]), "NOT LOCKED"
 
 
 def _amendment_lines(project: Project, sdir: Path, s: StudyMeta) -> list[str]:
@@ -116,21 +162,15 @@ def _amendment_lines(project: Project, sdir: Path, s: StudyMeta) -> list[str]:
         return ["Amendments: none"]
     out = ["Amendments:"]
     for a in s.amendments:
-        out.append(f"  {a.id} hash={a.hash} results_seen={a.results_seen}")
-        files = sorted((sdir / "amendments").glob(f"{a.id}-*.md"))
-        text = _read_text(files[0]) if files else None
+        where, text, source = _locked_amendment(project, sdir, s.id, a.id)
+        out.append(f"  {a.id} hash={a.hash} results_seen={a.results_seen} ({source})")
         if text is None:
             out.append("    (amendment file missing or unreadable)")
             continue
-        try:
-            _, body = read_md(files[0])
-        except Exception:
-            body = text
-        body_lines = _trim(body.split("\n"))
+        body_lines = _trim(_strip_front(text).split("\n"))
         out += [f"    {ln}" for ln in body_lines[:AMENDMENT_LINES]]
         if len(body_lines) > AMENDMENT_LINES:
-            out.append(f"    … ({len(body_lines) - AMENDMENT_LINES} more lines in "
-                       f"{_rel(project, files[0])})")
+            out.append(f"    … ({len(body_lines) - AMENDMENT_LINES} more lines in {where})")
     return out
 
 
@@ -191,6 +231,32 @@ def _counts(run: RunRecord, lock_hash: str | None) -> bool:
             and run.model.lock_hash is not None and run.model.lock_hash == lock_hash)
 
 
+def _claim_study(c: Claim) -> str | None:
+    sid = c.source.get("study")
+    return sid if isinstance(sid, str) and _STUDY_ID.match(sid) else None
+
+
+def _study_problems(project: Project, sdir: Path, s: StudyMeta,
+                    is_target: bool) -> list[str]:
+    """Why the person would not be seeing the study as locked and committed."""
+    root = project.root
+    paths = [sdir / "prereg.md", sdir / "amendments", sdir / "verdict.md"]
+    dirty = gitutil.git(root, "status", "--porcelain", "--", *[str(p) for p in paths])
+    out = []
+    if dirty:
+        out.append("uncommitted changes to the preregistration, amendments or verdict.md "
+                   "(commit or revert them first):\n" + dirty)
+    if is_target and s.mode != "exploratory":  # a hand edit may have skipped analysed
+        problem = _verdict_md_problem(project, s.id, sdir)
+        if problem:
+            out.append(problem)
+    where = _rel(project, sdir) + "/"
+    for f in [*prereg_integrity(project), *lock_provenance(project)]:
+        if f.level == "error" and (f.path + "/").startswith(where):
+            out.append(f"{f.rule} {f.path}: {f.message}")
+    return out
+
+
 def approval_summary(project: Project, target_id: str) -> str:
     reviews = _review_lines(project, target_id)
     if target_id.startswith("C-"):
@@ -207,19 +273,22 @@ def approval_summary(project: Project, target_id: str) -> str:
             f"Values: {c.values}",
             f"Source: {c.source}",
         ]
-        sid, run_id = c.source.get("study"), c.source.get("run")
-        sdir = _study_dir(project, sid) if isinstance(sid, str) and sid else None
+        sid, run_id = _claim_study(c), c.source.get("run")
+        sdir = _study_dir(project, sid) if sid else None
+        run_lines: list[str] = []
         if sdir is not None:
-            lines += _prereg_lines(project, sdir)
+            lines += _prereg_lines(project, sdir, sid)
             if run_id:
                 run = next((r for r in load_runs(project) if r.study_id == sid
                             and r.run_dir.name == run_id), None)
                 if run is None or run.error:
-                    lines.append(f"Run {run_id}: not found or unreadable")
+                    run_lines.append(f"Run {run_id}: not found or unreadable")
                 else:
-                    lines.append(f"Run {run_id} {run.model.mode} exit {run.model.exit_code}")
-                    lines += _output_lines(project, run)
-        lines += reviews
+                    run_lines.append(f"Run {run_id} {run.model.mode} "
+                                     f"exit {run.model.exit_code}")
+                    run_lines += _output_lines(project, run)
+        # reviews before the (possibly long) outputs, so the cap never hides them
+        lines += reviews + run_lines
         return _cap(lines, _rel(project, sdir) if sdir is not None else _rel(project, path))
     sdir = _study_dir(project, target_id)
     if sdir is None:
@@ -245,16 +314,16 @@ def approval_summary(project: Project, target_id: str) -> str:
         f"Verdict: {s.verdict}",
         f"Prereg: {_rel(project, sdir / 'prereg.md')}",
         f"Lock hash: {s.lock_hash}",
-        *_prereg_lines(project, sdir),
+        *_prereg_lines(project, sdir, s.id),
         *_amendment_lines(project, sdir, s),
         *_verdict_lines(project, sdir),
         "Runs:" + ("" if run_lines else " none"), *run_lines,
+        *reviews,  # before the (possibly long) outputs, so the cap never hides them
     ]
     if counted:
         lines.append("Results (successful confirmatory runs under the current lock):")
         for r in counted:
             lines += _output_lines(project, r)
-    lines += reviews
     return _cap(lines, _rel(project, sdir))
 
 
@@ -296,6 +365,20 @@ def approve(project: Project, target_id: str, *, stdin=sys.stdin, input_fn=input
         problems = verdict_problems(project, study)
         if problems:
             raise ApproveError("cannot approve this verdict: " + "; ".join(problems))
+    if study is not None:
+        sdir = path.parent
+    else:
+        sid = _claim_study(Claim(**read_md(path)[0]))
+        sdir = _study_dir(project, sid) if sid else None
+    if sdir is not None:
+        try:
+            smeta = StudyMeta(**read_yaml(sdir / "study.yaml"))
+        except Exception as e:
+            raise ApproveError(f"malformed study {_rel(project, sdir)}: "
+                               f"{' '.join(str(e).split())}") from e
+        problems = _study_problems(project, sdir, smeta, study is not None)
+        if problems:
+            raise ApproveError("cannot approve: " + "; ".join(problems))
     print(summary)
     if input_fn(f"Type 'yes' to approve {target_id}: ").strip() != "yes":
         raise ApproveError("aborted: approval not given")
