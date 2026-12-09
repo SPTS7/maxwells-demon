@@ -16,6 +16,8 @@ def _figures_path(p: str) -> str:
     """A posix path relative to the paper folder, inside `figures/`, that cannot escape."""
     if "\\" in p:
         raise ValueError(f"{p!r}: use '/' (no backslash)")
+    if any(ord(c) < 32 for c in p):
+        raise ValueError(f"{p!r}: no control characters")
     if p.startswith("/") or re.match(r"^[A-Za-z]:", p):
         raise ValueError(f"{p!r}: must be relative to the paper folder")
     parts = p.split("/")
@@ -28,7 +30,7 @@ def _figures_path(p: str) -> str:
 
 def _each(pattern: re.Pattern, what: str, values: list[str]) -> list[str]:
     for v in values:
-        if not pattern.match(v):
+        if not pattern.fullmatch(v):
             raise ValueError(f"{v!r} is not a {what} (pattern {pattern.pattern})")
     return values
 

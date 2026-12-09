@@ -9,11 +9,13 @@ from pathlib import Path
 
 from maxwells_demon.checks.numbers import TAG
 from maxwells_demon.frontmatter import read_yaml
-from maxwells_demon.literature.citations import _BRACKET, _FENCE, _KEY, _SPAN
+from maxwells_demon.literature.citations import _BRACKET, _KEY, mask_code
 from maxwells_demon.model.paper import PaperMeta
 from maxwells_demon.project import Project
 
-_MD_IMAGE = re.compile(r"!\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+(?:\"[^\"]*\"|'[^']*'))?\s*\)")
+# ![alt](<path with spaces>) or ![alt](path) whose path may hold balanced (...) pairs
+_MD_IMAGE = re.compile(r"!\[[^\]]*\]\(\s*(?:<([^<>\n]*)>|((?:[^()\s]|\([^()\s]*\))+))"
+                       r"(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^()]*\)))?\s*\)")
 _URL = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]+:")  # a scheme; not a drive letter
 
 
@@ -85,7 +87,7 @@ def manuscript_files(rec: PaperRecord) -> list[ManuscriptFile]:
         return []
     out = []
     for p in sorted(mdir.rglob("*")):
-        if p.suffix != ".md" or not p.is_file():
+        if p.suffix.lower() != ".md" or not p.is_file():
             continue
         try:
             text = p.read_bytes().decode("utf-8")
@@ -99,11 +101,6 @@ def _line(text: str, pos: int) -> int:
     return text.count("\n", 0, pos) + 1
 
 
-def _blank(m: re.Match) -> str:
-    """Mask a match with spaces, keeping newlines so offsets and line numbers hold."""
-    return re.sub(r"[^\n]", " ", m.group(0))
-
-
 def tagged_claims(files: list[ManuscriptFile]) -> dict[str, list[tuple[str, int]]]:
     out: dict[str, list[tuple[str, int]]] = {}
     for f in files:
@@ -115,7 +112,7 @@ def tagged_claims(files: list[ManuscriptFile]) -> dict[str, list[tuple[str, int]
 def cite_keys(f: ManuscriptFile) -> list[tuple[str, int]]:
     """Cited keys with line numbers: every `@key` in `[@a; @b, p. 3]`, outside code."""
     out: list[tuple[str, int]] = []
-    text = _SPAN.sub(_blank, _FENCE.sub(_blank, f.text))
+    text = mask_code(f.text)
     for b in _BRACKET.finditer(text):
         for k in _KEY.finditer(b.group(1)):
             out.append((k.group(1), _line(text, b.start(1) + k.start())))
@@ -123,13 +120,15 @@ def cite_keys(f: ManuscriptFile) -> list[tuple[str, int]]:
 
 
 def figure_refs(f: ManuscriptFile) -> list[tuple[str, int]]:
-    """Figure paths as posix paths relative to the paper folder; URLs are ignored."""
+    """Image paths outside code, as posix paths relative to the paper folder, without
+    `#fragment` or `?query`; URLs are ignored."""
     parts = f.rel.split("/")
     here = "/".join(parts[2:-1])  # the manuscript file's folder, relative to the paper
     out = []
-    for m in _MD_IMAGE.finditer(f.text):
-        p = m.group(1).strip()
+    text = mask_code(f.text)
+    for m in _MD_IMAGE.finditer(text):
+        p = re.split(r"[#?]", (m.group(1) or m.group(2) or "").strip(), maxsplit=1)[0]
         if not p or _URL.match(p) or p.startswith("//"):
             continue
-        out.append((posixpath.normpath(posixpath.join(here, p)), _line(f.text, m.start())))
+        out.append((posixpath.normpath(posixpath.join(here, p)), _line(text, m.start())))
     return out

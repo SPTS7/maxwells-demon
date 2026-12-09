@@ -14,6 +14,16 @@ _TEX = re.compile(r"\\[A-Za-z]*cite[A-Za-z]*\*?(?:\[[^\]]*\])*\{([^}]*)\}")
 _GENERATED = {"literature/WANTED.md", "literature/summaries/INDEX.md"}
 
 
+def _blank(m: re.Match) -> str:
+    return re.sub(r"[^\n]", " ", m.group(0))
+
+
+def mask_code(text: str) -> str:
+    """Blank out fenced and inline Markdown code, keeping length and newlines, so offsets
+    and line numbers into the result match the original text."""
+    return _SPAN.sub(_blank, _FENCE.sub(_blank, text))
+
+
 def cited_keys(text: str, tex: bool = False) -> list[str]:
     found: list[str] = []
     if tex:

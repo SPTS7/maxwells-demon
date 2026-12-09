@@ -1,6 +1,7 @@
 import datetime
 import re
 import shutil
+from collections.abc import Sequence
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -72,7 +73,8 @@ def new_study(project: Project, slug: str, question: str) -> Path:
     return d
 
 
-def new_paper(project: Project, slug: str, title: str = "", studies: list[str] = ()) -> Path:
+def new_paper(project: Project, slug: str, title: str = "",
+              studies: Sequence[str] = ()) -> Path:
     _check_slug(slug)
     d = project.root / "papers" / slug
     if d.exists():
