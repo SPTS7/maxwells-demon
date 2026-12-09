@@ -66,3 +66,17 @@ def test_markdown_only():
 @pytest.mark.parametrize("name", NAMES)
 def test_caps(name):
     assert math.ceil(len(SKILLS[name].files["SKILL.md"]) / 4) <= CAPS[name], name
+
+
+def test_writer_returns_missing_sources_as_blockers():
+    body = SKILLS["paper-writing"].body
+    assert "demon refs add" not in body
+    assert "`Blockers:`" in body and "find-papers" in body
+    assert "PI only" in body and "paper-claims" in body
+    assert "`paper-writing` steps 2–8" in AGENTS["writer"].body
+
+
+def test_figure_style_copies_style_file_into_paper():
+    body = SKILLS["figure-style"].body
+    assert 'Path(__file__).with_name("paper.mplstyle")' in body and "png" in body
+    assert not body.lstrip().startswith("#")

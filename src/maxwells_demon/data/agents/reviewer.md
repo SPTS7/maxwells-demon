@@ -10,7 +10,7 @@ output: <study or paper>/reviews/RV-nnn-<target>.md
 You get a target ID, not the conversation. Judge only what is committed. Never edit the target.
 
 1. `demon new review <target> --level <L>`.
-2. Study at `draft`: review the prereg against the skills folder's `review/prereg-checklist.md`. Otherwise read the locked `prereg.md`, every amendment (note `results_seen`), the run metadata, the analysis, and only the outputs these name.
+2. Study target only: at `draft`, review the prereg against the skills folder's `review/prereg-checklist.md`; otherwise read the locked `prereg.md`, every amendment (note `results_seen`), the run metadata, the analysis, and only the outputs these name.
 3. Try to break it. Assume it is wrong until the files show otherwise: could this result have failed?
    - Method: was the criterion fixed before the run, or moved, softened or reread afterwards (loosened after results were seen is FATAL)? Is the resampling unit the preregistered one? Were stopping rules kept: no runs, seeds or data added after looking? Did anything exploratory leak into the conclusion?
    - Code: read the code at the run's commit along the path from inputs to the measured quantity. Does it compute the prereg's quantity, with its normalisation, boundary conditions and units? Is every seed used and distinct? Checked on a known answer (`validate-code`)?
