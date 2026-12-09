@@ -175,7 +175,11 @@ physics = [
 [package.dev-dependencies]
 dev = [
     { name = "hypothesis" },
+    { name = "numpy" },
+    { name = "pint" },
     { name = "pytest" },
+    { name = "scipy" },
+    { name = "sympy" },
 ]
 
 [package.metadata]
@@ -192,7 +196,11 @@ provides-extras = ["physics"]
 [package.metadata.requires-dev]
 dev = [
     { name = "hypothesis", specifier = ">=6" },
+    { name = "numpy" },
+    { name = "pint" },
     { name = "pytest", specifier = ">=8" },
+    { name = "scipy" },
+    { name = "sympy" },
 ]
 
 [[package]]

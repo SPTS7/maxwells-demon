@@ -177,13 +177,14 @@ def load_runs(project: Project) -> list[RunRecord]:
     return out
 
 
-_SKIP_DIRS = {".git", ".venv", ".demon"}
+# .claude/.agents/.github hold generated instructions, not prose that quotes claims.
+_SKIP_DIRS = {".git", ".venv", ".demon", ".claude", ".agents", ".github"}
 _SKIP_TOP = {"claims", "log", "archive"}
 
 
 def markdown_files(project: Project) -> list[Path]:
     """`*.md` files where claims are quoted: everything except claims/, log/, archive/,
-    studies/*/reviews/, .demon/, .venv/ and .git/."""
+    studies/*/reviews/, .demon/, .venv/, .git/ and the generated .claude/, .agents/, .github/."""
     found: list[Path] = []
     for dirpath, dirnames, filenames in os.walk(project.root):
         d = Path(dirpath)

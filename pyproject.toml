@@ -15,7 +15,7 @@ physics = ["sympy", "pint", "scipy"]
 demon = "maxwells_demon.cli:app"
 
 [dependency-groups]
-dev = ["pytest>=8", "hypothesis>=6"]
+dev = ["pytest>=8", "hypothesis>=6", "numpy", "scipy", "sympy", "pint"]
 
 [build-system]
 requires = ["hatchling"]

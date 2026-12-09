@@ -28,3 +28,5 @@ class DemonConfig(BaseModel):
         "studies/*/runs/**", "studies/*/reviews/**", "log/**",
         "archive/**", "literature/**", "**/*.md", "studies/*/study.yaml"])
     large_file_bytes: int = 1_000_000
+    harnesses: list[Literal["claude-code", "generic"]] = Field(
+        default_factory=lambda: ["claude-code"])

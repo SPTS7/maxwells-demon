@@ -1,0 +1,57 @@
+"""Lint over whatever agents and skills ship with the package."""
+import math
+
+import pytest
+
+from maxwells_demon.checks.numbers import TAG
+from maxwells_demon.model.agent import RETURN_CONTRACT
+from maxwells_demon.resources import load_agents, load_skills
+
+AGENTS = load_agents()
+SKILLS = load_skills()
+
+
+def _tokens(text: str) -> int:
+    return math.ceil(len(text) / 4)
+
+
+def _texts():
+    for name, a in AGENTS.items():
+        yield f"agent {name}", a.description + "\n" + a.inputs + "\n" + a.output + "\n" + a.body
+    for name, s in SKILLS.items():
+        for path, text in s.files.items():
+            yield f"skill {name}/{path}", text
+
+
+@pytest.mark.parametrize("name", sorted(AGENTS))
+def test_agent_size(name):
+    a = AGENTS[name]
+    text = "\n".join([a.description, a.inputs, a.output, *a.may_edit, a.body])
+    assert _tokens(text) <= 450, name
+
+
+@pytest.mark.parametrize("name", sorted(SKILLS))
+def test_skill_size(name):
+    cap = 900 if name == "setup-project" else 500
+    assert _tokens(SKILLS[name].files["SKILL.md"]) <= cap, name
+
+
+def test_descriptions_one_line():
+    for name, d in [*((n, a.description) for n, a in AGENTS.items()),
+                    *((n, s.description) for n, s in SKILLS.items())]:
+        assert "\n" not in d.strip(), name
+
+
+def test_no_claim_tags_in_shipped_text():
+    for where, text in _texts():
+        assert not TAG.search(text), f"{where}: write examples as <number> [C-nnnn]"
+
+
+def test_no_mcp_tool_names_in_shipped_text():
+    for where, text in _texts():
+        assert "mcp__" not in text, where
+
+
+def test_no_return_contract_in_shipped_text():
+    for where, text in _texts():
+        assert RETURN_CONTRACT not in text, where
