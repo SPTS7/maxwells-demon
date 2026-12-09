@@ -106,3 +106,101 @@ def test_init_git_failure_removes_what_was_created(tmp_path, monkeypatch):
     r = CliRunner().invoke(app, ["init", "repo"])
     assert r.exit_code == 1
     assert [p.name for p in existing.iterdir()] == [".git"]
+
+
+def test_init_writes_agents_md_with_block_and_project_section(tmp_path):
+    from maxwells_demon.managed import END, START, render_block
+    p = init_project(tmp_path / "p", "p")
+    text = (p.root / "AGENTS.md").read_text()
+    assert text.startswith("# p\n")
+    assert f"{START}\n{render_block([], None)}\n{END}" in text
+    assert text.index(END) < text.index("## This project")
+    assert text.rstrip().endswith("Not set up yet — run the setup-project skill.")
+
+
+def test_claude_md_imports_agents(tmp_path):
+    p = init_project(tmp_path / "p", "p")
+    assert (p.root / "CLAUDE.md").read_text() == "@AGENTS.md\n"
+
+
+def test_state_template_has_fixed_sections(tmp_path, monkeypatch):
+    import re
+    from maxwells_demon import state
+    p = init_project(tmp_path / "p", "p")
+    heads = lambda: re.findall(r"^## (.+)$", (p.root / "STATE.md").read_text(), re.M)  # noqa: E731
+    want = [*state.AUTO, *state.MANUAL]
+    assert heads() == want
+    state.save_state(p)
+    state.save_state(p)
+    assert heads() == want
+
+
+def test_plan_table_is_last(tmp_path):
+    p = init_project(tmp_path / "p", "p")
+    lines = (p.root / "PLAN.md").read_text().rstrip("\n").splitlines()
+    assert lines[-2].startswith("| ID | question | status | studies |")
+    assert lines[-1].startswith("|----")
+    assert "## Questions" in lines
+
+
+def test_init_prints_setup_hint(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    r = CliRunner().invoke(app, ["init", "demo"])
+    assert "Next: cd demo && claude   (the session opens the setup conversation)" in r.output
+    assert ("Other harnesses: ask the agent to run the setup-project skill (see AGENTS.md)."
+            in r.output)
+
+
+def test_init_warns_without_pdftotext(tmp_path, monkeypatch):
+    import shutil
+    monkeypatch.setattr(shutil, "which", lambda *a, **k: None)
+    monkeypatch.chdir(tmp_path)
+    r = CliRunner().invoke(app, ["init", "demo"])
+    assert r.exit_code == 0
+    assert ("warning: pdftotext not found (install poppler-utils); "
+            "paper summaries will need it") in r.output
+
+
+def _setup_done(project):
+    import os
+    old = os.getcwd()
+    os.chdir(project.root)
+    try:
+        return CliRunner().invoke(app, ["setup", "done"])
+    finally:
+        os.chdir(old)
+
+
+def test_setup_done_refused_with_placeholder(project):
+    r = _setup_done(project)  # fixture adds Q-01 but AGENTS.md is still the placeholder
+    assert r.exit_code == 1
+    assert "setup-project" in r.output
+    assert "setup: pending" in (project.root / ".demon/config.yaml").read_text()
+
+
+def test_setup_done_refused_without_question(tmp_path, monkeypatch):
+    p = init_project(tmp_path / "p", "p")
+    agents = p.root / "AGENTS.md"
+    agents.write_text(agents.read_text().replace(
+        "Not set up yet — run the setup-project skill.", "Muon g-2 analysis."))
+    monkeypatch.chdir(p.root)
+    r = CliRunner().invoke(app, ["setup", "done"])
+    assert r.exit_code == 1 and "Q-" in r.output
+
+
+def test_setup_done_commits_trailer(project, monkeypatch):
+    agents = project.root / "AGENTS.md"
+    agents.write_text(agents.read_text().replace(
+        "Not set up yet — run the setup-project skill.", "Muon g-2 analysis."))
+    r = _setup_done(project)
+    assert r.exit_code == 0, r.output
+    assert "setup: done" in (project.root / ".demon/config.yaml").read_text()
+    msg = subprocess.run(["git", "log", "-1", "--format=%B"], cwd=project.root,
+                         capture_output=True, text=True, check=True).stdout
+    assert msg.startswith("chore: setup done") and "Demon-Setup: done" in msg
+
+
+def test_new_project_checks_clean(tmp_path):
+    from maxwells_demon.checks import run_checks
+    p = init_project(tmp_path / "p", "p")
+    assert [f for f in run_checks(p) if f.level == "error"] == []

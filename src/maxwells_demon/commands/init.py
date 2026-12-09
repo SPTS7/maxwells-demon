@@ -2,7 +2,7 @@ from pathlib import Path
 
 import typer
 
-from maxwells_demon.scaffold import InitError, init_project
+from maxwells_demon.scaffold import InitError, init_project, pdftotext_warning
 
 
 def register(app: typer.Typer) -> None:
@@ -17,3 +17,8 @@ def register(app: typer.Typer) -> None:
         typer.echo(f"Initialised demon project at {proj.root}")
         if proj.hook_warning:
             typer.echo(f"warning: pre-commit hook not installed ({proj.hook_warning})", err=True)
+        typer.echo(f"Next: cd {name} && claude   (the session opens the setup conversation)")
+        typer.echo("Other harnesses: ask the agent to run the setup-project skill "
+                   "(see AGENTS.md).")
+        if warn := pdftotext_warning():
+            typer.echo(f"warning: {warn}", err=True)

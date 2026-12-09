@@ -3,7 +3,9 @@ import stat
 import subprocess
 from pathlib import Path
 
-from maxwells_demon import __version__, gitutil
+from maxwells_demon import __version__, gitutil, state
+from maxwells_demon.managed import render_block
+from maxwells_demon.resources import data_dir
 from maxwells_demon.frontmatter import write_yaml
 from maxwells_demon.model.config import DemonConfig
 from maxwells_demon.project import Project
@@ -95,6 +97,12 @@ def _has_identity(cwd: Path) -> bool:
     return True
 
 
+def pdftotext_warning() -> str | None:
+    if shutil.which("pdftotext") is None:
+        return "pdftotext not found (install poppler-utils); paper summaries will need it"
+    return None
+
+
 def init_project(path: Path, name: str) -> Project:
     root = Path(path)
     if (root / ".demon").exists():
@@ -130,11 +138,14 @@ def _scaffold(root: Path, name: str) -> Project:
         (root / d).mkdir(parents=True, exist_ok=True)
         if not any((root / d).iterdir()):
             _write(root / d / ".gitkeep", "")
-    _write(root / "STATE.md", f"# State: {name}\n\n")
-    _write(root / "PLAN.md",
-           f"# Plan: {name}\n\n## Questions\n\n"
-           "| ID | question | status | studies |\n|----|----------|--------|---------|\n")
-    _write(root / "AGENTS.md", f"# {name}\n\nPlaceholder; filled in by `demon setup`.\n")
+    tpl = data_dir() / "templates" / "project"
+    values = {"name": name, "block": render_block([], None),
+              "sections": "\n".join(f"## {h}\n" for h in (*state.AUTO, *state.MANUAL))}
+    for fname in ("AGENTS.md", "CLAUDE.md", "STATE.md", "PLAN.md"):
+        text = (tpl / fname).read_text(encoding="utf-8")
+        for k, v in values.items():
+            text = text.replace("{" + k + "}", v)
+        _write(root / fname, text)
     _write(root / ".gitignore", GITIGNORE)
     _write(root / ".gitattributes", GITATTRIBUTES)
     config = DemonConfig(toolkit_version=__version__)
