@@ -1,4 +1,5 @@
 import sys
+from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
@@ -132,7 +133,7 @@ def test_large_output_stays_in_store(project, locked, counter):
     meta = run_study(project, "S-001", big)
     assert meta.stored_only == ["big.bin"] and "big.bin" in meta.outputs
     assert not (locked / "runs" / meta.run_id / "outputs" / "big.bin").exists()
-    assert (project.store_dir / meta.cache_key / "big.bin").is_file()
+    assert cache.object_path(project, meta.outputs["big.bin"]).is_file()
     hit = run_study(project, "S-001", big)
     assert hit.cache_hit_of == meta.run_id and hit.stored_only == ["big.bin"]
 
@@ -244,3 +245,89 @@ def test_missing_executable_clean_error(project, study, monkeypatch):
     assert "Traceback" not in r.output and isinstance(r.exception, SystemExit)
     assert not project.store_dir.exists() or list(project.store_dir.iterdir()) == []
     assert [p for p in (study / "runs").iterdir() if p.name.startswith("R-")] == []
+
+
+RANDOM_BIG = [sys.executable, "-c",
+              "import os,pathlib;pathlib.Path(os.environ['DEMON_RUN_DIR'],'big.bin')"
+              ".write_bytes(os.urandom(100))"]
+
+
+def test_no_cache_rerun_never_loses_referenced_large_output(project, locked, counter):
+    import hashlib
+    project.config.large_file_bytes = 10
+    first = run_study(project, "S-001", RANDOM_BIG)
+    second = run_study(project, "S-001", RANDOM_BIG, no_cache=True)
+    h1, h2 = first.outputs["big.bin"], second.outputs["big.bin"]
+    assert h1 != h2  # non-deterministic output
+    for h in (h1, h2):
+        obj = cache.object_path(project, h)
+        assert obj.is_file() and hashlib.sha256(obj.read_bytes()).hexdigest() == h
+    # the cache still serves the newest successful run with intact objects
+    assert run_study(project, "S-001", RANDOM_BIG).cache_hit_of == second.run_id
+
+
+def test_failed_command_keeps_outputs(project, locked, counter):
+    project.config.large_file_bytes = 10
+    bad = [sys.executable, "-c",
+           "import os,pathlib,sys;pathlib.Path(os.environ['DEMON_RUN_DIR'],'big.bin')"
+           ".write_bytes(b'y'*100);sys.exit(4)"]
+    with pytest.raises(RunError, match="status 4") as exc:
+        run_study(project, "S-001", bad)
+    kept = [p for p in project.store_dir.iterdir() if p.name.startswith("failed-R-")]
+    assert len(kept) == 1 and (kept[0] / "big.bin").read_bytes() == b"y" * 100
+    assert str(kept[0]) in str(exc.value)
+    assert not [p for p in project.store_dir.iterdir() if ".tmp-" in p.name]
+
+
+def test_interrupted_command_parks_outputs(project, locked, counter, monkeypatch, capsys):
+    from maxwells_demon import runs as runs_mod
+
+    def interrupted(cmd, cwd, env):
+        Path(env["DEMON_RUN_DIR"], "partial.txt").write_text("half")
+        raise KeyboardInterrupt
+
+    from types import SimpleNamespace
+    monkeypatch.setattr(runs_mod, "subprocess", SimpleNamespace(run=interrupted))
+    with pytest.raises(KeyboardInterrupt):
+        run_study(project, "S-001", CMD)
+    kept = [p for p in project.store_dir.iterdir() if p.name.startswith("interrupted-")]
+    assert len(kept) == 1 and (kept[0] / "partial.txt").read_text() == "half"
+    assert str(kept[0]) in capsys.readouterr().err
+    assert not [p for p in project.store_dir.iterdir() if ".tmp-" in p.name]
+
+
+def test_file_sha256_streams(tmp_path):
+    import hashlib
+    f = tmp_path / "x"
+    f.write_bytes(b"ab" * (3 << 20))
+    assert cache.file_sha256(f) == hashlib.sha256(f.read_bytes()).hexdigest()
+
+
+def _run_outputs(project):
+    from maxwells_demon.checks import run_checks
+    return [f for f in run_checks(project, fast=True) if f.rule == "run-outputs"]
+
+
+def test_run_outputs_rule_flags_modified_missing_and_extra(project, locked, counter):
+    meta = run_study(project, "S-001", CMD)
+    out = locked / "runs" / meta.run_id / "outputs"
+    assert _run_outputs(project) == []
+    (out / "out.txt").write_text("tampered\n")
+    gitutil.commit(project.root, [out], "edit output", {})
+    f = _run_outputs(project)
+    assert len(f) == 1 and f[0].level == "error" and "out.txt" in f[0].message
+    (out / "out.txt").unlink()
+    (out / "extra.txt").write_text("x")
+    msgs = " ".join(x.message for x in _run_outputs(project))
+    assert "missing" in msgs and "extra.txt" in msgs
+
+
+def test_run_outputs_bytes_are_exact_in_git(project, locked, counter):
+    crlf = [sys.executable, "-c",
+            "import os,pathlib;pathlib.Path(os.environ['DEMON_RUN_DIR'],'o.txt')"
+            ".write_bytes(b'a\\r\\nb\\r\\n')"]
+    meta = run_study(project, "S-001", crlf)
+    rel = (locked / "runs" / meta.run_id / "outputs" / "o.txt").relative_to(project.root)
+    assert gitutil.show_bytes(project.root, "HEAD", rel.as_posix()) == b"a\r\nb\r\n"
+    assert "studies/*/runs/** -text" in (project.root / ".gitattributes").read_text()
+    assert _run_outputs(project) == []

@@ -1,5 +1,6 @@
 """Run rules: metadata completeness and confirmatory runs strictly after the lock."""
 from maxwells_demon import gitutil
+from maxwells_demon.cache import file_sha256
 from maxwells_demon.checks import Finding, register
 from maxwells_demon.checks.records import load_records, load_runs
 from maxwells_demon.lock import lock_commit
@@ -28,6 +29,34 @@ def run_metadata(project) -> list[Finding]:
             bad(r.rel, f"mode {m.mode!r} is not one of {', '.join(MODES)}")
         if m.mode == "confirmatory" and m.dirty:
             bad(r.rel, "confirmatory run was made from a dirty working tree")
+    return out
+
+
+@register("run-outputs")
+def run_outputs(project) -> list[Finding]:
+    """Committed outputs must be byte-for-byte the ones the run recorded."""
+    out = []
+    for r in load_runs(project):
+        if r.error:
+            continue  # run-metadata reports it
+        m = r.model
+        odir = r.run_dir / "outputs"
+
+        def bad(msg):
+            out.append(Finding("error", "run-outputs", r.rel, f"{m.run_id}: {msg}"))
+
+        expected = {rel: h for rel, h in m.outputs.items() if rel not in m.stored_only}
+        for rel, h in sorted(expected.items()):
+            f = odir / rel
+            if not f.is_file():
+                bad(f"output {rel} is missing")
+            elif file_sha256(f) != h:
+                bad(f"output {rel} was modified (hash differs from metadata.json)")
+        if odir.is_dir():
+            for f in sorted(odir.rglob("*")):
+                rel = f.relative_to(odir).as_posix()
+                if f.is_file() and rel not in expected:
+                    bad(f"extra file {rel} in outputs/ is not a recorded output")
     return out
 
 

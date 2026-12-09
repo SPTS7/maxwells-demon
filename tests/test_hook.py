@@ -59,7 +59,8 @@ def test_init_installs_executable_hook(hooked):
 
 
 def test_init_writes_and_commits_gitattributes(project):
-    assert (project.root / ".gitattributes").read_text() == "* text=auto eol=lf\n"
+    assert (project.root / ".gitattributes").read_text().splitlines() == [
+        "* text=auto eol=lf", "studies/*/runs/** -text"]
     tracked = subprocess.run(["git", "ls-files"], cwd=project.root, capture_output=True,
                              text=True, check=True).stdout.split()
     assert ".gitattributes" in tracked

@@ -4,10 +4,11 @@ from maxwells_demon import cache, gitutil
 from maxwells_demon.model.run import RunMetadata
 
 
-def _meta(key, exit_code=0, run_id="R-1"):
+def _meta(key, exit_code=0, run_id="R-1", outputs=None):
     return RunMetadata(run_id=run_id, study="S-001", mode="exploratory", command=["x"],
                        commit="c", dirty=False, env_hash="e", cache_key=key,
-                       started="s", finished="f", exit_code=exit_code)
+                       started="s", finished="f", exit_code=exit_code,
+                       outputs=outputs or {})
 
 
 def test_key_is_stable_and_sensitive(project):
@@ -50,16 +51,21 @@ def test_env_hash_last_resort_is_interpreter_packages(project):
     assert h == cache.env_hash(project)
 
 
-def test_lookup_needs_record_success_and_store_dir(project):
+def test_lookup_needs_record_success_and_objects(project):
+    h = hashlib.sha256(b"data").hexdigest()
     assert cache.lookup(project, "k") is None
-    cache.record(project, _meta("k"))
-    assert cache.lookup(project, "k") is None  # no store dir
-    (project.store_dir / "k").mkdir(parents=True)
+    cache.record(project, _meta("k", outputs={"a.txt": h}))
+    assert cache.lookup(project, "k") is None  # object missing
+    obj = cache.object_path(project, h)
+    obj.parent.mkdir(parents=True)
+    obj.write_bytes(b"data")
     assert cache.lookup(project, "k").run_id == "R-1"
-    cache.record(project, _meta("k", run_id="R-2"))
+    cache.record(project, _meta("k", run_id="R-2", outputs={"a.txt": h}))
     assert cache.lookup(project, "k").run_id == "R-2"  # newest wins
-    cache.record(project, _meta("k", exit_code=1, run_id="R-3"))
+    cache.record(project, _meta("k", exit_code=1, run_id="R-3", outputs={"a.txt": h}))
     assert cache.lookup(project, "k").run_id == "R-2"  # failures ignored
+    cache.record(project, _meta("k", run_id="R-4", outputs={"b": "0" * 64}))
+    assert cache.lookup(project, "k").run_id == "R-2"  # newest with intact objects
 
 
 def test_scaffold_gitignores_cache_index_and_study_yaml_not_in_key(project):

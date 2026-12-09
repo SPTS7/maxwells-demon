@@ -11,6 +11,8 @@ from __future__ import annotations
 import hashlib
 import importlib.metadata
 import json
+import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -21,6 +23,39 @@ from maxwells_demon.project import Project
 
 def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def file_sha256(path: Path) -> str:
+    """sha256 of a file's exact bytes, read in chunks."""
+    h = hashlib.sha256()
+    with Path(path).open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def object_path(project: Project, digest: str) -> Path:
+    """Where the output with this sha256 lives: `<store>/objects/<sha256>`."""
+    return project.store_dir / "objects" / digest
+
+
+def put_object(project: Project, src: Path, digest: str) -> Path:
+    """Move `src` into the object store under its hash. An intact existing object is
+    kept (content-addressed: same name, same bytes); objects are never deleted."""
+    dest = object_path(project, digest)
+    if dest.is_file() and file_sha256(dest) == digest:
+        return dest
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    part = dest.with_name(f".{digest}.{os.getpid()}.part")
+    shutil.move(src, part)
+    os.replace(part, dest)
+    return dest
+
+
+def objects_intact(project: Project, outputs: dict[str, str]) -> bool:
+    """Every output's object exists and still has the recorded hash."""
+    return all(object_path(project, h).is_file()
+               and file_sha256(object_path(project, h)) == h for h in outputs.values())
 
 
 def env_hash(project: Project) -> str:
@@ -70,10 +105,11 @@ def record(project: Project, meta: RunMetadata) -> None:
 
 
 def lookup(project: Project, key: str) -> RunMetadata | None:
+    """Newest successful record for `key` whose output objects are all present."""
     idx = _index(project)
     if not idx.is_file():
         return None
-    found: RunMetadata | None = None
+    found: list[RunMetadata] = []
     for line in idx.read_text(encoding="utf-8").splitlines():
         if not line.strip():
             continue
@@ -82,7 +118,8 @@ def lookup(project: Project, key: str) -> RunMetadata | None:
         except (ValueError, TypeError):
             continue
         if meta.cache_key == key and meta.exit_code == 0:
-            found = meta
-    if found is not None and (project.store_dir / key).is_dir():
-        return found
+            found.append(meta)
+    for meta in reversed(found):
+        if all(object_path(project, h).is_file() for h in meta.outputs.values()):
+            return meta
     return None

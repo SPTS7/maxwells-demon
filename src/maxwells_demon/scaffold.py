@@ -12,7 +12,8 @@ DIRS = ["decisions", "claims", "studies", "papers", "library", "tests",
         "literature/summaries", "literature/refs", "log", "archive",
         ".demon/agents", ".demon/skills", ".demon/cache"]
 
-GITATTRIBUTES = "* text=auto eol=lf\n"
+# Run outputs are evidence: their bytes must be exactly what the run produced.
+GITATTRIBUTES = "* text=auto eol=lf\nstudies/*/runs/** -text\n"
 
 HOOK_MARKER = "# maxwells-demon pre-commit hook"
 HOOK = f"""#!/bin/sh

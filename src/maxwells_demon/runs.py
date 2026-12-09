@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -37,8 +37,23 @@ def _hash_outputs(out_dir: Path) -> dict[str, str]:
     result: dict[str, str] = {}
     for f in sorted(out_dir.rglob("*")):
         if f.is_file():
-            result[f.relative_to(out_dir).as_posix()] = hashlib.sha256(f.read_bytes()).hexdigest()
+            result[f.relative_to(out_dir).as_posix()] = cache.file_sha256(f)
     return result
+
+
+def _park_interrupted(project: Project, tmp: Path, key: str) -> None:
+    """The command was interrupted: drop an empty output dir, else keep it and say where."""
+    if not any(tmp.iterdir()):
+        shutil.rmtree(tmp, ignore_errors=True)
+        return
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    dest = project.store_dir / f"interrupted-{stamp}-{key[:6]}"
+    n = 1
+    while dest.exists():
+        dest = project.store_dir / f"interrupted-{stamp}-{key[:6]}-{n}"
+        n += 1
+    tmp.rename(dest)
+    print(f"run interrupted; partial outputs kept in {dest}", file=sys.stderr)
 
 
 def _new_run_id(sdir: Path, key: str) -> str:
@@ -93,7 +108,6 @@ def run_study(project: Project, study_id: str, command: list[str],
     env_digest = cache.env_hash(project)
     key = cache.cache_key(project, command, params, lock_hash, study_id, env_digest)
     mode = "exploratory" if exploratory else "confirmatory"
-    store = project.store_dir / key
     large = project.config.large_file_bytes
     started = _now()
 
@@ -105,14 +119,15 @@ def run_study(project: Project, study_id: str, command: list[str],
     # stored bytes must still be the ones that were recorded.
     if hit is not None and (hit.lock_hash != lock_hash or hit.mode != mode
                             or hit.study != study_id
-                            or _hash_outputs(store) != hit.outputs):
+                            or not cache.objects_intact(project, hit.outputs)):
         hit = None
 
     exit_code = 0
     tmp: Path | None = None
     if hit is not None:
         print(f"cache hit: reusing {hit.run_id}")
-        src = store
+        outputs = dict(hit.outputs)
+        sources = {rel: cache.object_path(project, h) for rel, h in outputs.items()}
     else:
         project.store_dir.mkdir(parents=True, exist_ok=True)
         tmp = Path(tempfile.mkdtemp(prefix=f"{key}.tmp-", dir=project.store_dir))
@@ -123,12 +138,15 @@ def run_study(project: Project, study_id: str, command: list[str],
         except OSError as e:  # missing or non-executable program: nothing ran
             shutil.rmtree(tmp, ignore_errors=True)
             raise RunError(f"cannot execute {command[0]!r}: {e.strerror or e}") from e
-        src = tmp
+        except BaseException:  # Ctrl-C or another interruption: keep what was written
+            _park_interrupted(project, tmp, key)
+            raise
+        outputs = _hash_outputs(tmp)
+        sources = {rel: tmp / rel for rel in outputs}
 
-    outputs = _hash_outputs(src)
-    big = sorted(rel for rel in outputs if (src / rel).stat().st_size > large)
+    big = sorted(rel for rel in outputs if sources[rel].stat().st_size > large)
     if exit_code != 0:
-        # Failed runs keep no store; large outputs are dropped with it.
+        # A failed run records only its small outputs; everything stays in failed-<run_id>/.
         outputs = {r: h for r, h in outputs.items() if r not in big}
         big = []
 
@@ -140,7 +158,7 @@ def run_study(project: Project, study_id: str, command: list[str],
             continue
         dest = rdir / "outputs" / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(src / rel, dest)
+        shutil.copyfile(sources[rel], dest)
 
     meta = RunMetadata(
         run_id=run_id, study=study_id, mode=mode, command=list(command), params=params,
@@ -183,15 +201,15 @@ def run_study(project: Project, study_id: str, command: list[str],
 
     if tmp is not None:
         if exit_code != 0:
-            shutil.rmtree(tmp, ignore_errors=True)
-        elif dirty:
-            # Kept for stored_only files, but never a cache entry.
-            tmp.rename(project.store_dir / f"{key}.dirty-{run_id}")
-        else:
-            if store.exists():
-                shutil.rmtree(store)
-            tmp.rename(store)
+            failed = project.store_dir / f"failed-{run_id}"
+            tmp.rename(failed)
+            raise RunError(f"command exited with status {exit_code} (run {run_id}); "
+                           f"outputs kept in {failed}")
+        # Every output goes into the content-addressed object store; existing
+        # objects are never replaced or deleted, so no recorded run loses its bytes.
+        for rel, h in outputs.items():
+            cache.put_object(project, tmp / rel, h)
+        shutil.rmtree(tmp, ignore_errors=True)
+        if not dirty:  # a dirty run is never a cache entry
             cache.record(project, meta)
-    if exit_code != 0:
-        raise RunError(f"command exited with status {exit_code} (run {run_id})")
     return meta
