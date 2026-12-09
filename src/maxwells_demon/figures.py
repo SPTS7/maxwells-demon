@@ -1,0 +1,202 @@
+"""`demon figure`: figures built only from declared confirmatory runs, with provenance.
+
+A figure script gets its data through the inputs file named by `DEMON_FIGURE_INPUTS`
+(run params, output paths relative to the project root, the paper's listed claims) and
+writes the figure to `DEMON_FIGURE_OUT`, a temp path outside the project. On success the
+file is moved to the figure's declared `output` and `figures/<name>.prov.json` records
+what it was made from. Nothing is committed.
+
+The sidecar's run entries come from each run's `metadata.json`: `commit` is
+`metadata.commit` (the code commit the run was made from) and the output hashes are the
+recorded ones, so the fast `figures` rule never re-hashes store objects."""
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path, PurePosixPath
+
+from maxwells_demon.cache import file_sha256, object_path
+from maxwells_demon.checks.records import RunRecord, load_records, load_runs
+from maxwells_demon.model.paper import Figure
+from maxwells_demon.papers import PaperRecord, get_paper
+from maxwells_demon.project import Project
+
+
+class FigureError(RuntimeError):
+    """A figure cannot be made from what is declared and on disk."""
+
+
+def _figure(rec: PaperRecord, name: str) -> Figure:
+    fig = rec.model.figures.get(name)
+    if fig is None:
+        known = ", ".join(sorted(rec.model.figures)) or "none"
+        raise FigureError(f"paper {rec.slug} has no figure {name!r} (figures: {known})")
+    return fig
+
+
+def resolve_runs(project: Project, rec: PaperRecord, name: str) -> dict[str, RunRecord]:
+    """Run ref -> run record, in declared order; only passed confirmatory runs of the
+    paper's own studies."""
+    fig = _figure(rec, name)
+    by_ref = {f"{r.study_id}/{r.run_dir.name}": r for r in load_runs(project)}
+    out: dict[str, RunRecord] = {}
+    for ref in fig.runs:
+        sid = ref.split("/", 1)[0]
+        if sid not in rec.model.studies:
+            raise FigureError(f"{ref}: study {sid} is not in this paper's studies")
+        r = by_ref.get(ref)
+        if r is None:
+            raise FigureError(f"{ref}: no such run")
+        if r.error:
+            raise FigureError(f"{ref}: {r.error}")
+        if r.model.exit_code != 0:
+            raise FigureError(f"{ref}: run failed (exit code {r.model.exit_code})")
+        if r.model.mode != "confirmatory":
+            raise FigureError(f"{ref}: run is {r.model.mode}; figures use confirmatory "
+                              "runs only")
+        out[ref] = r
+    return out
+
+
+def output_path(project: Project, run: RunRecord, rel_out: str) -> Path | None:
+    """The committed copy of an output if present, else its store object, else None."""
+    committed = run.run_dir / "outputs" / rel_out
+    if committed.is_file():
+        return committed
+    digest = run.model.outputs.get(rel_out)
+    if digest is not None:
+        obj = object_path(project, digest)
+        if obj.is_file():
+            return obj
+    return None
+
+
+def _show(project: Project, p: Path) -> str:
+    """Posix path relative to the project root; absolute when outside it."""
+    try:
+        return p.relative_to(project.root).as_posix()
+    except ValueError:
+        return p.absolute().as_posix()
+
+
+def figure_inputs(project: Project, rec: PaperRecord, name: str) -> dict:
+    runs: dict[str, dict] = {}
+    for ref, r in resolve_runs(project, rec, name).items():
+        outs: dict[str, str] = {}
+        for rel in sorted(r.model.outputs):
+            p = output_path(project, r, rel)
+            if p is None:
+                raise FigureError(f"{ref}: output {rel} is not in the store "
+                                  f"({project.store_dir})")
+            outs[rel] = _show(project, p)
+        runs[ref] = {"params": r.model.params, "outputs": outs}
+    claims: dict[str, dict] = {}
+    listed = set(rec.model.claims)
+    for c in load_records(project):
+        if c.kind == "claim" and not c.error and c.model.id in listed:
+            claims[c.model.id] = {"values": c.model.values, "units": c.model.units}
+    ordered = {cid: claims[cid] for cid in rec.model.claims if cid in claims}
+    return {"figure": name, "runs": runs, "claims": ordered}
+
+
+def prov_path(rec: PaperRecord, name: str) -> Path:
+    return rec.dir / "figures" / f"{name}.prov.json"
+
+
+def _sha_or_none(p: Path) -> str | None:
+    return file_sha256(p) if p.is_file() else None
+
+
+def expected_prov(project: Project, rec: PaperRecord, name: str) -> dict:
+    """The sidecar the current state would produce (no timestamp: stable bytes)."""
+    fig = _figure(rec, name)
+    runs = resolve_runs(project, rec, name)
+    return {
+        "figure": name,
+        "output": fig.output,
+        "output_sha256": _sha_or_none(rec.dir / fig.output),
+        "script": fig.script,
+        "script_sha256": _sha_or_none(rec.dir / fig.script) if fig.script else None,
+        "command": list(rec.model.figure_command),
+        "runs": {ref: {"commit": r.model.commit, "outputs": dict(r.model.outputs)}
+                 for ref, r in runs.items()},
+    }
+
+
+def prov_bytes(prov: dict) -> bytes:
+    return (json.dumps(prov, indent=2, sort_keys=True) + "\n").encode("utf-8")
+
+
+def _inside(p: Path, folder: Path) -> bool:
+    try:
+        p.resolve().relative_to(folder.resolve())
+        return True
+    except ValueError:
+        return False
+
+
+def make_figure(project: Project, slug: str, name: str) -> Path:
+    rec = get_paper(project, slug)
+    fig = _figure(rec, name)
+    if fig.schematic:
+        raise FigureError(f"figure {name} is schematic; there is nothing to make")
+    fdir = rec.dir / "figures"
+    dest = rec.dir / fig.output
+    script = rec.dir / fig.script
+    side = prov_path(rec, name)
+    if not (_inside(dest, fdir) and _inside(script, fdir) and _inside(side, fdir)):
+        raise FigureError(f"figure {name}: paths must stay inside {_show(project, fdir)}")
+    if not script.is_file():
+        raise FigureError(f"figure {name}: script {fig.script} does not exist")
+    inputs = figure_inputs(project, rec, name)  # every output exists before anything runs
+
+    tmp = Path(tempfile.mkdtemp(prefix="demon-figure-"))
+    try:
+        inputs_file = tmp / "inputs.json"
+        inputs_file.write_text(json.dumps(inputs, indent=2, sort_keys=True) + "\n",
+                               encoding="utf-8", newline="\n")
+        out = tmp / f"figure{PurePosixPath(fig.output).suffix}"
+        env = dict(os.environ, DEMON_FIGURE_INPUTS=str(inputs_file),
+                   DEMON_FIGURE_OUT=str(out))
+        cmd = [*rec.model.figure_command, str(script)]
+        try:
+            code = subprocess.run(cmd, cwd=project.root, env=env).returncode
+        except OSError as e:
+            raise FigureError(f"figure {name}: cannot execute {cmd[0]!r}: "
+                              f"{e.strerror or e}") from e
+        if code != 0:
+            raise FigureError(f"figure {name}: script exited with status {code}; "
+                              f"{fig.output} left unchanged")
+        if not out.is_file():
+            raise FigureError(f"figure {name}: script wrote nothing to DEMON_FIGURE_OUT; "
+                              f"{fig.output} left unchanged")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        part = dest.with_name(f".{dest.name}.part")
+        shutil.move(out, part)
+        os.replace(part, dest)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    side.write_bytes(prov_bytes(expected_prov(project, rec, name)))
+    return dest
+
+
+def match_ref(ref: str, rec: PaperRecord) -> str | None:
+    """The figure a manuscript reference (paper-relative posix path) points at: same
+    path, same path once the output's extension is added, or the same file name with or
+    without extension."""
+    figs = rec.model.figures
+    for name, fig in figs.items():
+        out = PurePosixPath(fig.output)
+        if ref == fig.output or ref + out.suffix == fig.output:
+            return name
+    leaf = PurePosixPath(ref).name
+    for name, fig in figs.items():
+        out = PurePosixPath(fig.output)
+        if leaf in (out.name, out.stem):
+            return name
+    return None
+
+
+STUDY_ID = re.compile(r"\bS-\d{3,}\b")
