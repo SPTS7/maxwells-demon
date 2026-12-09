@@ -25,6 +25,8 @@ def mcp_capabilities(project) -> list[Finding]:
                                    f"skill {s.name} needs a {cap} server and has no fallback; "
                                    + hint(cap)))
     for a in load_agents(project).values():
+        if "web" in a.capabilities:  # web search is the documented fallback
+            continue
         for cap in a.capabilities:
             if cap in BUILTIN_CAPABILITIES or cfg.providers(cap) or cap in covered:
                 continue

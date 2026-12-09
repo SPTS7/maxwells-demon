@@ -1,7 +1,7 @@
 import pytest
 from typer.testing import CliRunner
 
-from maxwells_demon import mcp
+from maxwells_demon import mcp, resources
 from maxwells_demon.checks import run_checks
 from maxwells_demon.cli import app
 from maxwells_demon.model.mcp import McpServer, load_mcp
@@ -9,6 +9,23 @@ from maxwells_demon.model.mcp import McpServer, load_mcp
 
 def _srv(name="lit", cap="literature-search"):
     return McpServer(name=name, command=["uvx", "x"], capabilities={cap: ["search"]})
+
+
+@pytest.fixture
+def shipped(tmp_path, monkeypatch):
+    d = tmp_path / "shipped"
+    (d / "agents").mkdir(parents=True)
+    (d / "skills").mkdir(parents=True)
+    monkeypatch.setattr(resources, "data_dir", lambda: d)
+    return d
+
+
+def _agent(project, name, caps):
+    d = project.root / ".demon" / "agents"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{name}.md").write_text(
+        f"---\nname: {name}\ndescription: Does things.\ntier: fast\ncapabilities: {caps}\n"
+        "may_edit: []\ninputs: x\noutput: y\n---\nBody.\n", encoding="utf-8")
 
 
 def _skill(project, name, cap, fallback):
@@ -84,19 +101,27 @@ def test_unknown_preset_lists_names(project):
         assert n in str(e.value)
 
 
-def test_needs_without_server_or_fallback_warns(project):
+def test_needs_without_server_or_fallback_warns(project, shipped):
     _skill(project, "lit", "literature-search", None)
     w = _warns(project)
     assert len(w) == 1 and w[0].level == "warning"
     assert "skill lit needs a literature-search server and has no fallback; demon mcp add" in w[0].message
 
 
-def test_needs_with_fallback_is_silent(project):
+def test_needs_with_fallback_is_silent(project, shipped):
     _skill(project, "lit", "literature-search", "search the web")
     assert _warns(project) == []
 
 
-def test_needs_with_server_is_silent(project):
+def test_needs_with_server_is_silent(project, shipped):
     _skill(project, "lit", "literature-search", None)
     mcp.add_server(project, _srv())
+    assert _warns(project) == []
+
+
+def test_agent_capability_without_server_warns_unless_web(project, shipped):
+    _agent(project, "scout", "[read, literature-search]")
+    w = _warns(project)
+    assert len(w) == 1 and "agent scout needs a literature-search server" in w[0].message
+    _agent(project, "scout", "[read, web, literature-search]")
     assert _warns(project) == []
