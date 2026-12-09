@@ -33,6 +33,7 @@ def paper_refs(project) -> list[Finding]:
                 if i in seen:
                     out.append(Finding("error", "paper-refs", r.rel,
                                        f"{kind} {i} is listed twice"))
+                    continue
                 seen.add(i)
                 if i not in ids:
                     out.append(Finding("error", "paper-refs", r.rel,
@@ -71,12 +72,21 @@ def paper_consistency(project) -> list[Finding]:
     return out
 
 
+def _archived(ids: dict[str, list[str]], i: str) -> bool:
+    paths = ids.get(i, [])
+    return bool(paths) and all(p.startswith("archive/") for p in paths)
+
+
 @register("paper-claims", fast=False)
 def paper_claims(project) -> list[Finding]:
     studies, claims = _index(project)
     reviews = committed_reviews(project)
+    ids = scan_ids(project)
     out = []
     for r, files in _live(project):
+        for i in dict.fromkeys(list(r.model.studies) + list(r.model.claims)):
+            if _archived(ids, i):
+                out.append(Finding("error", "paper-claims", r.rel, f"{i} is archived"))
         used = list(dict.fromkeys(list(r.model.claims) + list(papers.tagged_claims(files))))
         for cid in used:
             c = claims.get(cid)

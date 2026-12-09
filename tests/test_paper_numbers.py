@@ -32,6 +32,9 @@ def _nums(text, ok=()):
     ("a shift of -0.25 units", ["-0.25"]),
     ("range 0.7-0.8 seen", ["0.7", "0.8"]),
     ("x is 0.731 ± 0.002 here", ["0.731"]),  # the uncertainty belongs to the value
+    ("a p of .05 here", [".05"]),
+    ("a total of 1,234.5 counts", ["1,234.5"]),
+    ("a total of 12,34.5 counts", []),  # never a partial `34.5`
 ])
 def test_forms_that_need_a_tag(text, expected):
     assert _nums(text) == expected
@@ -75,6 +78,20 @@ def test_tag_not_attached_to_a_number_leaves_the_number_reported():
 ])
 def test_masked_regions_not_reported(text):
     assert untagged(text, []) == []
+
+
+def test_front_matter_masked():
+    text = "---\nalpha: 0.5\nbeta: 1e-3\n---\nx is 0.25\n"
+    assert untagged(text, []) == [(5, "0.25")]
+    m = mask(text)
+    assert len(m) == len(text) and m.count("\n") == text.count("\n")
+    assert "0.5" not in m and "0.25" in m
+    # only a leading block; a later `---` pair is a thematic break, not front matter
+    assert _nums("x\n---\ny 0.5\n---\n") == ["0.5"]
+
+
+def test_thousands_separator_matches_untagged_ok():
+    assert _nums("a total of 1,234.5 counts", [1234.5]) == []
 
 
 def test_crlf_line_numbers():
@@ -128,6 +145,15 @@ def test_crlf_and_empty_manuscript(project):
     [f] = _untagged(project)
     assert f.path == "papers/paper-a/manuscript/b.md"
     assert "line 3 (0.5)" in f.message
+
+
+def test_unparseable_untagged_ok_is_a_schema_warning(project):
+    make_paper(project, untagged_ok=[0.5, "1e-3", "beta", "nan"])
+    found = [f for f in run_checks(project, fast=True) if f.rule == "paper-schema"]
+    msgs = [f.message for f in found if f.level == "warning"]
+    assert any("'beta'" in m and "untagged_ok" in m for m in msgs)
+    assert any("'nan'" in m for m in msgs)
+    assert not any("0.5" in m or "1e-3" in m for m in msgs)
 
 
 def test_dropped_and_broken_papers_skipped(project):

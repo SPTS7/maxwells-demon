@@ -16,16 +16,19 @@ from decimal import Decimal, InvalidOperation
 from maxwells_demon import papers
 from maxwells_demon.checks import Finding, register
 from maxwells_demon.checks.numbers import NUMBER_TAG
-from maxwells_demon.literature.citations import _FENCE, _SPAN
+from maxwells_demon.literature.citations import mask_code
 from maxwells_demon.papers import ManuscriptFile
 
+_FRONT_MATTER = re.compile(r"\A---[ \t]*\r?\n.*?^---[ \t]*$", re.M | re.S)
 _STRIP = re.compile(r"[ \t]*\[C-\d{4,}\]")
 _COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.S)
 _LINK_TARGET = re.compile(r"(?<=\])\([^)\n]*\)")
 _URL = re.compile(r"https?://\S+")
 _PM = r"(?:±|\+/-|\+-)"
 _VALUE = re.compile(
-    r"(?<![\w.])(-?\d+(?:\.\d+)*)"                   # 1: digits, possibly dotted
+    # 1: digits, possibly dotted (`1.2.3`), with thousands separators (`1,234.5`) or a
+    # bare fraction (`.05`); `,` in the lookbehind keeps `12,34.5` from giving `34.5`
+    r"(?<![\w.,])(-?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)*|\.\d+))"
     r"(?:([eE][-+]?\d+)|\s*×\s*10\^\{?([-+]?\d+)\}?)?"  # 2: e-exponent, 3: × 10^n
     rf"(\s*{_PM}|\s?%)?")                             # 4: uncertainty or percent follows
 _AFTER_PM = re.compile(rf"{_PM}\s*$")
@@ -61,22 +64,25 @@ def quotes(f: ManuscriptFile) -> list[Quote]:
 
 
 def mask(text: str) -> str:
-    """Same length, newlines kept; code, HTML comments, link targets and URLs blanked."""
-    for pattern in (_FENCE, _COMMENT, _SPAN, _LINK_TARGET, _URL):
+    """Same length, newlines kept; a leading YAML front-matter block, code, HTML
+    comments, link targets and URLs blanked."""
+    text = mask_code(_FRONT_MATTER.sub(_blank, text))
+    for pattern in (_COMMENT, _LINK_TARGET, _URL):
         text = pattern.sub(_blank, text)
     return text
 
 
+def parse_ok(v: float | str) -> Decimal | None:
+    """An `untagged_ok` entry as a finite Decimal, or None if it is not a number."""
+    try:
+        d = Decimal(str(v).strip().replace(",", ""))
+    except (InvalidOperation, ValueError):
+        return None
+    return d if d.is_finite() else None
+
+
 def _ok_set(ok: list[float | str]) -> set[Decimal]:
-    out = set()
-    for v in ok:
-        try:
-            d = Decimal(str(v).strip())
-        except (InvalidOperation, ValueError):
-            continue
-        if d.is_finite():
-            out.add(d)
-    return out
+    return {d for d in map(parse_ok, ok) if d is not None}
 
 
 def untagged(text: str, ok: list[float | str]) -> list[tuple[int, str]]:
@@ -98,7 +104,7 @@ def untagged(text: str, ok: list[float | str]) -> list[tuple[int, str]]:
         if _AFTER_PM.search(before) or _XREF.search(before):
             continue  # an uncertainty of the value before, or a cross-reference
         number = f"{digits}e{times}" if times else digits + (exp or "")
-        if Decimal(number) in allowed:
+        if Decimal(number.replace(",", "")) in allowed:
             continue
         out.append((_line(text, s), number))
     return out

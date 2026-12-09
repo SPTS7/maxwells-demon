@@ -1,6 +1,7 @@
 """paper-schema: every `papers/<slug>/` has a valid paper.yaml naming its own folder."""
 from maxwells_demon import papers
 from maxwells_demon.checks import Finding, register
+from maxwells_demon.checks.paper_numbers import parse_ok
 
 CACHE_PATTERN = "papers/**"
 
@@ -20,6 +21,11 @@ def paper_schema(project) -> list[Finding]:
         if r.model.slug != r.slug:
             out.append(Finding("error", "paper-schema", r.rel,
                                f"slug {r.model.slug} does not match folder name {r.slug}"))
+        for v in r.model.untagged_ok:
+            if parse_ok(v) is None:
+                out.append(Finding("warning", "paper-schema", r.rel,
+                                   f"untagged_ok entry {v!r} is not a number; it silences "
+                                   "nothing"))
     if live and CACHE_PATTERN not in project.config.cache_exclude:
         out.append(Finding("warning", "paper-schema", ".demon/config.yaml",
                            f'add "{CACHE_PATTERN}" to cache_exclude: editing a figure '
