@@ -199,17 +199,43 @@ def test_commit_flag_commits_only_literature_record(project, monkeypatch):
     assert r.output.splitlines()[-2:] == ["up to date", "nothing committed"]
 
 
-def test_commit_refused_when_fast_check_fails(project, monkeypatch):
+def test_unrelated_check_error_does_not_block_commit(project, monkeypatch):
     _add(project, monkeypatch)
     bad = project.root / "claims" / "C-0001-broken.md"
     bad.parent.mkdir(exist_ok=True)
     bad.write_text("---\nid: [\n---\n", encoding="utf-8")
+    from maxwells_demon.checks import run_checks
+    assert any(f.level == "error" for f in run_checks(project, fast=True))
+    r = _cli(project, monkeypatch, "--commit")
+    assert r.exit_code == 0, r.output + r.stderr
+    assert r.output.splitlines()[-1].startswith("committed ")
+    assert "claims/C-0001-broken.md" in gitutil.git(project.root, "status", "--porcelain")
+
+
+def test_literature_check_error_blocks_commit(project, monkeypatch):
+    _add(project, monkeypatch)
+    note = project.root / "papers" / "note.md"
+    note.parent.mkdir(exist_ok=True)
+    note.write_text("As shown [@nobody2000x].\n", encoding="utf-8")
     head = gitutil.head(project.root)
     r = _cli(project, monkeypatch, "--commit")
     assert r.exit_code == 1
-    assert r.stderr.startswith("error: `demon check --fast` fails")
+    assert r.stderr.startswith("error: literature checks fail")
+    assert "citations" in r.stderr and "nobody2000x" in r.stderr
     assert gitutil.head(project.root) == head
     assert (project.root / "literature" / "WANTED.md").is_file()  # refreshed, not committed
+
+
+@pytest.mark.parametrize("args", [["add", "--title", "t"], ["show", KEY], ["fetch"]])
+def test_commit_with_subcommand_refused(project, monkeypatch, args):
+    _add(project, monkeypatch)
+    before = (project.root / "literature" / "refs.yaml").read_bytes()
+    r = _cli(project, monkeypatch, "--commit", *args)
+    assert r.exit_code == 1
+    assert r.stderr.strip() == ("error: --commit applies to bare `demon refs`; run the "
+                                "subcommand, then `demon refs --commit`")
+    assert (project.root / "literature" / "refs.yaml").read_bytes() == before
+    assert not (project.root / "literature" / "WANTED.md").exists()
 
 
 def test_show_lists_pdf_summary_and_users(project, monkeypatch):
