@@ -139,15 +139,12 @@ def test_commands_outside_an_import(project, monkeypatch):
         assert "no import in progress" in r.output
 
 
-def test_guide_prints_skill_or_fails_clearly(messy, monkeypatch):
+def test_guide_prints_the_skill_body(messy, monkeypatch):
     from maxwells_demon.resources import load_skills
     st.start(messy.root)
     r = run(messy.root, monkeypatch, "guide")
-    skill = load_skills().get("adopt-project")
-    if skill is None:
-        assert r.exit_code == 1 and "error: adopt-project skill not found" in r.output
-    else:
-        assert r.exit_code == 0 and skill.body.strip().splitlines()[0] in r.output
+    assert r.exit_code == 0, r.output
+    assert r.output.strip() == load_skills()["adopt-project"].body.strip()
 
 
 def test_guide_uses_project_override(messy, monkeypatch):

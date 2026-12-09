@@ -37,7 +37,7 @@ def test_out_of_order_raises():
 
 
 def test_block_within_cap():
-    assert len(SHIPPED) == 30
+    assert len(SHIPPED) == 31
     assert tokens(render_block([], None)) <= 600  # the block text alone
     assert tokens(render_block(SHIPPED, ".claude/skills")) <= 780  # plus the skill list
 

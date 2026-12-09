@@ -14,11 +14,15 @@ from maxwells_demon.checks.records import study_dirs
 from maxwells_demon.frontmatter import read_yaml
 from maxwells_demon.lock import _AMENDMENT_NAME
 from maxwells_demon.model.study import StudyMeta
+from maxwells_demon.adopt import STATE_FILE as ADOPT_STATE
 from maxwells_demon.project import Project
 from maxwells_demon.state import check_counts, checks_line, status_text
 
 SETUP_PENDING = ("Setup pending: before any other work, run the setup-project skill yourself "
                  "in this conversation (it interviews the user; do not delegate it).")
+ADOPT_PENDING = ("Import in progress: before any other work, follow the adopt-project skill "
+                 "yourself in this conversation (`demon adopt guide` prints it; do not "
+                 "delegate it).")
 CONTEXT_LIMIT = 6000
 TRUNCATED = "… truncated; read STATE.md"
 NEXT_CHARS = 100
@@ -61,7 +65,8 @@ def session_start(payload: dict, project: Project | None = None) -> tuple[int, s
     proj = _project(payload, project)
     parts = []
     if proj.config.setup == "pending":
-        parts.append(SETUP_PENDING)
+        importing = (proj.root / ADOPT_STATE).is_file()
+        parts.append(ADOPT_PENDING if importing else SETUP_PENDING)
     state = proj.root / "STATE.md"
     if state.is_file():  # STATE.md already lists studies, approvals and decisions
         from maxwells_demon.literature.refresh import status_line
@@ -75,7 +80,7 @@ def session_start(payload: dict, project: Project | None = None) -> tuple[int, s
         parts += ["",
                   state.read_text(encoding="utf-8", errors="replace").rstrip("\n")]
     else:
-        parts.append(status_text(proj, setup_step=False))  # SETUP_PENDING said it
+        parts.append(status_text(proj, setup_step=False))  # SETUP_PENDING / ADOPT_PENDING said it
     out = "\n".join(parts) + "\n"
     if len(out) > CONTEXT_LIMIT:
         keep = out[:CONTEXT_LIMIT - len(TRUNCATED) - 2]

@@ -84,15 +84,16 @@ PLAN2_SKILLS = {"find-papers", "summarize-paper", "literature-review", "cite-che
 PHYSICS_PRACTICE_SKILLS = {"validate-code", "discrepancy", "derive"}
 PAPER_SKILLS = {"new-paper", "paper-writing", "figure-style", "export-paper"}
 SELF_USE_SKILLS = {"using-demon"}
+ADOPT_SKILLS = {"adopt-project"}
 ALL_SKILLS = (PLAN3_SKILLS | PLAN2_SKILLS | PHYSICS_PRACTICE_SKILLS | PAPER_SKILLS
-              | SELF_USE_SKILLS)
+              | SELF_USE_SKILLS | ADOPT_SKILLS)
 
 
 def test_all_skills_and_six_roles_shipped():
     assert sorted(load_agents()) == sorted(
         ["setup", "researcher", "reviewer", "writer", "librarian", "clerk"])
     assert set(load_skills()) == ALL_SKILLS
-    assert len(load_skills()) == len(ALL_SKILLS) == 30
+    assert len(load_skills()) == len(ALL_SKILLS) == 31
     assert PAPER_SKILLS <= set(load_skills())
 
 
