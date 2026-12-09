@@ -114,3 +114,27 @@ def test_tracked_tree_matching_is_case_sensitive_everywhere(project, monkeypatch
     monkeypatch.setattr(os.path, "normcase", lambda s: s.lower())
     paths = [p for p, _ in gitutil.tracked_tree(root, ["LOG/*"])]
     assert "log/x.md" in paths
+
+
+def test_glob_star_does_not_cross_slash():
+    m = gitutil.glob_match
+    assert m("studies/S-001-x/runs/R-1/metadata.json", "studies/*/runs/**")
+    assert not m("studies/S-001-x/code/runs/x.py", "studies/*/runs/**")
+    assert m("README.md", "**/*.md") and m("a/b/c.md", "**/*.md")
+    assert not m("a/b.py", "**/*.md")
+    assert m("log/2026/12.md", "log/**") and not m("logs/x", "log/**")
+    assert m("studies/S-001-x/study.yaml", "studies/*/study.yaml")
+    assert not m("studies/S-001-x/sub/study.yaml", "studies/*/study.yaml")
+    assert not m("log/a/b", "log/*") and m("log/a", "log/*")
+    assert m("a/x/y/b.txt", "a/**/b.txt") and m("a/b.txt", "a/**/b.txt")
+    assert m("f1.txt", "f?.txt") and m("fa.txt", "f[a-c].txt") and not m("fd.txt", "f[!d].txt")
+
+
+def test_tracked_tree_keeps_code_under_a_runs_folder(project):
+    root = project.root
+    code = _write(root, "studies/S-001-x/code/runs/x.py")
+    out = _write(root, "studies/S-001-x/runs/R-1/metadata.json")
+    gitutil.commit(root, [code, out], "f", {})
+    paths = [p for p, _ in gitutil.tracked_tree(root, project.config.cache_exclude)]
+    assert "studies/S-001-x/code/runs/x.py" in paths
+    assert "studies/S-001-x/runs/R-1/metadata.json" not in paths
