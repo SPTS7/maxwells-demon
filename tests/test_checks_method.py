@@ -276,7 +276,8 @@ def test_approval_before_change_does_not_count(project):
 
 
 def test_study_approved(project):
-    sdir = _study(project)
+    _locked_run(project)
+    sdir = next((project.root / "studies").glob("S-001-*"))
     data = read_yaml(sdir / "study.yaml")
     data.update(status="closed", verdict="supported")
     write_yaml(sdir / "study.yaml", data)

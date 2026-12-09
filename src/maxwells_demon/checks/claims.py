@@ -12,6 +12,7 @@ from maxwells_demon import gitutil
 from maxwells_demon.checks import Finding, register
 from maxwells_demon.checks.records import (load_records, load_runs, markdown_files, rel,
                                            study_dirs)
+from maxwells_demon.lock import lock_commit
 from maxwells_demon.model.claim import Claim
 from maxwells_demon.model.study import StudyMeta
 
@@ -107,6 +108,55 @@ def pending_claims(project) -> dict[str, str]:
     return {r.model.id: r.rel for r in records
             if r.kind == "claim" and not r.error and r.model.status in PROMOTED
             and not claim_approved(project, r.model, reviews)}
+
+
+CONFIRMING = ("supported", "refuted", "inconclusive")
+
+
+def verdict_problems(project, study: StudyMeta, runs=None) -> list[str]:
+    """Why `study`'s status/verdict combination is not allowed (empty if it is).
+    Shared by the `verdict` rule and `demon approve`."""
+    out: list[str] = []
+    v, sid = study.verdict, study.id
+    if study.status == "closed" and v is None:
+        out.append(f"{sid} is closed but has no verdict")
+    if v is None:
+        return out
+    if study.status != "closed":
+        out.append(f"{sid} has verdict {v!r} but status {study.status!r}; "
+                   "a verdict is only allowed on a closed study")
+    if study.mode == "exploratory" and v != "exploratory":
+        out.append(f"{sid} is an exploratory study; its verdict must be 'exploratory', "
+                   f"not {v!r}")
+    if study.mode != "exploratory" and v == "exploratory":
+        out.append(f"{sid} is confirmatory; verdict 'exploratory' is only for "
+                   "exploratory studies")
+    if v in CONFIRMING:
+        if study.lock_hash is None:
+            out.append(f"{sid} verdict {v!r} needs a locked preregistration (no lock_hash)")
+        else:
+            try:
+                locked = lock_commit(project, sid) is not None
+            except gitutil.GitError:
+                locked = False
+            if not locked:
+                out.append(f"{sid} verdict {v!r} needs a Demon-Lock commit for the study")
+        if runs is None:
+            runs = load_runs(project)
+        if not any(r.study_id == sid and not r.error and r.model.exit_code == 0
+                   and r.model.mode == "confirmatory" for r in runs):
+            out.append(f"{sid} verdict {v!r} needs at least one successful "
+                       "confirmatory run")
+    return out
+
+
+@register("verdict")
+def verdict(project) -> list[Finding]:
+    runs = load_runs(project)
+    return [Finding("error", "verdict", r.rel, msg)
+            for r in load_records(project)
+            if r.kind == "study" and not r.error
+            for msg in verdict_problems(project, r.model, runs)]
 
 
 @register("exploratory-backing")

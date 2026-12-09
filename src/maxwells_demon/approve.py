@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from maxwells_demon import gitutil
-from maxwells_demon.checks.claims import review_qualifies, target_path
+from maxwells_demon.checks.claims import review_qualifies, target_path, verdict_problems
 from maxwells_demon.frontmatter import read_md, read_yaml
 from maxwells_demon.model.claim import Claim
 from maxwells_demon.model.review import Review
@@ -106,6 +106,10 @@ def approve(project: Project, target_id: str, *, stdin=sys.stdin, input_fn=input
     if not review_qualifies(project, target_id, path, reviews):
         raise ApproveError(f"no passed review of {target_id} at level {level} or higher "
                            f"postdates the last change to {rel}; review it again")
+    if not target_id.startswith("C-"):
+        problems = verdict_problems(project, StudyMeta(**read_yaml(path)))
+        if problems:
+            raise ApproveError("cannot approve this verdict: " + "; ".join(problems))
     print(summary)
     if input_fn(f"Type 'yes' to approve {target_id}: ").strip() != "yes":
         raise ApproveError("aborted: approval not given")
