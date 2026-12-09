@@ -34,8 +34,11 @@ def _load_rules() -> None:
 def run_checks(project: Project, fast: bool = False) -> list[Finding]:
     _load_rules()
     findings: list[Finding] = []
-    for _name, is_fast, fn in RULES:
+    for name, is_fast, fn in RULES:
         if fast and not is_fast:
             continue
-        findings.extend(fn(project))
+        try:
+            findings.extend(fn(project))
+        except Exception as e:  # one broken rule must not hide the others
+            findings.append(Finding("error", "rule-crash", "", f"{name}: {e}"))
     return findings

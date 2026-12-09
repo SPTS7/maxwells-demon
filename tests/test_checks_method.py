@@ -1,0 +1,378 @@
+import json
+import sys
+
+import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+from maxwells_demon import gitutil
+from maxwells_demon.approve import approve
+from maxwells_demon.checks import RULES, register, run_checks
+from maxwells_demon.checks.claims import claim_approved, study_approved
+from maxwells_demon.checks.numbers import NUMBER_TAG, quoted_matches
+from maxwells_demon.checks.records import scan_ids
+from maxwells_demon.frontmatter import read_md, read_yaml, write_md, write_yaml
+from maxwells_demon.lock import lock_study
+from maxwells_demon.new import PREREG_HEADINGS, new_claim, new_review, new_study
+from maxwells_demon.runs import run_study
+
+
+class Tty:
+    def isatty(self):
+        return True
+
+
+def _rules(findings, rule):
+    return [f for f in findings if f.rule == rule]
+
+
+def _errors(findings):
+    return [f for f in findings if f.level == "error"]
+
+
+def _commit_all(project, msg="wip"):
+    gitutil.git(project.root, "add", "-A")
+    gitutil.git(project.root, "commit", "-q", "--allow-empty", "-m", msg)
+
+
+def _study(project, mode="confirmatory"):
+    sdir = new_study(project, "demo", "Q-01")
+    body = "\n".join(f"## {h}\n\ncontent for {h}\n" for h in PREREG_HEADINGS)
+    (sdir / "prereg.md").write_text(body, encoding="utf-8", newline="\n")
+    if mode != "confirmatory":
+        data = read_yaml(sdir / "study.yaml")
+        data["mode"] = mode
+        write_yaml(sdir / "study.yaml", data)
+    _commit_all(project, "study")
+    return sdir
+
+
+def _claim(project, status="measured", values=None, source=None):
+    path = new_claim(project, "a measured thing")
+    meta, body = read_md(path)
+    meta["status"] = status
+    meta["values"] = values if values is not None else {"x": 0.731}
+    meta["source"] = source if source is not None else {}
+    write_md(path, meta, body)
+    return path
+
+
+def _set(path, **kv):
+    meta, body = read_md(path)
+    meta.update(kv)
+    write_md(path, meta, body)
+
+
+def _pass_review(project, target, level="L1"):
+    p = new_review(project, target, level)
+    _set(p, result="passed")
+    _commit_all(project, "review")
+    return p
+
+
+# --- prereg-integrity -------------------------------------------------------
+
+def test_prereg_edit_detected(project):
+    sdir = _study(project)
+    lock_study(project, "S-001")
+    assert _rules(run_checks(project, fast=True), "prereg-integrity") == []
+    with (sdir / "prereg.md").open("a", encoding="utf-8", newline="\n") as f:
+        f.write(" ")  # whitespace only
+    f = _rules(run_checks(project, fast=True), "prereg-integrity")
+    assert f and f[0].level == "error" and f[0].path.endswith("prereg.md")
+
+
+def test_amendment_edit_detected(project):
+    from maxwells_demon.lock import lock_amendment
+    sdir = _study(project)
+    lock_study(project, "S-001")
+    a = sdir / "amendments" / "A-01-2026-12-09.md"
+    a.write_text("# change\n", encoding="utf-8", newline="\n")
+    lock_amendment(project, "S-001", a, results_seen=False)
+    assert _rules(run_checks(project, fast=True), "prereg-integrity") == []
+    a.write_text("# changed\n", encoding="utf-8", newline="\n")
+    f = _rules(run_checks(project, fast=True), "prereg-integrity")
+    assert f and "A-01" in f[0].message
+    a.unlink()
+    f = _rules(run_checks(project, fast=True), "prereg-integrity")
+    assert f and "A-01" in f[0].message
+
+
+# --- run-order / run-metadata ----------------------------------------------
+
+def _hand_run(project, sdir, run_id, **over):
+    meta = read_yaml(sdir / "study.yaml")
+    data = dict(run_id=run_id, study="S-001", mode="confirmatory", command=["x"],
+                params={}, seed=0, commit=gitutil.head(project.root), dirty=False,
+                env_hash="e", lock_hash=meta.get("lock_hash"), cache_key="k",
+                cache_hit_of=None, started="t", finished="t", exit_code=0,
+                outputs={}, stored_only=[])
+    data.update(over)
+    rdir = sdir / "runs" / run_id
+    rdir.mkdir(parents=True)
+    (rdir / "metadata.json").write_text(json.dumps(data), encoding="utf-8")
+    gitutil.commit(project.root, [rdir], f"run: S-001 {run_id}", {"Demon-Run": run_id})
+    return rdir
+
+
+def test_run_before_lock_flagged(project):
+    sdir = _study(project)
+    before_lock = gitutil.head(project.root)
+    lock_study(project, "S-001")
+    run_study(project, "S-001", [sys.executable, "-c", "pass"])
+    assert _rules(run_checks(project), "run-order") == []
+    _hand_run(project, sdir, "R-20000101-000000-aaaaaa", commit=before_lock)
+    f = _rules(run_checks(project), "run-order")
+    assert len(f) == 1 and f[0].level == "error"
+    assert "R-20000101-000000-aaaaaa" in f[0].path
+
+
+def test_run_lock_hash_mismatch(project):
+    sdir = _study(project)
+    lock_study(project, "S-001")
+    _hand_run(project, sdir, "R-1", lock_hash="0" * 64)
+    f = _rules(run_checks(project), "run-order")
+    assert f and "lock_hash" in f[0].message
+
+
+def test_run_metadata_rules(project):
+    sdir = _study(project)
+    lock_study(project, "S-001")
+    _hand_run(project, sdir, "R-dirty", dirty=True)
+    rdir = sdir / "runs" / "R-broken"
+    rdir.mkdir()
+    (rdir / "metadata.json").write_text('{"run_id": "R-broken"}', encoding="utf-8")
+    (sdir / "runs" / "R-empty").mkdir()
+    f = _rules(run_checks(project, fast=True), "run-metadata")
+    paths = {x.path.split("/")[3] for x in f}
+    assert paths == {"R-dirty", "R-broken", "R-empty"}
+    assert all(x.level == "error" for x in f)
+
+
+def test_exploratory_dirty_run_is_fine(project):
+    _study(project)
+    (project.root / "stray.txt").write_text("x", encoding="utf-8")
+    run_study(project, "S-001", [sys.executable, "-c", "pass"], exploratory=True)
+    assert _rules(run_checks(project), "run-metadata") == []
+
+
+# --- exploratory-backing ----------------------------------------------------
+
+def test_exploratory_cannot_back_measured(project):
+    _study(project, mode="exploratory")
+    c = _claim(project, "measured", source={"study": "S-001"})
+    f = _rules(run_checks(project, fast=True), "exploratory-backing")
+    assert f and f[0].level == "error" and f[0].path == "claims/C-0001.md"
+    _set(c, status="open")
+    assert _rules(run_checks(project, fast=True), "exploratory-backing") == []
+
+
+def test_exploratory_run_cannot_back_exact(project):
+    _study(project)
+    meta = run_study(project, "S-001", [sys.executable, "-c", "pass"], exploratory=True)
+    _claim(project, "exact", source={"study": "S-001", "run": meta.run_id})
+    f = _rules(run_checks(project, fast=True), "exploratory-backing")
+    assert f and meta.run_id in f[0].message
+
+
+# --- promotion / pending-use ------------------------------------------------
+
+def test_promotion_commit_allowed_but_pending(project):
+    _claim(project, "measured")
+    _commit_all(project, "promote C-0001")
+    assert _errors(run_checks(project, fast=True)) == []
+    full = run_checks(project)
+    assert _errors(full) == []
+    w = _rules(full, "promotion")
+    assert len(w) == 1 and w[0].level == "warning" and "pending approval" in w[0].message
+
+
+def test_pending_claim_quoted_is_error(project):
+    _claim(project, "measured")
+    (project.root / "log").mkdir(exist_ok=True)
+    (project.root / "log" / "x.md").write_text("0.73 [C-0001]\n", encoding="utf-8")
+    _commit_all(project)
+    assert _rules(run_checks(project), "pending-use") == []
+    (project.root / "STATE.md").write_text("result 0.73 [C-0001]\n", encoding="utf-8")
+    assert _errors(run_checks(project, fast=True)) == []  # pending-use is a slow rule
+    f = _rules(run_checks(project), "pending-use")
+    assert len(f) == 1 and f[0].level == "error" and f[0].path == "STATE.md"
+
+
+def test_pending_claim_backing_closed_verdict(project):
+    sdir = _study(project)
+    _claim(project, "measured", source={"study": "S-001"})
+    _commit_all(project)
+    assert _rules(run_checks(project), "pending-use") == []
+    data = read_yaml(sdir / "study.yaml")
+    data.update(status="closed", verdict="supported")
+    write_yaml(sdir / "study.yaml", data)
+    _commit_all(project)
+    full = run_checks(project)
+    f = _rules(full, "pending-use")
+    assert f and f[0].path == "claims/C-0001.md" and "S-001" in f[0].message
+    assert any(w.path.endswith("study.yaml") and w.level == "warning"
+               for w in _rules(full, "promotion"))
+
+
+def test_approved_claim_clean(project):
+    _study(project)
+    c = _claim(project, "measured", source={"study": "S-001"})
+    _commit_all(project, "promote")
+    (project.root / "STATE.md").write_text("x = 0.73 [C-0001]\n", encoding="utf-8")
+    _commit_all(project)
+    _pass_review(project, "C-0001")
+    assert not claim_approved(project, "C-0001")
+    approve(project, "C-0001", stdin=Tty(), input_fn=lambda _: "yes")
+    assert claim_approved(project, "C-0001")
+    assert run_checks(project) == []
+    # an uncommitted change makes it pending again
+    _set(c, values={"x": 0.7312})
+    assert not claim_approved(project, "C-0001")
+    # a committed change after approval also needs a new review + approval
+    _commit_all(project)
+    assert not claim_approved(project, "C-0001")
+    assert _rules(run_checks(project), "pending-use")
+
+
+def _approval_commit(project, target):
+    gitutil.commit(project.root, [], f"approve: {target}", {"Demon-Approved": target},
+                   allow_empty=True)
+
+
+def test_review_level_and_reviewed_commit(project):
+    _study(project)
+    _claim(project, "measured", source={"study": "S-001"})
+    _commit_all(project)
+    root = gitutil.git(project.root, "rev-list", "--max-parents=0", "HEAD")
+    # stale review: reviewed_commit predates the claim's last change
+    p = _pass_review(project, "C-0001", "L1")
+    _set(p, reviewed_commit=root)
+    _commit_all(project)
+    _approval_commit(project, "C-0001")
+    assert not claim_approved(project, "C-0001")
+    # fresh L1 review: enough at L1, not at L2
+    _pass_review(project, "C-0001", "L1")
+    assert claim_approved(project, "C-0001")
+    project.config.review.promotion_level = "L2"
+    assert not claim_approved(project, "C-0001")
+    _pass_review(project, "C-0001", "L2")
+    assert claim_approved(project, "C-0001")
+
+
+def test_approval_before_change_does_not_count(project):
+    _study(project)
+    c = _claim(project, "measured", source={"study": "S-001"})
+    _commit_all(project)
+    _approval_commit(project, "C-0001")
+    _set(c, values={"x": 0.9})
+    _commit_all(project)
+    _pass_review(project, "C-0001", "L1")
+    assert not claim_approved(project, "C-0001")
+
+
+def test_study_approved(project):
+    sdir = _study(project)
+    data = read_yaml(sdir / "study.yaml")
+    data.update(status="closed", verdict="supported")
+    write_yaml(sdir / "study.yaml", data)
+    _commit_all(project)
+    assert not study_approved(project, "S-001")
+    _pass_review(project, "S-001")
+    approve(project, "S-001", stdin=Tty(), input_fn=lambda _: "yes")
+    assert study_approved(project, "S-001")
+    assert _rules(run_checks(project), "promotion") == []
+
+
+def test_uncommitted_claim_does_not_crash(project):
+    _study(project)
+    _claim(project, "measured", source={"study": "S-001"})  # never committed
+    (project.root / "STATE.md").write_text("0.73 [C-0001]\n", encoding="utf-8")
+    full = run_checks(project)
+    assert _rules(full, "rule-crash") == []
+    assert _rules(full, "promotion") and _rules(full, "pending-use")
+    assert not claim_approved(project, "C-0001")
+
+
+# --- numbers ----------------------------------------------------------------
+
+def test_numbers_match_with_rounding(project):
+    _claim(project, "open", values={"x": 0.731, "ys": [1.5, 2.25]})
+    state = project.root / "STATE.md"
+
+    def num_errors(text):
+        state.write_text(text, encoding="utf-8")
+        return _rules(run_checks(project, fast=True), "numbers")
+
+    assert num_errors("x is 0.73 [C-0001]\n") == []
+    assert num_errors("x is 7.3e-1 [C-0001]\n") == []
+    assert num_errors("y is 2.2 [C-0001] or 2.25 [C-0001] or 2 [C-0001]\n") == []
+    f = num_errors("x is 0.74 [C-0001]\n")
+    assert len(f) == 1 and f[0].level == "error" and f[0].path == "STATE.md"
+    assert num_errors("x is 0.73 [C-0042]\n")
+    assert num_errors("x is 7.4e-1 [C-0001]\n")
+
+
+def test_numbers_refuted_or_superseded(project):
+    c = _claim(project, "refuted", values={"x": 0.731})
+    (project.root / "STATE.md").write_text("0.73 [C-0001]\n", encoding="utf-8")
+    assert _rules(run_checks(project, fast=True), "numbers")
+    _set(c, status="open", superseded_by="C-0002")
+    assert _rules(run_checks(project, fast=True), "numbers")
+    _set(c, superseded_by=None)
+    assert _rules(run_checks(project, fast=True), "numbers") == []
+
+
+def test_numbers_scan_scope(project):
+    _claim(project, "open", values={"x": 0.731})
+    sdir = new_study(project, "demo", "Q-01")
+    bad = "0.99 [C-0001]\n"
+    for rel in ("log/a.md", "archive/a.md", "claims/notes.md", ".demon/a.md",
+                f"{sdir.relative_to(project.root).as_posix()}/reviews/RV-x.md", "notes.txt"):
+        p = project.root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(bad, encoding="utf-8")
+    assert _rules(run_checks(project, fast=True), "numbers") == []
+    (sdir / "notes" / "n.md").write_text(bad, encoding="utf-8")
+    f = _rules(run_checks(project, fast=True), "numbers")
+    assert len(f) == 1 and f[0].path.endswith("notes/n.md")
+
+
+@settings(max_examples=300, deadline=None)
+@given(x=st.floats(min_value=-1e9, max_value=1e9, allow_nan=False, allow_infinity=False),
+       k=st.integers(min_value=0, max_value=8))
+def test_numbers_roundtrip(x, k):
+    q = f"{x:.{k}f}"
+    m = NUMBER_TAG.search(f"value {q} [C-0001]")
+    assert m and m.group(1) == q
+    assert quoted_matches(q, [x])
+
+
+@settings(max_examples=200, deadline=None)
+@given(x=st.floats(min_value=-1e30, max_value=1e30, allow_nan=False, allow_infinity=False),
+       s=st.integers(min_value=1, max_value=8))
+def test_numbers_roundtrip_scientific(x, s):
+    q = f"{x:.{s - 1}e}"
+    assert quoted_matches(q, [x])
+
+
+# --- framework rulings --------------------------------------------------------
+
+def test_rule_crash_becomes_finding(project):
+    @register("boom-demo")
+    def boom(p):
+        raise ValueError("kaput")
+    try:
+        f = _rules(run_checks(project, fast=True), "rule-crash")
+        assert len(f) == 1 and f[0].level == "error" and f[0].path == ""
+        assert f[0].message == "boom-demo: kaput"
+    finally:
+        RULES[:] = [r for r in RULES if r[0] != "boom-demo"]
+
+
+def test_decision_id_pattern_unified(project):
+    project.decisions_dir.mkdir(exist_ok=True)
+    (project.decisions_dir / "D-001.md").write_text("---\nid: D-001\ndate: 2026-01-01\n---\n",
+                                                    encoding="utf-8")
+    assert "D-001" in scan_ids(project)
+    assert _rules(run_checks(project, fast=True), "schema") == []

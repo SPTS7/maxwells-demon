@@ -1,4 +1,6 @@
 """Shared discovery and parsing of project records (never raises on bad files)."""
+import json
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -7,8 +9,13 @@ from maxwells_demon.frontmatter import read_md, read_yaml
 from maxwells_demon.model.claim import Claim
 from maxwells_demon.model.decision import Decision
 from maxwells_demon.model.review import Review
+from maxwells_demon.model.run import RunMetadata
 from maxwells_demon.model.study import StudyMeta
 from maxwells_demon.project import Project
+
+
+# One decision-file pattern for load_records and scan_ids.
+DECISION_FILE = re.compile(r"^(D-\d{3,})(-.*)?\.md$")
 
 
 @dataclass
@@ -62,7 +69,7 @@ def load_records(project: Project) -> list[Record]:
             out.append(_record(project, "claim", p, p.stem, _md_meta, Claim))
     if project.decisions_dir.is_dir():
         for p in sorted(project.decisions_dir.glob("D-*.md")):
-            m = re.match(r"^(D-\d+)", p.name)
+            m = DECISION_FILE.match(p.name)
             out.append(_record(project, "decision", p, m.group(1) if m else p.stem,
                                _md_meta, Decision))
     return out
@@ -71,7 +78,7 @@ def load_records(project: Project) -> list[Record]:
 _ID_PATTERNS = [
     (re.compile(r"^(S-\d+)-"), True),
     (re.compile(r"^(C-\d+)\.md$"), False),
-    (re.compile(r"^(D-\d+)-.*\.md$"), False),
+    (DECISION_FILE, False),
     (re.compile(r"^(RV-\d+)-.*\.md$"), False),
 ]
 
@@ -89,4 +96,72 @@ def scan_ids(project: Project) -> dict[str, list[str]]:
                 if m and p.is_dir() == want_dir:
                     found.setdefault(m.group(1), []).append(rel(project, p))
                     break
+    return found
+
+
+@dataclass
+class RunRecord:
+    study_id: str
+    run_dir: Path
+    rel: str           # posix path of metadata.json (or the run folder if it is missing)
+    model: RunMetadata | None = None
+    error: str | None = None
+
+
+def study_dirs(project: Project) -> dict[str, Path]:
+    """Map study ID to its folder (`studies/S-nnn-slug`)."""
+    found: dict[str, Path] = {}
+    if project.studies_dir.is_dir():
+        for d in sorted(p for p in project.studies_dir.iterdir() if p.is_dir()):
+            m = re.match(r"^(S-\d+)-", d.name)
+            if m:
+                found.setdefault(m.group(1), d)
+    return found
+
+
+def load_runs(project: Project) -> list[RunRecord]:
+    """Every run folder under studies/*/runs/ with its parsed metadata (never raises)."""
+    out: list[RunRecord] = []
+    for sid, sdir in study_dirs(project).items():
+        runs = sdir / "runs"
+        if not runs.is_dir():
+            continue
+        for rdir in sorted(p for p in runs.iterdir() if p.is_dir()):
+            mpath = rdir / "metadata.json"
+            if not mpath.is_file():
+                out.append(RunRecord(sid, rdir, rel(project, rdir),
+                                     error="metadata.json is missing"))
+                continue
+            rec = RunRecord(sid, rdir, rel(project, mpath))
+            try:
+                data = json.loads(mpath.read_text(encoding="utf-8"))
+                if not isinstance(data, dict):
+                    raise ValueError("metadata.json is not a JSON object")
+                rec.model = RunMetadata.model_validate(data)
+            except Exception as e:
+                rec.error = " ".join(str(e).split())
+            out.append(rec)
+    return out
+
+
+_SKIP_DIRS = {".git", ".venv", ".demon"}
+_SKIP_TOP = {"claims", "log", "archive"}
+
+
+def markdown_files(project: Project) -> list[Path]:
+    """`*.md` files where claims are quoted: everything except claims/, log/, archive/,
+    studies/*/reviews/, .demon/, .venv/ and .git/."""
+    found: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(project.root):
+        d = Path(dirpath)
+        parts = d.relative_to(project.root).parts
+        keep = []
+        for name in sorted(dirnames):
+            if name in _SKIP_DIRS or (not parts and name in _SKIP_TOP):
+                continue
+            if len(parts) == 2 and parts[0] == "studies" and name == "reviews":
+                continue
+            keep.append(name)
+        dirnames[:] = keep
+        found.extend(d / f for f in sorted(filenames) if f.endswith(".md"))
     return found
