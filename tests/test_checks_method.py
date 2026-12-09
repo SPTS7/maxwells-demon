@@ -521,3 +521,41 @@ def test_backing_exact_by_derivation(project):
     assert len(f) == 1 and f[0].path == "claims/C-0002.md"
     _claim(project, "measured", source={"derivation": "a proof"})
     assert len(_backing(project)) == 2  # measured needs a run
+
+
+# --- numbers: units, markup, bare tags --------------------------------------
+
+def test_numbers_with_unit_percent_and_markup(project):
+    _claim(project, "open", values={"m": 9.99, "a": 5.0, "p": 42, "b": 1.5})
+    state = project.root / "STATE.md"
+
+    def num(text):
+        state.write_text(text, encoding="utf-8")
+        return [f for f in run_checks(project, fast=True)
+                if f.rule in ("numbers", "unchecked-tag")]
+
+    for good in ("mass 9.99 GeV [C-0001]\n", "a = **5.0** [C-0001]\n", "42% [C-0001]\n",
+                 "$1.5$ [C-0001]\n", "9.99 GeV/c^2 [C-0001]\n", "42 % [C-0001]\n"):
+        assert num(good) == [], good
+    for bad in ("mass 9.98 GeV [C-0001]\n", "a = **5.1** [C-0001]\n", "43% [C-0001]\n",
+                "$1.6$ [C-0001]\n"):
+        f = num(bad)
+        assert len(f) == 1 and f[0].level == "error" and f[0].rule == "numbers", bad
+
+
+def test_bare_tag_is_unchecked_warning(project):
+    _claim(project, "open", values={"x": 0.731})
+    (project.root / "STATE.md").write_text("as shown in [C-0001]\n", encoding="utf-8")
+    f = [x for x in run_checks(project, fast=True) if x.rule == "unchecked-tag"]
+    assert len(f) == 1 and f[0].level == "warning"
+    assert "tag not checked: no number found" in f[0].message
+
+
+def test_refuted_or_superseded_bare_tag_is_error(project):
+    c = _claim(project, "refuted", values={"x": 0.731})
+    (project.root / "STATE.md").write_text("see [C-0001] for details\n", encoding="utf-8")
+    f = _rules(run_checks(project, fast=True), "numbers")
+    assert len(f) == 1 and f[0].level == "error" and "refuted" in f[0].message
+    _set(c, status="open", superseded_by="C-0002")
+    f = _rules(run_checks(project, fast=True), "numbers")
+    assert len(f) == 1 and "superseded" in f[0].message

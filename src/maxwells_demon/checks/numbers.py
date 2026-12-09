@@ -1,4 +1,6 @@
-"""numbers: every number quoted with a claim tag must match that claim's values."""
+"""numbers: every number quoted with a claim tag must match that claim's values;
+a tag with no number before it is reported as unchecked (warning), and a tag of a
+refuted or superseded claim is an error wherever it appears."""
 import math
 import re
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
@@ -8,7 +10,16 @@ from maxwells_demon.checks.records import load_records, markdown_files, rel
 
 # The lookbehind keeps dates (2026-12-09), ranges (0.7-0.8), thousands separators
 # (1,234), ratios (3/4) and times (12:30) from yielding a partial number.
-NUMBER_TAG = re.compile(r"(?<![\w.,/:-])(-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)\s*\[(C-\d{4,})\]")
+# Between the number and its tag we allow closing markup (`**5.0**`, `$1.5$`), a
+# percent sign, or a short unit (up to three tokens such as `GeV`, `m/s`, `GeV/c^2`).
+_MARKUP = r"(?:\*{1,2}|_{1,2}|\$|`)"
+_UNIT_ATOM = r"[A-Za-zµμΩÅ°]{1,5}(?:\^[-+]?\d{1,2})?"
+_UNIT_TOKEN = rf"{_UNIT_ATOM}(?:[/·]{_UNIT_ATOM})*"
+NUMBER_TAG = re.compile(
+    r"(?<![\w.,/:-])(-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)"
+    rf"{_MARKUP}?(?:\s?%|(?:\s+{_UNIT_TOKEN}){{1,3}})?{_MARKUP}?"
+    r"\s*\[(C-\d{4,})\]")
+TAG = re.compile(r"\[(C-\d{4,})\]")
 
 
 def _flatten(values: dict) -> list[float]:
@@ -60,23 +71,29 @@ def numbers(project) -> list[Finding]:
         except (OSError, UnicodeDecodeError):
             continue
         path = rel(project, p)
-        for m in NUMBER_TAG.finditer(text):
-            quoted, cid = m.group(1), m.group(2)
-            line = text.count("\n", 0, m.start()) + 1
+        # tag position -> the number quoted with it
+        quoted_at = {m.start(2) - 1: m.group(1) for m in NUMBER_TAG.finditer(text)}
+        for t in TAG.finditer(text):
+            cid, quoted = t.group(1), quoted_at.get(t.start())
+            line = text.count("\n", 0, t.start()) + 1
+            label = f"{quoted} [{cid}]" if quoted is not None else f"[{cid}]"
 
-            def bad(msg):
-                out.append(Finding("error", "numbers", path, f"line {line}: {msg}"))
+            def finding(msg, level="error", rule="numbers"):
+                out.append(Finding(level, rule, path, f"line {line}: {msg}"))
 
             r = claims.get(cid)
             if r is None:
-                bad(f"{quoted} [{cid}]: claim {cid} does not exist")
+                finding(f"{label}: claim {cid} does not exist")
             elif r.error:
                 continue  # schema reports the unreadable claim
             elif r.model.status == "refuted":
-                bad(f"{quoted} [{cid}]: claim {cid} is refuted")
+                finding(f"{label}: claim {cid} is refuted")
             elif r.model.superseded_by:
-                bad(f"{quoted} [{cid}]: claim {cid} is superseded by {r.model.superseded_by}")
+                finding(f"{label}: claim {cid} is superseded by {r.model.superseded_by}")
+            elif quoted is None:
+                finding(f"[{cid}] tag not checked: no number found directly before it",
+                        level="warning", rule="unchecked-tag")
             elif not quoted_matches(quoted, _flatten(r.model.values)):
-                bad(f"{quoted} [{cid}] does not match any value of {cid} "
-                    f"({', '.join(repr(v) for v in _flatten(r.model.values)) or 'none'})")
+                finding(f"{label} does not match any value of {cid} "
+                        f"({', '.join(repr(v) for v in _flatten(r.model.values)) or 'none'})")
     return out
