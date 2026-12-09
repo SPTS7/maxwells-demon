@@ -225,6 +225,8 @@ def test_approved_claim_clean(project):
     assert not claim_approved(project, "C-0001")
     approve(project, "C-0001", stdin=Tty(), input_fn=lambda _: "yes")
     assert claim_approved(project, "C-0001")
+    from maxwells_demon.index import write_claims_index
+    write_claims_index(project)
     assert run_checks(project) == []
     # an uncommitted change makes it pending again
     _set(c, values={"x": 0.7312})
