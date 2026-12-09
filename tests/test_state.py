@@ -150,7 +150,8 @@ def test_status_mentions_wanted_papers_and_new_files(project):
     (folder / "download.pdf").write_bytes(b"%PDF-1.4")
     (folder / "bak1987avalanches.pdf").write_bytes(b"%PDF-1.4")  # known: not new
     (folder / ".gitkeep").write_bytes(b"")
-    line = "literature: 2 wanted (1 high), 1 new file(s) in literature/refs — run demon refs"
+    line = ("literature: 2 wanted, 1 high (literature/WANTED.md), "
+            "1 unmatched file(s) in literature/refs (see demon refs)")
     assert status_text(project).splitlines()[-1] == line
 
 
@@ -161,7 +162,7 @@ def test_status_counts_papers_to_summarise(project):
     refs = store.load_refs(project)
     refs[key] = refs[key].model_copy(update={"status": "have"})
     store.save_refs(project, refs)
-    assert refresh.status_line(project) == "literature: 1 to summarise — run demon refs"
+    assert refresh.status_line(project) == "literature: 1 to summarise (summarize-paper)"
 
 
 def test_status_silent_without_literature(project):

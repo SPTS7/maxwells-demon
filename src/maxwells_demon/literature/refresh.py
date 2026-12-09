@@ -161,12 +161,13 @@ def _status_line(project: Project) -> str | None:
            if folder.is_dir() else 0)
     parts = []
     if wanted:
-        parts.append(f"{len(wanted)} wanted ({high} high)" if high else f"{len(wanted)} wanted")
+        parts.append(f"{len(wanted)} wanted{f', {high} high' if high else ''} "
+                     "(literature/WANTED.md)")
     if due:
-        parts.append(f"{due} to summarise")
-    if new:
-        parts.append(f"{new} new file(s) in literature/refs")
+        parts.append(f"{due} to summarise (summarize-paper)")
+    if new:  # dropped but not filed: unmatched, or demon refs not run yet
+        parts.append(f"{new} unmatched file(s) in literature/refs (see demon refs)")
     if not parts:
         return None
-    return f"literature: {', '.join(parts)} — run demon refs"
+    return f"literature: {', '.join(parts)}"
 
