@@ -12,9 +12,15 @@ def register(app: typer.Typer) -> None:
     @app.command("sync")
     def sync_cmd(
         dry_run: bool = typer.Option(False, "--dry-run", help="Show changes; write nothing."),
-        no_commit: bool = typer.Option(False, "--no-commit", help="Write without committing."),
+        no_commit: bool = typer.Option(
+            False, "--no-commit",
+            help="Write without committing; committing is left to you, including anything "
+                 "a failed sync left uncommitted."),
     ) -> None:
-        """Regenerate harness files (agents, skills, hooks, MCP, CI) from demon's content."""
+        """Regenerate harness files (agents, skills, hooks, MCP, CI) from demon's content.
+
+        With --no-commit, committing is left to you, including anything a failed sync
+        left uncommitted (see git status)."""
         proj = Project.find(Path.cwd())
         try:
             plan = sync.build_plan(proj)

@@ -72,7 +72,9 @@ def register(app: typer.Typer) -> None:
                                              help="<cap>[:tool,tool]; repeatable."),
         env: list[str] = typer.Option([], "--env", help="Env var NAME the server needs."),
     ) -> None:
-        """Add a preset, or a custom server; then sync and commit."""
+        """Add a preset, or a custom server; then sync and commit.
+
+        Rewrites .demon/mcp.yaml from its parsed contents: comments are not kept."""
         if any("=" in e for e in env):
             _fail("--env takes a variable name, never a value")
         preset = command is None and url is None and not capability

@@ -687,3 +687,10 @@ def test_leftover_still_matching_is_committed(proj, monkeypatch):
     files = set(git(proj, "show", "--name-only", "--format=", "HEAD").split())
     assert "AGENTS.md" in files and ".claude/skills/extra/SKILL.md" in files
     assert git(proj, "status", "--porcelain") == ""
+
+
+def test_help_says_no_commit_leaves_committing_to_you():
+    r = CliRunner().invoke(app, ["sync", "--help"], terminal_width=200)
+    text = " ".join(r.output.split())
+    assert "--no-commit" in text
+    assert "committing is left to you" in text and "failed sync left" in text
