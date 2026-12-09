@@ -62,6 +62,10 @@ class Figure(BaseModel):
             raise ValueError("a schematic figure takes no script and no runs")
         if not self.schematic and self.script is None:
             raise ValueError("a figure needs a script (or schematic: true)")
+        if self.output.endswith(".prov.json") or (self.script or "").endswith(".prov.json"):
+            raise ValueError("output and script cannot be a .prov.json (provenance sidecar)")
+        if self.output == self.script:
+            raise ValueError("output and script must be different files")
         return self
 
 
@@ -76,6 +80,7 @@ class PaperMeta(BaseModel):
     untagged_ok: list[float | str] = Field(default_factory=list)
     figure_command: list[str] = Field(default_factory=lambda: ["uv", "run", "python"],
                                       min_length=1)
+    figure_timeout: int = Field(default=600, gt=0)  # seconds per figure script
 
     @field_validator("studies")
     @classmethod
@@ -91,4 +96,8 @@ class PaperMeta(BaseModel):
     @classmethod
     def _figure_names(cls, v: dict[str, Figure]) -> dict[str, Figure]:
         _each(FIGURE_NAME, "figure name", list(v))
+        scripts = {f.script for f in v.values() if f.script}
+        for name, f in v.items():
+            if f.output in scripts:
+                raise ValueError(f"figure {name}: output {f.output} is a figure script")
         return v

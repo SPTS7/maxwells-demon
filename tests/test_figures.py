@@ -3,6 +3,7 @@ import json
 import sys
 
 import pytest
+from pydantic import ValidationError
 from paperkit import approved_claim, closed_study, commit_all, make_paper
 from typer.testing import CliRunner
 
@@ -11,6 +12,8 @@ from maxwells_demon.checks import run_checks
 from maxwells_demon.checks.records import study_dirs
 from maxwells_demon.cli import app
 from maxwells_demon.figures import FigureError, make_figure
+from maxwells_demon.frontmatter import read_yaml, write_yaml
+from maxwells_demon.model.paper import Figure, PaperMeta
 from maxwells_demon.new import new_claim
 from maxwells_demon.papers import get_paper
 from maxwells_demon.runs import RunError, run_study
@@ -252,15 +255,18 @@ def test_rule_undeclared_reference(project):
     assert errs[0].message == "line 5: figure figures/fig2.png is not declared in paper.yaml"
 
 
-def test_rule_graphicspath_reference_matches_by_name(project):
-    rec, _, _ = _setup(project, manuscript="# t\n\n![one](fig1)\n\n![one](../figures/fig1)\n")
-    assert figures.match_ref("manuscript/fig1", rec) == "fig1"
+def test_rule_reference_matches_exact_path_with_or_without_extension(project):
+    rec, _, _ = _setup(project, manuscript="# t\n\n![one](../figures/fig1)\n\n"
+                                           "![two](fig1.txt)\n")
     assert figures.match_ref("figures/fig1", rec) == "fig1"
     assert figures.match_ref("figures/fig1.txt", rec) == "fig1"
-    assert figures.match_ref("img/fig1.txt", rec) == "fig1"
+    assert figures.match_ref("manuscript/fig1", rec) is None  # no bare-name fallback
+    assert figures.match_ref("img/fig1.txt", rec) is None
     assert figures.match_ref("figures/fig2", rec) is None
     make_figure(project, "paper-a", "fig1")
-    assert _errors(project) == []
+    errs = _errors(project)
+    assert [e.message for e in errs] == [
+        "line 5: figure manuscript/fig1.txt is not declared in paper.yaml"]
 
 
 def test_rule_script_naming_unlisted_study(project):
@@ -372,3 +378,78 @@ def test_cli_makes_all_and_reports_failures(project, monkeypatch):
     assert r.output.strip() == "wrote papers/paper-a/figures/b.txt"
     r = CliRunner().invoke(app, ["figure", "no-such-paper"])
     assert r.exit_code == 1 and "error:" in r.output
+
+
+def test_modified_committed_output_is_error_before_running(project):
+    marker = "import pathlib\npathlib.Path('MARKER').write_text('ran')\n"
+    rec, sid, rid = _setup(project, script=marker + SCRIPT)
+    (study_dirs(project)[sid] / "runs" / rid / "outputs" / "x.txt").write_text("9.999")
+    with pytest.raises(FigureError) as e:
+        make_figure(project, "paper-a", "fig1")
+    assert str(e.value) == f"{sid}/{rid}: output x.txt does not match its recorded hash"
+    assert not (project.root / "MARKER").exists()
+    assert not (rec.dir / "figures" / "fig1.txt").exists()
+
+
+def test_modified_store_object_is_error(project):
+    project.config.large_file_bytes = 10
+    rec, sid, rid = _setup(project, outputs={"big.txt": "0123456789abcdef"})
+    meta = json.loads((study_dirs(project)[sid] / "runs" / rid / "metadata.json")
+                      .read_text(encoding="utf-8"))
+    obj = cache.object_path(project, meta["outputs"]["big.txt"])
+    obj.chmod(0o644)
+    obj.write_text("tampered!!!!!!!!")
+    with pytest.raises(FigureError, match="big.txt does not match its recorded hash"):
+        figures.figure_inputs(project, rec, "fig1")
+
+
+def test_script_hashed_before_it_runs(project):
+    # A script that rewrites itself: the sidecar records the bytes that ran.
+    selfedit = ("import pathlib, sys\n"
+                "p = pathlib.Path(sys.argv[0])\n"
+                "p.write_text(p.read_text() + '# edited\\n')\n")
+    rec, _, _ = _setup(project, script=selfedit + SCRIPT)
+    ran = cache.file_sha256(rec.dir / "figures" / "fig1.py")
+    make_figure(project, "paper-a", "fig1")
+    prov = json.loads(figures.prov_path(rec, "fig1").read_text(encoding="utf-8"))
+    assert prov["script_sha256"] == ran
+    assert cache.file_sha256(rec.dir / "figures" / "fig1.py") != ran
+
+
+def test_timeout_is_clean_error(project):
+    rec, _, _ = _setup(project, script="import time\ntime.sleep(30)\n")
+    data = read_yaml(rec.dir / "paper.yaml")
+    data["figure_timeout"] = 1
+    write_yaml(rec.dir / "paper.yaml", data)
+    assert PaperMeta.model_fields["figure_timeout"].default == 600
+    with pytest.raises(FigureError, match="timed out after 1 s"):
+        make_figure(project, "paper-a", "fig1")
+    assert not (rec.dir / "figures" / "fig1.txt").exists()
+
+
+@pytest.mark.parametrize("fig", [
+    {"output": "figures/fig1.py", "script": "figures/fig1.py"},
+    {"output": "figures/fig1.prov.json", "script": "figures/fig1.py"},
+    {"output": "figures/a.txt", "script": "figures/a.prov.json"},
+])
+def test_output_colliding_with_script_or_sidecar_refused(fig):
+    with pytest.raises(ValidationError):
+        Figure.model_validate(fig)
+
+
+def test_output_equal_to_another_figures_script_refused():
+    with pytest.raises(ValidationError, match="script"):
+        PaperMeta.model_validate({"slug": "p", "figures": {
+            "a": {"output": "figures/b.py", "script": "figures/a.py"},
+            "b": {"output": "figures/b.txt", "script": "figures/b.py"}}})
+
+
+def test_rule_loads_runs_once(project, monkeypatch):
+    _setup(project)
+    make_figure(project, "paper-a", "fig1")
+    calls = []
+    real = figures.load_runs
+    monkeypatch.setattr(figures, "load_runs", lambda p: calls.append(1) or real(p))
+    from maxwells_demon.checks import figures as rule
+    assert rule.figures_rule(project) == []
+    assert len(calls) == 1

@@ -15,6 +15,7 @@ IMAGES = {".pdf", ".png", ".svg", ".eps", ".jpg", ".jpeg"}
 @register("figures")
 def figures_rule(project) -> list[Finding]:
     out: list[Finding] = []
+    by_ref: fg.RunIndex | None = None
     for rec in papers.load_papers(project):
         if rec.error or rec.model.status == "dropped":
             continue  # paper-schema reports unreadable papers
@@ -31,6 +32,8 @@ def figures_rule(project) -> list[Finding]:
                 if fg.match_ref(ref, rec) is None:
                     err(f.rel, f"line {line}: figure {ref} is not declared in paper.yaml")
 
+        if by_ref is None and any(not f.schematic for f in m.figures.values()):
+            by_ref = fg.runs_by_ref(project)  # once per rule call
         for name in sorted(m.figures):
             fig = m.figures[name]
             if fig.schematic:
@@ -48,14 +51,14 @@ def figures_rule(project) -> list[Finding]:
                         err(script_rel, f"{fig.script} names {sid}, which this paper "
                                         "does not list")
             try:
-                fg.resolve_runs(project, rec, name)
+                fg.resolve_runs(project, rec, name, by_ref)
             except fg.FigureError as e:
                 err(rec.rel, f"figure {name}: {e}")
                 ok = False
             if not fig.runs:
                 warn(rec.rel, f"figure {name} has no runs: declare its runs or mark it "
                               "schematic")
-            if ok and not _current(project, rec, name, fig):
+            if ok and not _current(project, rec, name, fig, by_ref):
                 err(rec.rel, f"figure {name} is missing or stale; run: "
                              f"demon figure {rec.slug} {name}")
 
@@ -71,7 +74,7 @@ def figures_rule(project) -> list[Finding]:
     return out
 
 
-def _current(project, rec, name, fig) -> bool:
+def _current(project, rec, name, fig, by_ref) -> bool:
     side = fg.prov_path(rec, name)
     if not (rec.dir / fig.output).is_file() or not side.is_file():
         return False
@@ -79,4 +82,4 @@ def _current(project, rec, name, fig) -> bool:
         have = json.loads(side.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
-    return have == fg.expected_prov(project, rec, name)
+    return have == fg.expected_prov(project, rec, name, by_ref)

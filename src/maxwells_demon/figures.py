@@ -36,11 +36,21 @@ def _figure(rec: PaperRecord, name: str) -> Figure:
     return fig
 
 
-def resolve_runs(project: Project, rec: PaperRecord, name: str) -> dict[str, RunRecord]:
+RunIndex = dict[str, RunRecord]
+
+
+def runs_by_ref(project: Project) -> RunIndex:
+    """Every run in the project keyed `<study id>/<run id>` (load once, pass around)."""
+    return {f"{r.study_id}/{r.run_dir.name}": r for r in load_runs(project)}
+
+
+def resolve_runs(project: Project, rec: PaperRecord, name: str,
+                 by_ref: RunIndex | None = None) -> dict[str, RunRecord]:
     """Run ref -> run record, in declared order; only passed confirmatory runs of the
     paper's own studies."""
     fig = _figure(rec, name)
-    by_ref = {f"{r.study_id}/{r.run_dir.name}": r for r in load_runs(project)}
+    if by_ref is None:
+        by_ref = runs_by_ref(project)
     out: dict[str, RunRecord] = {}
     for ref in fig.runs:
         sid = ref.split("/", 1)[0]
@@ -81,15 +91,19 @@ def _show(project: Project, p: Path) -> str:
         return p.absolute().as_posix()
 
 
-def figure_inputs(project: Project, rec: PaperRecord, name: str) -> dict:
+def figure_inputs(project: Project, rec: PaperRecord, name: str,
+                  by_ref: RunIndex | None = None) -> dict:
+    """The inputs file. Every output must exist and still have its recorded hash."""
     runs: dict[str, dict] = {}
-    for ref, r in resolve_runs(project, rec, name).items():
+    for ref, r in resolve_runs(project, rec, name, by_ref).items():
         outs: dict[str, str] = {}
         for rel in sorted(r.model.outputs):
             p = output_path(project, r, rel)
             if p is None:
                 raise FigureError(f"{ref}: output {rel} is not in the store "
                                   f"({project.store_dir})")
+            if file_sha256(p) != r.model.outputs[rel]:
+                raise FigureError(f"{ref}: output {rel} does not match its recorded hash")
             outs[rel] = _show(project, p)
         runs[ref] = {"params": r.model.params, "outputs": outs}
     claims: dict[str, dict] = {}
@@ -109,16 +123,21 @@ def _sha_or_none(p: Path) -> str | None:
     return file_sha256(p) if p.is_file() else None
 
 
-def expected_prov(project: Project, rec: PaperRecord, name: str) -> dict:
-    """The sidecar the current state would produce (no timestamp: stable bytes)."""
+def expected_prov(project: Project, rec: PaperRecord, name: str,
+                  by_ref: RunIndex | None = None, *, script_sha256: str | None = None
+                  ) -> dict:
+    """The sidecar the current state would produce (no timestamp: stable bytes).
+    `script_sha256` overrides the script hash (make_figure hashes it before running)."""
     fig = _figure(rec, name)
-    runs = resolve_runs(project, rec, name)
+    runs = resolve_runs(project, rec, name, by_ref)
+    if script_sha256 is None and fig.script:
+        script_sha256 = _sha_or_none(rec.dir / fig.script)
     return {
         "figure": name,
         "output": fig.output,
         "output_sha256": _sha_or_none(rec.dir / fig.output),
         "script": fig.script,
-        "script_sha256": _sha_or_none(rec.dir / fig.script) if fig.script else None,
+        "script_sha256": script_sha256,
         "command": list(rec.model.figure_command),
         "runs": {ref: {"commit": r.model.commit, "outputs": dict(r.model.outputs)}
                  for ref, r in runs.items()},
@@ -150,7 +169,10 @@ def make_figure(project: Project, slug: str, name: str) -> Path:
         raise FigureError(f"figure {name}: paths must stay inside {_show(project, fdir)}")
     if not script.is_file():
         raise FigureError(f"figure {name}: script {fig.script} does not exist")
-    inputs = figure_inputs(project, rec, name)  # every output exists before anything runs
+    by_ref = runs_by_ref(project)
+    # every output exists with its recorded hash before anything runs
+    inputs = figure_inputs(project, rec, name, by_ref)
+    script_sha = file_sha256(script)  # the bytes that run, whatever the script does
 
     tmp = Path(tempfile.mkdtemp(prefix="demon-figure-"))
     try:
@@ -161,8 +183,14 @@ def make_figure(project: Project, slug: str, name: str) -> Path:
         env = dict(os.environ, DEMON_FIGURE_INPUTS=str(inputs_file),
                    DEMON_FIGURE_OUT=str(out))
         cmd = [*rec.model.figure_command, str(script)]
+        timeout = rec.model.figure_timeout
         try:
-            code = subprocess.run(cmd, cwd=project.root, env=env).returncode
+            code = subprocess.run(cmd, cwd=project.root, env=env,
+                                  timeout=timeout).returncode
+        except subprocess.TimeoutExpired as e:
+            raise FigureError(f"figure {name}: script timed out after {timeout} s "
+                              f"(figure_timeout in paper.yaml); {fig.output} left "
+                              "unchanged") from e
         except OSError as e:
             raise FigureError(f"figure {name}: cannot execute {cmd[0]!r}: "
                               f"{e.strerror or e}") from e
@@ -178,23 +206,18 @@ def make_figure(project: Project, slug: str, name: str) -> Path:
         os.replace(part, dest)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    side.write_bytes(prov_bytes(expected_prov(project, rec, name)))
+    side.write_bytes(prov_bytes(expected_prov(project, rec, name, by_ref,
+                                              script_sha256=script_sha)))
     return dest
 
 
 def match_ref(ref: str, rec: PaperRecord) -> str | None:
-    """The figure a manuscript reference (paper-relative posix path) points at: same
-    path, same path once the output's extension is added, or the same file name with or
-    without extension."""
-    figs = rec.model.figures
-    for name, fig in figs.items():
-        out = PurePosixPath(fig.output)
-        if ref == fig.output or ref + out.suffix == fig.output:
-            return name
-    leaf = PurePosixPath(ref).name
-    for name, fig in figs.items():
-        out = PurePosixPath(fig.output)
-        if leaf in (out.name, out.stem):
+    """The figure a manuscript reference points at. `ref` is the path as resolved from
+    the manuscript file (posix, relative to the paper folder): it must equal a declared
+    output, or equal it once the output's extension is added."""
+    for name, fig in rec.model.figures.items():
+        suffix = PurePosixPath(fig.output).suffix
+        if ref == fig.output or ref + suffix == fig.output:
             return name
     return None
 
