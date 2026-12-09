@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 from collections import Counter
 from dataclasses import dataclass, field
 
@@ -35,6 +36,7 @@ class Report:
     errors: dict[str, int] = field(default_factory=dict)
     warnings: dict[str, int] = field(default_factory=dict)
     todo: list[str] = field(default_factory=list)
+    left_behind: list[str] = field(default_factory=list)  # info only, never NOT OK
     applied: bool = False
 
     @property
@@ -75,6 +77,25 @@ def _splits(root, base: str, res, mapping):
                 yield e, splitmod.pieces(text, e), text
             except AdoptError:
                 continue  # apply reports it; the coverage of the rest still counts
+
+
+def _left_behind(root, moved_from: list[str]) -> list[str]:
+    """Ignored files (or ignored folders, as `dir/`) under a folder that held a moved,
+    archived or split file: git moved the tracked files and left these where they were."""
+    dirs = {p.rsplit("/", 1)[0] for p in moved_from if "/" in p}
+    if not dirs:
+        return []
+    proc = subprocess.run(["git", "ls-files", "-z", "--others", "--ignored",
+                           "--exclude-standard", "--directory"], cwd=root, capture_output=True)
+    if proc.returncode != 0:
+        return []
+    out = []
+    for path in proc.stdout.decode("utf-8", errors="surrogateescape").split("\0"):
+        parts = path.rstrip("/").split("/")[:-1]
+        if path and not path.startswith(".demon/") and any(
+                "/".join(parts[:n]) in dirs for n in range(1, len(parts) + 1)):
+            out.append(path)
+    return sorted(out)
 
 
 def _todo(project: Project) -> list[str]:
@@ -136,6 +157,8 @@ def build(project) -> Report:
         bucket = r.errors if f.level == "error" else r.warnings
         bucket[f.rule] = bucket.get(f.rule, 0) + 1
     r.todo = _todo(proj)
+    r.left_behind = _left_behind(root, [old for old, (_, e) in res.assigned.items()
+                                        if e.action != "keep"])
     return r
 
 
@@ -166,6 +189,7 @@ def _lines(r: Report, cap: int) -> list[str]:
               f"range{'s' if len(rg) != 1 else ''} stay only in archive/ ({_ranges(rg)})"
               for f, rg in sorted(r.uncovered.items())], cap)
     _section(out, "todo", r.todo, cap)
+    _section(out, "ignored files left at old paths", r.left_behind, cap)
     reasons = r.reasons()
     out.append("OK" if r.ok else "NOT OK: " + "; ".join(reasons))
     return out

@@ -119,3 +119,24 @@ def test_missing_kept_file_reported(applied):
     r = report.build(proj)
     assert ("pyproject.toml", "pyproject.toml") in r.missing
     assert not r.ok
+
+
+def test_ignored_files_left_at_old_paths_are_listed_not_fatal(messy):
+    from maxwells_demon.adopt import apply as ap
+    from test_adopt_apply import ready
+    root = messy.root
+    left = ["docs/research/work/2025-01-decay/__pycache__/run.cpython-312.pyc",
+            "docs/theory/scratch.pyc"]
+    for rel in left:
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_bytes(b"\0compiled")
+    (root / "src" / "toymodel" / "sim.pyc").write_bytes(b"\0kept folder")
+    proj = ready(messy)
+    ap.apply(proj)
+    r = report.build(proj)
+    assert r.ok, report.render(r)
+    assert r.left_behind == ["docs/research/work/2025-01-decay/__pycache__/",
+                             "docs/theory/scratch.pyc"]
+    text = report.render(r)
+    assert "ignored files left at old paths:" in text
+    assert "  docs/theory/scratch.pyc" in text and text.splitlines()[-1] == "OK"
