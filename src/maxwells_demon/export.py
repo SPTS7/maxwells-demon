@@ -15,6 +15,7 @@ import ast
 import hashlib
 import json
 import os
+import re
 import shlex
 import shutil
 from dataclasses import dataclass, field
@@ -23,6 +24,7 @@ from pathlib import Path, PurePosixPath
 from maxwells_demon import __version__, gitutil
 from maxwells_demon.cache import file_sha256, object_path
 from maxwells_demon.checks import run_checks
+from maxwells_demon.checks.numbers import NUMBER_TAG, TAG
 from maxwells_demon.checks.paper_numbers import quotes, strip_tags
 from maxwells_demon.checks.paper_review import qualifying_review, review_problem
 from maxwells_demon.checks.records import load_records, load_runs, study_dirs
@@ -31,6 +33,7 @@ from maxwells_demon.papers import ManuscriptFile, PaperError, cite_keys, get_pap
 from maxwells_demon.project import Project
 
 MANIFEST = "EXPORT.json"
+_RUN_OUTPUT = re.compile(r"^studies/[^/]+/runs/[^/]+/outputs/")
 _PROVENANCE_LINES = 40
 _SHOWN_ERRORS = 10
 _TOP_FILES = ("pyproject.toml", "uv.lock", ".python-version")
@@ -79,9 +82,8 @@ def _candidates(lib: Path, src: Path, node: ast.AST) -> list[Path]:
     found: list[Path] = []
     if isinstance(node, ast.Import):
         for alias in node.names:
-            for parts in absolute(alias.name):
-                if parts:
-                    found += _module_files(lib, parts)
+            for parts in absolute(alias.name):  # [] is `library` itself
+                found += _module_files(lib, parts)
     elif isinstance(node, ast.ImportFrom):
         names = [a.name for a in node.names if a.name != "*"]
         if node.level:
@@ -90,7 +92,7 @@ def _candidates(lib: Path, src: Path, node: ast.AST) -> list[Path]:
                 base = base.parent
             bases = [(base, node.module.split(".") if node.module else [])]
         else:
-            bases = [(lib, parts) for parts in absolute(node.module or "") if parts]
+            bases = [(lib, parts) for parts in absolute(node.module or "")]
         for base, parts in bases:
             found += _module_files(base, parts)
             for n in names:
@@ -148,9 +150,28 @@ def _inside(p: Path, folder: Path) -> bool:
 
 
 def _safe_rel(r: object) -> bool:
+    """A relative posix path that stays inside the folder and outside `.git/`."""
     if not isinstance(r, str) or not r or "\\" in r or r.startswith("/") or ":" in r:
         return False
-    return all(s not in ("", ".", "..") for s in r.split("/")) and r.split("/")[0] != ".git"
+    parts = r.split("/")
+    return all(s not in ("", ".", "..") for s in parts) and parts[0].lower() != ".git"
+
+
+def _starter(r: str) -> bool:
+    """A companion repository's own top-level file: `.git`, README*, LICENSE*,
+    .gitignore. Never overwritten or removed."""
+    top = r.split("/")[0].lower()
+    return ("/" not in r and (top.startswith(("readme", "license", "licence"))
+                              or top == ".gitignore")) or top == ".git"
+
+
+def _no_symlinked_parent(out: Path, rel: str) -> None:
+    p = out
+    for part in rel.split("/")[:-1]:
+        p = p / part
+        if p.is_symlink():
+            raise ExportError(f"{out}: {p.relative_to(out).as_posix()} is a symlink; "
+                              "export does not write through links")
 
 
 def _previous(out: Path, slug: str) -> dict:
@@ -159,12 +180,13 @@ def _previous(out: Path, slug: str) -> dict:
         return {}
     if not out.is_dir():
         raise ExportError(f"{out} exists and is not a folder")
-    if not any(out.iterdir()):
-        return {}
     man = out / MANIFEST
     if not man.is_file():
+        if all(_starter(p.name) for p in out.iterdir()):
+            return {}  # empty, or a fresh companion repository (.git, README, LICENSE)
         raise ExportError(f"{out} is not empty and holds no {MANIFEST}; export into an "
-                          "empty folder or a previous export of this paper")
+                          "empty folder, a fresh repository or a previous export of this "
+                          "paper")
     try:
         data = json.loads(man.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, ValueError) as e:
@@ -291,6 +313,7 @@ def build_export(project: Project, slug: str, out: Path, include: list[str] = ()
     def export_output(run, rel: str) -> str:
         return f"{folders[run.study_id]}/runs/{run.run_dir.name}/outputs/{rel}"
 
+    expected: dict[str, str] = {}  # store copies: destination -> recorded sha256
     for ref in sorted(needed):
         run = needed[ref]
         for rel in sorted(run.model.stored_only):
@@ -299,7 +322,9 @@ def build_export(project: Project, slug: str, out: Path, include: list[str] = ()
             if obj is None or not obj.is_file():
                 plan.missing.append(f"{ref}/outputs/{rel}")
                 continue
-            plan.copies[export_output(run, rel)] = obj
+            dest = export_output(run, rel)
+            plan.copies[dest] = obj
+            expected[dest] = digest
     if plan.missing and not allow_missing:
         raise ExportError("outputs not in the store (" + str(project.store_dir) + "): "
                           + ", ".join(plan.missing)
@@ -314,7 +339,9 @@ def build_export(project: Project, slug: str, out: Path, include: list[str] = ()
                   "outputs": {rel: export_output(r, rel) for rel in sorted(r.model.outputs)}}
             for ref, r in rr.items()}}
         dest = f"figures/{name}.inputs.json"
-        plan.copies.pop(dest, None)
+        if dest in plan.copies:
+            raise ExportError(f"{pdir}/{dest} is tracked, but export generates {dest}; "
+                              "remove it from the paper")
         plan.texts[dest] = _json_text(inputs)
 
     # claims
@@ -323,7 +350,8 @@ def build_export(project: Project, slug: str, out: Path, include: list[str] = ()
 
     # library
     entries = [src for d, src in sorted(plan.copies.items())
-               if d.endswith(".py") and d.split("/")[0] in ("studies", "figures")]
+               if d.endswith(".py") and d.split("/")[0] in ("studies", "figures")
+               and not _RUN_OUTPUT.match(d) and _inside(src, root)]
     library = library_closure(project, entries)
     for p in library:
         copy(p, p)
@@ -335,10 +363,15 @@ def build_export(project: Project, slug: str, out: Path, include: list[str] = ()
     for p in _TOP_FILES:
         if p in tracked_set:
             copy(p, p)
+    generated = {"CLAIMS.md", "PROVENANCE.md", MANIFEST, *plan.texts}
     for p in tracked:
-        if any(gitutil.glob_match(p, g) for g in include):
-            if p not in plan.copies and p not in plan.texts and p != MANIFEST:
-                copy(p, p)
+        if not any(gitutil.glob_match(p, g) for g in include):
+            continue
+        src = root.joinpath(*p.split("/"))
+        if p in generated or plan.copies.get(p, src) != src:
+            raise ExportError(f"--include matches {p}, which the export already writes "
+                              "from elsewhere; narrow the glob")
+        copy(p, p)
 
     # CLAIMS.md
     lines = ["# Claims", "",
@@ -352,9 +385,16 @@ def build_export(project: Project, slug: str, out: Path, include: list[str] = ()
             c.source.get("run", ""), run.model.commit if run else "")) + " |")
     lines += ["", "Numbers quoted in the manuscript (the claim tags removed on export):", "",
               "| file | line | quoted | claim |", "|---|---|---|---|"]
+    bare: list[tuple[str, int, str]] = []
     for f in md_files:
         for q in quotes(f):
             lines.append(f"| {f.rel} | {q.line} | {_cell(q.number)} | {q.claim} |")
+        paired = {m.start(2) - 1 for m in NUMBER_TAG.finditer(f.text)}
+        bare += [(f.rel, f.text.count("\n", 0, m.start()) + 1, m.group(1))
+                 for m in TAG.finditer(f.text) if m.start() not in paired]
+    lines += ["", "Claim tags without a number (tags without a number, removed on export):", "",
+              "| file | line | claim |", "|---|---|---|"]
+    lines += [f"| {rel} | {line} | {cid} |" for rel, line, cid in bare]
     plan.texts["CLAIMS.md"] = "\n".join(lines) + "\n"
 
     # PROVENANCE.md
@@ -366,7 +406,7 @@ def build_export(project: Project, slug: str, out: Path, include: list[str] = ()
             "- Studies: " + (", ".join(
                 f"{sid} ({getattr(studies.get(sid), 'verdict', None) or 'no verdict'})"
                 for sid in paper.studies) or "none"),
-            "", "Regenerate a figure from this folder:", ""]
+            "", "Regenerate a figure from this folder (POSIX shell):", ""]
     figs = []
     for name in figure_runs:
         fig = paper.figures[name]
@@ -385,20 +425,21 @@ def build_export(project: Project, slug: str, out: Path, include: list[str] = ()
     dests = set(plan.copies) | set(plan.texts)
     for d in sorted(dests):
         target = out.joinpath(*d.split("/"))
-        if d not in previous and (target.exists() or target.is_symlink()):
+        if (d not in previous or _starter(d)) and (target.exists() or target.is_symlink()):
             raise ExportError(f"{out}: {d} exists and was not written by the last export; "
                               "move it away first")
-    plan.remove = sorted(r for r in previous if r not in dests and r != MANIFEST)
+    plan.remove = sorted(r for r in previous
+                         if r not in dests and r != MANIFEST and not _starter(r))
+    for d in sorted(dests | set(plan.remove)):
+        _no_symlinked_parent(out, d)
 
     files: dict[str, str] = {d: _sha_text(t) for d, t in plan.texts.items()}
     for d, src in plan.copies.items():
         files[d] = file_sha256(src)
-    for d, src in plan.copies.items():
-        if _inside(src, project.store_dir):
-            want = src.name
-            if files[d] != want:
-                raise ExportError(f"store object for {d} is corrupt (sha256 {files[d]}, "
-                                  f"expected {want})")
+    for d, want in expected.items():
+        if files[d] != want:
+            raise ExportError(f"store object for {d} is corrupt (sha256 {files[d]}, "
+                              f"recorded {want})")
     plan.manifest = {
         "paper": slug, "title": paper.title, "source_commit": source_commit,
         "toolkit_version": __version__, "review": review,
@@ -427,6 +468,7 @@ def apply_export(plan: ExportPlan, out: Path) -> None:
     texts and copies, then the manifest. Touches no path outside the plan."""
     out = Path(out)
     for r in plan.remove:
+        _no_symlinked_parent(out, r)
         target = out.joinpath(*r.split("/"))
         if target.is_file():
             target.unlink()
