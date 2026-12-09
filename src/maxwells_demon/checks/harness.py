@@ -1,0 +1,20 @@
+"""Harness files must be what `demon sync` would write now."""
+from maxwells_demon import sync, versioning
+from maxwells_demon.checks import Finding, register
+
+
+@register("sync-current", fast=True)
+def sync_current(project) -> list[Finding]:
+    if not (project.root / sync.GENERATED).is_file():
+        return [Finding("warning", "sync-current", sync.GENERATED,
+                        "harness files were never generated; run demon sync")]
+    try:
+        if versioning.compare(project) != "same":
+            return []  # the toolkit-version warning covers it
+    except ValueError:
+        return []
+    try:
+        stale = sync.stale(project)
+    except (sync.SyncError, versioning.VersionError) as e:
+        return [Finding("error", "sync-current", "", str(e))]
+    return [Finding("error", "sync-current", p, "run demon sync") for p in stale]

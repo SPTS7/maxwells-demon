@@ -18,4 +18,6 @@ jobs:
 
 
 def render_ci(version: str) -> str:
+    if version.startswith(("v", "V")):
+        version = version[1:]  # the template adds the tag's `v`
     return _TEMPLATE.replace("{version}", version)

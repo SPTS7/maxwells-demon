@@ -1,0 +1,38 @@
+from pathlib import Path
+
+import typer
+
+from maxwells_demon import sync
+from maxwells_demon.project import Project
+from maxwells_demon.versioning import VersionError
+
+
+def register(app: typer.Typer) -> None:
+    @app.command("sync")
+    def sync_cmd(
+        dry_run: bool = typer.Option(False, "--dry-run", help="Show changes; write nothing."),
+        no_commit: bool = typer.Option(False, "--no-commit", help="Write without committing."),
+    ) -> None:
+        """Regenerate harness files (agents, skills, hooks, MCP, CI) from demon's content."""
+        proj = Project.find(Path.cwd())
+        try:
+            plan = sync.build_plan(proj)
+            if diff := plan.diff(proj):
+                typer.echo(diff, nl=False)
+            for path, reason in plan.skipped:
+                typer.echo(f"skipped {path}: {reason}")
+            for note in plan.notes:
+                typer.echo(f"note: configure by hand: {note}")
+            if dry_run:
+                typer.echo("dry run: nothing written")
+                return
+            h = sync.apply(proj, plan, commit=not no_commit)
+        except (sync.SyncError, VersionError) as e:
+            typer.echo(f"error: {e}", err=True)
+            raise typer.Exit(1)
+        if h is not None:
+            typer.echo(f"synced ({h[:7]})")
+        elif no_commit and (plan.write or plan.delete):
+            typer.echo("written; not committed")
+        else:
+            typer.echo("already in sync")

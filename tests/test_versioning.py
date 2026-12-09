@@ -66,3 +66,8 @@ def test_ci_pins_tag_and_full_depth():
     data = YAML(typ="safe").load(text)
     assert data["jobs"]["check"]["runs-on"] == "ubuntu-latest"
     assert ci.CI_PATH == ".github/workflows/demon-check.yml"
+
+
+def test_render_ci_strips_leading_v():
+    assert ci.render_ci("v0.2.0") == ci.render_ci("0.2.0")
+    assert '@v0.2.0"' in ci.render_ci("v0.2.0")

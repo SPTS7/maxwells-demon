@@ -3,12 +3,13 @@ import stat
 import subprocess
 from pathlib import Path
 
-from maxwells_demon import __version__, gitutil, state
+from maxwells_demon import __version__, gitutil, state, sync
 from maxwells_demon.managed import render_block
 from maxwells_demon.resources import data_dir
 from maxwells_demon.frontmatter import write_yaml
 from maxwells_demon.model.config import DemonConfig
 from maxwells_demon.project import Project
+from maxwells_demon.versioning import VersionError
 
 DIRS = ["decisions", "claims", "studies", "papers", "library", "tests",
         "literature/summaries", "literature/refs", "log", "archive",
@@ -115,7 +116,8 @@ def init_project(path: Path, name: str) -> Project:
     root_existed, git_existed = root.exists(), (root / ".git").exists()
     try:
         return _scaffold(root, name)
-    except (gitutil.GitError, subprocess.CalledProcessError, OSError) as e:
+    except (gitutil.GitError, subprocess.CalledProcessError, OSError,
+            sync.SyncError, VersionError) as e:
         # Leave things as they were: drop the folder we made, or everything but a prior .git.
         if not root_existed:
             shutil.rmtree(root, ignore_errors=True)
@@ -152,10 +154,12 @@ def _scaffold(root: Path, name: str) -> Project:
     write_yaml(root / ".demon" / "config.yaml", config.model_dump())
     if not (root / ".git").exists():
         _git(root, "init", "-b", "main")
+    project = Project(root.resolve(), config)
+    # Harness files, generated.json, CI and the full managed block go in the init commit.
+    sync.apply(project, sync.build_plan(project), commit=False)
     # Stage only what init created (everything except .git), never `add -A`.
     created = sorted(p for p in root.iterdir() if p.name != ".git")
     gitutil.commit(root, created, "chore: demon init", {"Demon-Init": __version__},
                    verify=False)  # the scaffold must not trip a pre-existing user hook
-    project = Project(root.resolve(), config)
     project.hook_warning = _install_git_hook(project)
     return project

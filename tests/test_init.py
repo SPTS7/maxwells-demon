@@ -110,10 +110,12 @@ def test_init_git_failure_removes_what_was_created(tmp_path, monkeypatch):
 
 def test_init_writes_agents_md_with_block_and_project_section(tmp_path):
     from maxwells_demon.managed import END, START, render_block
+    from maxwells_demon.resources import load_skills
     p = init_project(tmp_path / "p", "p")
     text = (p.root / "AGENTS.md").read_text()
     assert text.startswith("# p\n")
-    assert f"{START}\n{render_block([], None)}\n{END}" in text
+    block = render_block(list(load_skills()), ".claude/skills")
+    assert f"{START}\n{block}\n{END}" in text
     assert text.index(END) < text.index("## This project")
     assert text.rstrip().endswith("Not set up yet — run the setup-project skill.")
 
@@ -198,6 +200,41 @@ def test_setup_done_commits_trailer(project, monkeypatch):
     msg = subprocess.run(["git", "log", "-1", "--format=%B"], cwd=project.root,
                          capture_output=True, text=True, check=True).stdout
     assert msg.startswith("chore: setup done") and "Demon-Setup: done" in msg
+
+
+def test_init_commit_contains_harness_files(tmp_path):
+    p = init_project(tmp_path / "p", "p")
+    log = subprocess.run(["git", "log", "--format=%s"], cwd=p.root, capture_output=True,
+                         text=True, check=True).stdout.splitlines()
+    assert log == ["chore: demon init"]
+    stat = subprocess.run(["git", "show", "--stat=200", "--format=%B", "HEAD"], cwd=p.root,
+                          capture_output=True, text=True, check=True).stdout
+    for path in (".claude/settings.json", ".demon/generated.json",
+                 ".github/workflows/demon-check.yml", ".claude/agents/reviewer.md"):
+        assert path in stat
+    assert "Demon-Init: 0.1.0" in stat
+    assert subprocess.run(["git", "status", "--porcelain"], cwd=p.root, capture_output=True,
+                          text=True, check=True).stdout == ""
+
+
+def test_fresh_project_has_no_findings_after_init(tmp_path):
+    from maxwells_demon.checks import run_checks
+    p = init_project(tmp_path / "p", "p")
+    assert [f for f in run_checks(p) if f.rule == "sync-current"] == []
+    assert [f for f in run_checks(p) if f.level == "error"] == []
+
+
+def test_init_sync_failure_removes_everything(tmp_path, monkeypatch):
+    from maxwells_demon import sync
+
+    def failing(*a, **k):
+        raise sync.SyncError("simulated")
+
+    monkeypatch.setattr(sync, "build_plan", failing)
+    monkeypatch.chdir(tmp_path)
+    r = CliRunner().invoke(app, ["init", "demo"])
+    assert r.exit_code == 1 and "simulated" in r.output
+    assert not (tmp_path / "demo").exists()
 
 
 def test_new_project_checks_clean(tmp_path):
