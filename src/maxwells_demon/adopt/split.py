@@ -11,6 +11,8 @@ from maxwells_demon.model.adopt import Entry
 _HEADING = re.compile(r"^(#{1,6}) ")
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 _LOG_DATE = re.compile(r"^\d{4}-\d{2}(-\d{2})?$")
+# Groups a section rule's heading must capture, per kind (see model.adopt.SectionRule).
+_REQUIRED = {"claim": ("alias", "statement"), "decision": ("title",), "log": ("date",)}
 
 
 class SplitError(AdoptError):
@@ -67,7 +69,10 @@ def outline(text: str) -> list[Heading]:
 
 def render_outline(text: str, level: int | None = None, grep: str | None = None,
                    limit: int = 200) -> str:
-    rx = re.compile(grep) if grep else None
+    try:
+        rx = re.compile(grep) if grep else None
+    except re.error as e:
+        raise SplitError(f"--grep is not a valid regex: {e}") from None
     keep = [h for h in outline(text)
             if (level is None or h.level <= level) and (rx is None or rx.search(h.text))]
     out = [f"{h.line}-{h.end}  {h.level}  {h.text[:80]}" for h in keep[:limit]]
@@ -130,6 +135,10 @@ def pieces(text: str, entry: Entry) -> list[Piece]:
             count += 1
             g = {k: v for k, v in m.groupdict().items() if v is not None}
             at = f"{where} line {h.line}"
+            for name in _REQUIRED[rule.kind]:
+                if name not in g:
+                    raise SplitError(f"{at}: heading {h.text!r} matches rule {rule.heading!r} "
+                                     f"but captures no {name}")
             if rule.kind == "claim":
                 g["alias"] = rule.alias_prefix + g["alias"]
             elif rule.kind == "decision":

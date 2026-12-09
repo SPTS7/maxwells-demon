@@ -164,3 +164,18 @@ def test_pieces_never_overlap_and_text_roundtrips(lines, trailing_newline):
     for i, line in enumerate(src, 1):
         if line.strip():
             assert (i in seen) != (i in gaps)
+
+
+def test_required_group_not_participating_is_error():
+    rule = SectionRule(kind="claim",
+                       heading=r"^## (?:(?P<alias>4\.\d) )?(?P<statement>.+)$")
+    with pytest.raises(SplitError, match=r"^notes/ledger.md line 1: .*alias"):
+        pieces("## no number here\nx\n", entry(sections=[rule]))
+    log = SectionRule(kind="log", heading=r"^## (?:(?P<date>\d{4}-\d{2}-\d{2})|other)")
+    with pytest.raises(SplitError, match=r"line 3: .*date"):
+        pieces("## 2025-01-02\nx\n## other\ny\n", entry(sections=[log]))
+
+
+def test_invalid_grep_is_split_error():
+    with pytest.raises(SplitError, match="grep"):
+        render_outline(LEDGER, grep="(unclosed")

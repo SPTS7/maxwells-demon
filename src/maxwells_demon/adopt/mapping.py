@@ -8,26 +8,20 @@ import json
 import re
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import Protocol
 
 from maxwells_demon.adopt import PLAN_BATCH, AdoptError
+from maxwells_demon.adopt.inventory import Item
 from maxwells_demon.gitutil import glob_match
 from maxwells_demon.model.adopt import Entry, Mapping
 from maxwells_demon.model.paper import SLUG
-
-
-class Item(Protocol):
-    """What the mapping needs of an inventory item (adopt.inventory.Item fits)."""
-    path: str
-    mode: str
-    size: int
 
 
 # A kept file may not sit here: demon owns these paths.
 KEEP_FORBIDDEN = ["AGENTS.md", "CLAUDE.md", "STATE.md", "PLAN.md", "claims/**",
                   "studies/**", "decisions/**", "log/**", "archive/**", "literature/**",
                   ".claude/agents/**", ".claude/skills/**", ".agents/**",
-                  ".github/workflows/demon-check.yml"]
+                  ".github/workflows/demon-check.yml", "papers/*/paper.yaml",
+                  "papers/*/reviews/**"]
 
 # A `move` or `note` may not write here.
 DEST_FORBIDDEN = ["AGENTS.md", "CLAUDE.md", "STATE.md", "PLAN.md", ".git/**", ".demon/**",
@@ -37,14 +31,13 @@ DEST_FORBIDDEN = ["AGENTS.md", "CLAUDE.md", "STATE.md", "PLAN.md", ".git/**", ".
                   "papers/*/reviews/**"]
 
 # Files demon itself creates when the import is applied (besides each declared study's
-# study.yaml and params.yaml).
+# study.yaml).
 DEMON_CREATED = ["AGENTS.md", "CLAUDE.md", "STATE.md", "PLAN.md", "archive/INDEX.md",
                  "archive/reasons.yaml", "archive/.gitkeep", "claims/INDEX.md",
                  "library/REGISTRY.md", ".github/workflows/demon-check.yml",
                  ".demon/generated.json"]
 
 SPLIT_MAX = 20_000_000  # bytes; larger files are kept, moved or archived whole
-_SPECIAL = {"120000": "symlink", "160000": "submodule"}
 _AMENDMENT = re.compile(r"A-\d{2}-\d{4}-\d{2}-\d{2}\.md")
 _GLOB_CHARS = set("*?[")
 _SHOW_MAX = 60
@@ -53,10 +46,6 @@ _PROBLEMS_MAX = 20
 
 def archive_path(old: str) -> str:
     return f"archive/{old}"
-
-
-def _special(item: Item) -> str | None:
-    return _SPECIAL.get(item.mode)
 
 
 @dataclass
@@ -93,7 +82,8 @@ def _dest(entry: Entry, path: str, exact: bool) -> str:
     if entry.action in ("archive", "split"):
         return archive_path(path)
     if exact:
-        return entry.to
+        # `to: notes/` on one file means "into that folder"
+        return entry.to + path.rsplit("/", 1)[-1] if entry.to.endswith("/") else entry.to
     to = entry.to if entry.to.endswith("/") else entry.to + "/"
     return to + path[len(_literal_prefix(entry.from_)):]
 
@@ -146,13 +136,19 @@ def _dest_problems(dest: str, dirs: set[str]) -> list[str]:
     if (hit := _forbidden(dest, DEST_FORBIDDEN)) is not None:
         return [f"destination {dest} may not be written by the import ({hit} is demon's)"]
     out = []
-    if segs[0] == "studies" and (len(segs) < 3 or segs[1] not in dirs):
+    top = segs[0].casefold()
+    if top == "studies" and (len(segs) < 3 or segs[1].casefold() not in dirs):
         out.append(f"destination {dest} is under studies/ but not inside the folder "
                    f"studies/<id>-<slug>/ of a declared study")
-    if segs[0] == "papers" and (len(segs) < 3 or not re.match(SLUG, segs[1])):
-        out.append(f"destination {dest} must be inside papers/<slug>/ with a slug "
-                   f"matching {SLUG}")
+    out += _paper_problems(dest)
     return out
+
+
+def _paper_problems(path: str) -> list[str]:
+    segs = path.split("/")
+    if segs[0].casefold() == "papers" and (len(segs) < 3 or not re.match(SLUG, segs[1])):
+        return [f"{path} must be inside papers/<slug>/ with a slug matching {SLUG}"]
+    return []
 
 
 def problems(mapping: Mapping, res: Resolution, items: list[Item]) -> list[str]:
@@ -169,7 +165,7 @@ def problems(mapping: Mapping, res: Resolution, items: list[Item]) -> list[str]:
     by_path = {i.path: i for i in items}
     paths = set(by_path)
     dirs = _study_dirs(mapping)
-    dir_names = set(dirs.values())
+    dir_names = {d.casefold() for d in dirs.values()}
     for bid, frm in res.unused:
         add(bid, frm, "matches no file (an earlier entry may already take them)")
 
@@ -185,11 +181,11 @@ def problems(mapping: Mapping, res: Resolution, items: list[Item]) -> list[str]:
 
     for d in DEMON_CREATED:
         claim(d, None)
-    for sdir in dir_names:
+    for sdir in dirs.values():
         claim(f"studies/{sdir}/study.yaml", None)
-        claim(f"studies/{sdir}/params.yaml", None)
 
     prereg_src: dict[str, list[tuple[str, str]]] = {}
+    amend_count: dict[str, int] = {}
     for bid, e in _entries(mapping):
         files = sorted(files_of.get(id(e), []))
         glob = _is_glob(e, paths)
@@ -197,20 +193,22 @@ def problems(mapping: Mapping, res: Resolution, items: list[Item]) -> list[str]:
             add(bid, e.from_, f"a glob move needs a folder: to must end with / (got {e.to})")
         for p in files:
             item = by_path[p]
-            special = _special(item)
+            special = item.special
             dest = res.dest[p]
             claim(dest, f"{bid}: {p} -> {dest}", bid, e.from_)
             if e.action == "keep":
                 if (hit := _forbidden(p, KEEP_FORBIDDEN)) is not None:
                     add(bid, e.from_, f"cannot keep {p}: {hit} is demon's; move or "
                                       f"archive it")
+                for msg in _paper_problems(p):
+                    add(bid, e.from_, f"cannot keep {msg}")
             elif e.action == "move":
                 if special:
                     add(bid, e.from_, f"{p} is a {special}; keep it"
                         + (" or archive it" if special == "symlink" else ""))
                 for msg in _dest_problems(dest, dir_names):
                     add(bid, e.from_, msg)
-                _move_record(add, bid, e, dest, dirs, prereg_src)
+                _record(add, claim, bid, e.from_, dest, e.results_seen, dirs, prereg_src)
             elif e.action == "archive":
                 if special == "submodule":
                     add(bid, e.from_, f"{p} is a submodule; keep it")
@@ -224,15 +222,22 @@ def problems(mapping: Mapping, res: Resolution, items: list[Item]) -> list[str]:
                                       f"archive or keep it whole")
         if e.action == "split" and not glob:
             for part in e.parts:
+                if part.kind == "amendment" and part.study in dirs:
+                    n = amend_count[part.study] = amend_count.get(part.study, 0) + 1
+                    claim(_amend_key(dirs[part.study], f"A-{n:02d}"),
+                          f"{bid}: {e.from_} amendment A-{n:02d} of {part.study}", bid, e.from_)
                 if part.study is not None and part.study not in dirs:
                     add(bid, e.from_, f"part at lines {list(part.lines)} names undeclared "
                                       f"study {part.study}")
                 if part.kind == "prereg" and part.study in dirs:
                     prereg_src.setdefault(part.study, []).append((bid, e.from_))
+                    to = f"studies/{dirs[part.study]}/prereg.md"
+                    claim(to, f"{bid}: {e.from_} prereg -> {to}", bid, e.from_)
                 if part.kind == "note":
                     for msg in _dest_problems(part.to, dir_names):
                         add(bid, e.from_, msg)
                     claim(part.to, f"{bid}: {e.from_} note -> {part.to}", bid, e.from_)
+                    _record(add, claim, bid, e.from_, part.to, None, dirs, prereg_src)
 
     for entries in claims.values():
         if len(entries) < 2:
@@ -254,22 +259,35 @@ def problems(mapping: Mapping, res: Resolution, items: list[Item]) -> list[str]:
     return out
 
 
-def _move_record(add, bid: str, e: Entry, dest: str, dirs: dict[str, str],
-                 prereg_src: dict[str, list[tuple[str, str]]]) -> None:
-    """A move into a study's prereg.md or amendments/ is a prereg or amendment source."""
+def _amend_key(sdir: str, aid: str) -> str:
+    """Collision key for amendment number `aid` of a study: the date part may differ."""
+    return f"studies/{sdir}/amendments/{aid}-*"
+
+
+def _record(add, claim, bid: str, frm: str, dest: str, results_seen: bool | None,
+            dirs: dict[str, str], prereg_src: dict[str, list[tuple[str, str]]]) -> None:
+    """A move or note into a study's prereg.md or amendments/ is a prereg or amendment
+    source, and must look like one."""
     segs = dest.split("/")
-    if len(segs) < 3 or segs[0] != "studies":
+    if len(segs) < 3 or segs[0].casefold() != "studies":
         return
-    sid = next((k for k, v in dirs.items() if v == segs[1]), None)
+    sid = next((k for k, v in dirs.items() if v.casefold() == segs[1].casefold()), None)
     if sid is None:
         return
-    if segs[2:] == ["prereg.md"]:
-        prereg_src.setdefault(sid, []).append((bid, e.from_))
-    elif segs[2] == "amendments" and len(segs) == 4 and segs[3] != ".gitkeep":
+    rest = [x.casefold() for x in segs[2:]]
+    if rest == ["prereg.md"]:
+        prereg_src.setdefault(sid, []).append((bid, frm))
+    elif rest[0] == "amendments" and segs[-1] != ".gitkeep":
+        if len(segs) != 4:
+            add(bid, frm, f"amendment {dest} must sit directly in amendments/")
+            return
         if not _AMENDMENT.fullmatch(segs[3]):
-            add(bid, e.from_, f"amendment {dest} must be named A-nn-YYYY-MM-DD.md")
-        if e.results_seen is None:
-            add(bid, e.from_, f"amendment {dest} needs results_seen: true or false")
+            add(bid, frm, f"amendment {dest} must be named A-nn-YYYY-MM-DD.md")
+        else:
+            aid = segs[3][:4]
+            claim(_amend_key(dirs[sid], aid), f"{bid}: {frm} -> {dest}", bid, frm)
+        if results_seen is None:
+            add(bid, frm, f"amendment {dest} needs results_seen: true or false")
 
 
 def batch_ids(mapping: Mapping) -> list[str]:
