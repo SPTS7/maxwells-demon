@@ -384,3 +384,29 @@ def test_show_and_fetch_turn_record_errors_into_one_line(project, monkeypatch):
     monkeypatch.setattr(refs_cmd, "fetch_open_access", broken)
     r = _cli(project, monkeypatch, "fetch")
     assert r.exit_code == 1 and r.stderr == "error: bad record\n"
+
+
+def test_commit_refused_while_a_summary_is_uncommitted(project, monkeypatch, tmp_path):
+    import subprocess
+    from maxwells_demon.checks import run_checks
+    from maxwells_demon.project import Project
+    _add(project, monkeypatch)
+    path = summaries.new_summary(project, KEY, "empirical")
+    meta, body = read_md(path)
+    for h in summaries.HEADINGS:
+        body = body.replace(f"{h}\n\n", f"{h}\n\nsome text\n\n", 1)
+    write_md(path, dict(meta), body)
+    head = gitutil.head(project.root)
+    r = _cli(project, monkeypatch, "--commit")
+    assert r.exit_code == 1
+    assert r.stderr.strip() == (f"error: commit these summaries first: "
+                                f"literature/summaries/{KEY}.md")
+    assert gitutil.head(project.root) == head
+    gitutil.commit(project.root, [path], "summary", {})
+    r = _cli(project, monkeypatch, "--commit")
+    assert r.exit_code == 0, r.output + r.stderr
+    assert r.output.splitlines()[-1].startswith("committed ")
+    clone = tmp_path / "clone"
+    subprocess.run(["git", "clone", "-q", str(project.root), str(clone)], check=True)
+    errors = [f for f in run_checks(Project.find(clone), fast=True) if f.level == "error"]
+    assert not errors, errors

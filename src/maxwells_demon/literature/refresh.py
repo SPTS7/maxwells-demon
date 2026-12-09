@@ -20,6 +20,7 @@ from maxwells_demon.project import Project
 GENERATED = ("literature/WANTED.md", "literature/references.bib",
              "literature/summaries/INDEX.md")
 REFS = "literature/refs.yaml"
+SUMMARIES = "literature/summaries"
 STATUSES = ("wanted", "have", "summarized")
 SUBJECT = "refs: update literature record"
 TRAILER = "Demon-Refs"
@@ -119,6 +120,11 @@ def commit(project: Project, report: RefsReport) -> str | None:
     paths = [root / rel for rel in rels if rel in changed]
     if not paths:
         return None
+    # A `summarized` status or INDEX.md row for a summary not in HEAD breaks every clone.
+    pending = [p for p in gitutil.porcelain_paths(root, "--", SUMMARIES)
+               if p != GENERATED[2]]
+    if pending:
+        raise RefsCommitError(f"commit these summaries first: {', '.join(sorted(pending))}")
     errors = _literature_errors(project)
     if errors:
         raise RefsCommitError("literature checks fail; fix these first, nothing "
