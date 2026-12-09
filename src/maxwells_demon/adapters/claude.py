@@ -96,7 +96,7 @@ def _load_object(existing: str | None) -> dict:
 
 
 def _dump(data: dict) -> str:
-    return json.dumps(data, indent=2) + "\n"
+    return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
 
 
 def _is_demon(item) -> bool:
@@ -134,6 +134,8 @@ def merge_mcp_json(existing: str | None, mcp: McpConfig, owned_before: list[str]
     if existing is None and not mcp.servers:
         return None
     data = _load_object(existing)
+    if not mcp.servers and not owned_before and "mcpServers" not in data:
+        return None  # nothing of demon's to add or remove: leave the user's file alone
     servers = data.get("mcpServers", {})
     if not isinstance(servers, dict):
         raise ValueError("'mcpServers' is not an object")

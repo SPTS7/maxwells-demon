@@ -179,3 +179,19 @@ def test_generic_emits_roles_as_skills_and_notes():
     assert "Use when acting as the reviewer role: Reviews: a study." in role
     assert role.rstrip("\n").endswith("Commit with the trailer `Demon-Role: reviewer`.")
     assert r.notes == ["arxiv: npx -y arx; env KEY; capabilities literature-search"]
+
+
+def test_mcp_json_untouched_when_nothing_demon_and_no_servers_key():
+    assert claude.merge_mcp_json('{"other": 1}\n', McpConfig(), []) is None
+
+
+def test_mcp_json_drops_owned_server_with_no_demon_servers_left():
+    existing = json.dumps({"mcpServers": {"old": {"command": "x"}, "mine": {"command": "y"}}})
+    out = json.loads(claude.merge_mcp_json(existing, McpConfig(), ["old"]))
+    assert out["mcpServers"] == {"mine": {"command": "y"}}
+
+
+def test_merges_keep_non_ascii_verbatim():
+    existing = '{"note": "Schrödinger — π"}'
+    assert "Schrödinger — π" in claude.merge_settings(existing)
+    assert "Schrödinger — π" in claude.merge_mcp_json(existing, _mcp(), [])
