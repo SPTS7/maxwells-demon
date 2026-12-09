@@ -13,6 +13,16 @@ _KEY = re.compile(r"(?<![A-Za-z0-9_])@([a-z][a-z0-9]*\d{4}[a-z0-9]*)")
 _GENERATED = {"literature/WANTED.md", "literature/summaries/INDEX.md"}
 
 
+def _blank(m: re.Match) -> str:
+    return re.sub(r"[^\n]", " ", m.group(0))
+
+
+def mask_code(text: str) -> str:
+    """Blank out fenced and inline Markdown code, keeping length and newlines, so offsets
+    and line numbers into the result match the original text."""
+    return _SPAN.sub(_blank, _FENCE.sub(_blank, text))
+
+
 def cited_keys(text: str) -> list[str]:
     found: list[str] = []
     text = _SPAN.sub(" ", _FENCE.sub(" ", text))

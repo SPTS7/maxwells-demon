@@ -82,6 +82,7 @@ def test_new_paper_cli(project, monkeypatch):
     ("output", "figures\\a.pdf"), ("script", "figures/../../x.py"),
     ("output", "manuscript/a.pdf"), ("output", "C:/figures/a.pdf"),
     ("output", "figures/"), ("script", "figures/a/../../../x.py"),
+    ("output", "figures/a.pdf\n"),
 ])
 def test_figure_paths_must_stay_in_figures(field, path):
     kw = {"output": "figures/a.pdf", "script": "figures/a.py"}
@@ -245,3 +246,67 @@ def test_paperkit_builds_closed_approved_study(project):
     errors = [f for f in run_checks(project) if f.level == "error"]
     assert errors == []
     commit_all(project, "noop")
+
+
+@pytest.mark.parametrize("kw", [
+    {"slug": "p\n"}, {"slug": "p", "studies": ["S-001\n"]}, {"slug": "p", "claims": ["C-0001\n"]},
+    {"slug": "p", "figures": {"a\n": {"output": "figures/a.pdf", "schematic": True}}},
+    {"slug": "p", "figures": {"a": {"output": "figures/a.pdf", "script": "figures/a.py",
+                                    "runs": ["S-001/R-1\n"]}}},
+])
+def test_newline_suffixed_values_rejected(kw):
+    with pytest.raises(ValidationError):
+        PaperMeta(**kw)
+
+
+def test_figure_refs_skip_code_and_strip_suffixes():
+    md = _mf("papers/p/manuscript/main.md",
+             "```\n![a](../figures/x.png)\n```\nand `![b](../figures/y.png)` here\n"
+             "![c](../figures/f.pdf#page=2)\n![d](../figures/g.svg?v=1)\n"
+             "![e](../figures/h(1).pdf)\n![f](<../figures/i j.png>)\n")
+    assert figure_refs(md) == [("figures/f.pdf", 5), ("figures/g.svg", 6),
+                               ("figures/h(1).pdf", 7), ("figures/i j.png", 8)]
+
+
+def test_mask_code_keeps_offsets():
+    from maxwells_demon.literature.citations import mask_code
+    text = "a `[@x2020a]` b\n```\n[@y2020b]\n```\nc [@z2020c]\n"
+    masked = mask_code(text)
+    assert len(masked) == len(text) and masked.count("\n") == text.count("\n")
+    assert "x2020a" not in masked and "y2020b" not in masked and "[@z2020c]" in masked
+
+
+def test_manuscript_suffix_case_insensitive(project):
+    d = new_paper(project, "paper-a")
+    (d / "manuscript" / "B.MD").write_text("y 2 [C-0002]\n", encoding="utf-8")
+    rels = [f.rel for f in manuscript_files(get_paper(project, "paper-a"))]
+    assert rels == ["papers/paper-a/manuscript/B.MD", "papers/paper-a/manuscript/main.md"]
+
+
+def test_new_paper_accepts_tuple_studies(project):
+    d = new_paper(project, "paper-a", studies=("S-001", "S-002"))
+    assert read_yaml(d / "paper.yaml")["studies"] == ["S-001", "S-002"]
+
+
+def test_new_paper_rolls_back_when_commit_fails(project, monkeypatch):
+    head = gitutil.head(project.root)
+
+    def boom(*a, **k):
+        raise gitutil.GitError("commit refused")
+    monkeypatch.setattr(gitutil, "commit", boom)
+    with pytest.raises(NewError, match="nothing was created"):
+        new_paper(project, "paper-a")
+    assert not (project.root / "papers" / "paper-a").exists()
+    assert gitutil.head(project.root) == head and gitutil.is_clean(project.root)
+
+
+def test_dropped_paper_skipped_by_schema(project):
+    d = new_paper(project, "paper-a")
+    data = read_yaml(d / "paper.yaml")
+    data.update(slug="other", status="dropped")
+    write_yaml(d / "paper.yaml", data)
+    cfg = project.root / ".demon" / "config.yaml"
+    c = read_yaml(cfg)
+    c["cache_exclude"] = [p for p in c["cache_exclude"] if p != "papers/**"]
+    write_yaml(cfg, c)
+    assert _schema(Project.find(project.root)) == []
