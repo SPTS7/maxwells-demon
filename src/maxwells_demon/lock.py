@@ -20,8 +20,14 @@ class LockError(RuntimeError):
     """A lock precondition failed."""
 
 
+def content_hash(data: bytes) -> str:
+    """sha256 of text with CRLF normalised to LF, matching what git stores under
+    `.gitattributes` eol=lf (so a CRLF working copy and a fresh clone agree)."""
+    return hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest()
+
+
 def prereg_hash(path: Path) -> str:
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    return content_hash(Path(path).read_bytes())
 
 
 def validate_prereg(text: str) -> list[str]:

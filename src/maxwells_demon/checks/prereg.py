@@ -1,10 +1,8 @@
 """prereg-integrity: a locked prediction must not change after the lock."""
-import hashlib
-
 from maxwells_demon import gitutil
 from maxwells_demon.checks import Finding, register
 from maxwells_demon.checks.records import load_records, rel
-from maxwells_demon.lock import _AMENDMENT_NAME, lock_commit, prereg_hash
+from maxwells_demon.lock import _AMENDMENT_NAME, content_hash, lock_commit, prereg_hash
 
 RULE = "prereg-integrity"
 
@@ -37,10 +35,6 @@ def prereg_integrity(project) -> list[Finding]:
     return out
 
 
-def _sha(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
 @register("lock-provenance", fast=False)
 def lock_provenance(project) -> list[Finding]:
     """The recorded hashes must be the ones the Demon-Lock commits actually locked,
@@ -63,7 +57,7 @@ def lock_provenance(project) -> list[Finding]:
             if locked is None:
                 bad(rel(project, prereg), f"prereg.md is not in the lock commit {lock[:12]}")
             else:
-                h = _sha(locked)
+                h = content_hash(locked)
                 if h != r.model.lock_hash:
                     bad(r.rel, f"lock_hash in study.yaml differs from the prereg.md locked "
                                f"in {lock[:12]}")
@@ -84,7 +78,7 @@ def lock_provenance(project) -> list[Finding]:
             if locked is None:
                 bad(rel(project, f), f"amendment {a.id} is not in its lock commit {alock[:12]}")
                 continue
-            h = _sha(locked)
+            h = content_hash(locked)
             if h != a.hash:
                 bad(r.rel, f"amendment {a.id} hash in study.yaml differs from the file "
                            f"locked in {alock[:12]}")

@@ -133,3 +133,23 @@ def test_lock_amendment_commit_failure_restores_state(project, study):
     assert f.exists()
     hook.unlink()
     assert lock_amendment(project, "S-001", f, results_seen=True)
+
+
+def test_crlf_prereg_locks_and_checks_clean(project, tmp_path):
+    import subprocess
+
+    from maxwells_demon.checks import run_checks
+    from maxwells_demon.project import Project
+    sdir = new_study(project, "demo", "Q-01")
+    body = "".join(f"## {h}\r\n\r\ncontent for {h}\r\n\r\n" for h in PREREG_HEADINGS)
+    (sdir / "prereg.md").write_bytes(body.encode("utf-8"))
+    gitutil.git(project.root, "add", "-A")
+    gitutil.git(project.root, "commit", "-q", "-m", "crlf prereg")
+    lock_study(project, "S-001")
+    errors = [f for f in run_checks(project) if f.level == "error"]
+    assert errors == []
+    clone = tmp_path / "clone"
+    subprocess.run(["git", "clone", "-q", str(project.root), str(clone)], check=True)
+    cproj = Project.find(clone)
+    errors = [f for f in run_checks(cproj) if f.level == "error"]
+    assert errors == []
