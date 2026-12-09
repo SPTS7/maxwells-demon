@@ -9,6 +9,7 @@ class Budgets(BaseModel):
     plan_lines: int = 300
     skill_tokens: int = 1500
     role_tokens: int = 1000
+    summary_words: int = 600
 
 
 class ReviewPolicy(BaseModel):
