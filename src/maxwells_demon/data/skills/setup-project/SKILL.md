@@ -2,7 +2,7 @@
 name: setup-project
 description: "Use when `.demon/config.yaml` has `setup: pending`."
 ---
-Ask one topic at a time, in this order; wait for each answer, and ask a follow-up only where the answer is too vague to write down.
+Ask one topic at a time, in this order (a subagent returns unanswered topics under `Ask:` to the PI); wait for each answer, and ask a follow-up only where the answer is too vague to write down.
 
 1. The physics and the questions: the system, what is unknown, what the user wants to find out.
 2. Methods: simulation, analytic, data analysis; codes and languages already in use.
@@ -21,7 +21,7 @@ Then draft, without committing yet:
 
 Then:
 
-12. Show the user every file you wrote or changed, in full or as a diff, and wait for an explicit yes before any commit; apply their corrections and show again.
+12. Show the user every file you wrote or changed, in full or as a diff, and wait for an explicit yes before any commit; apply their corrections and show again. A subagent (the `setup` role) never talks to the user: it stops here and returns the file list with `Ask: approve these changes?`; the PI shows the files, relays the answer, and re-delegates with the approval.
 13. After the yes, run `demon sync --no-commit` (applies a `harnesses` change).
 14. Commit `AGENTS.md`, `PLAN.md`, the changed `.demon/` files and every file the sync wrote (see `git status`) in one commit with `--trailer "Demon-Role: setup"`.
 15. `demon mcp add <preset>` for each accepted preset (each one syncs and commits).
