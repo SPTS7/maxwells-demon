@@ -262,6 +262,28 @@ def _split_row(line: str) -> list[str]:
     return [c.strip() for c in cells]
 
 
+def _maths_pipe(line: str) -> bool:
+    """Whether `\\|` stands inside `$…$` in a table row, where unescaping it would turn a
+    norm into an absolute value. A bare `|` ends the cell, and the maths with it."""
+    in_math = in_code = False
+    i = 0
+    while i < len(line):
+        c = line[i]
+        if c == "\\" and not in_code:
+            if line[i + 1:i + 2] == "|" and in_math:
+                return True
+            i += 2
+            continue
+        if c == "|":
+            in_math = in_code = False
+        elif c == "`" and not in_math:
+            in_code = not in_code
+        elif c == "$" and not in_code:
+            in_math = not in_math and not line[i + 1:i + 2].isspace()
+        i += 1
+    return False
+
+
 def _align(cell: str) -> str:
     if cell.startswith(":") and cell.endswith(":") and len(cell) > 1:
         return "c"
@@ -389,6 +411,9 @@ class _Parser:
             self.problem(ln, "unclosed $$")
             return len(lines)
         math = text[open_end:close]
+        for k, body in enumerate(math.split("\n")[1:-1], start=1):
+            if _blank(body):  # pdflatex ends the paragraph, and the maths with it
+                self.problem(ln + k, "blank line inside display maths")
         j = i + text.count("\n", 0, close)
         trailer = lines[j][close - (text.rfind("\n", 0, close) + 1) + 2:]
         m = _TRAILER.fullmatch(trailer)
@@ -407,6 +432,12 @@ class _Parser:
 
     def _table(self, lines, i, base, blocks) -> int:
         ln = base + i + 1
+        for k in (i, *range(i + 2, len(lines))):
+            if k > i + 1 and not _TABLE_ROW.match(lines[k]):
+                break
+            if _maths_pipe(lines[k]):
+                self.problem(base + k + 1, "\\| inside maths in a table cell would become |:"
+                                           " write \\Vert or \\lVert … \\rVert")
         header = _split_row(lines[i])
         delims = _split_row(lines[i + 1])
         if len(delims) != len(header):

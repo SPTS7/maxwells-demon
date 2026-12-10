@@ -15,7 +15,7 @@ def C(s, line=1):
 
 
 @pytest.mark.parametrize("src, out", [
-    ("5% of A&B #1 {x} ~ ^ a\\b",
+    ("5% of A&B #1 {x} ~ ^ a\\\\b",
      "5\\% of A\\&B \\#1 \\{x\\} \\textasciitilde{} \\textasciicircum{} a\\textbackslash{}b"),
     ("snake_case a_b_c", "snake\\_case a\\_b\\_c"),
     ("*em* _em_ **bold** ***both***",
@@ -208,3 +208,26 @@ def test_inline_math_property(m):
     got, problems, _ = C(f"Let ${m}$ hold.")
     assert f"${m}$" in got
     assert problems == []
+
+
+@pytest.mark.parametrize("src", [
+    "\\(a+b\\)", "\\(\\gamma\\)", "see \\cite{foo}", "Figure \\ref{fig:a}", "\\[x\\]",
+    "*a \\emph{b}*",
+])
+def test_latex_in_prose_is_a_problem(src):
+    _, problems, _ = C("x\n" + src)
+    assert problems and all(p.line == 2 and "LaTeX" in p.message for p in problems)
+
+
+@pytest.mark.parametrize("src, out", [
+    ("a \\* b \\_ c \\# d \\\\ e", "a * b \\_ c \\# d \\textbackslash{} e"),
+    ("`\\cite{x}` and $\\gamma$", "\\texttt{\\textbackslash{}cite\\{x\\}} and $\\gamma$"),
+])
+def test_markdown_escapes_code_and_maths_keep_backslashes(src, out):
+    got, problems, _ = C(src)
+    assert problems == [] and got == out
+
+
+def test_escaped_claim_tag_keeps_its_own_problem():
+    _, problems, _ = C("a \\[C-0001] b")
+    assert [p.message for p in problems] == ["a claim tag cannot be escaped"]

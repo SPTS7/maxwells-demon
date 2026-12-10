@@ -120,7 +120,7 @@ figures, the listed studies, runs, claims and library code, `CLAIMS.md` (number 
 LaTeX draft of the manuscript (`latexmk -pdf main.tex`) for you to finish by hand. A re-export refuses
 while any file in `latex/` differs from what demon wrote. `demon check` reports Markdown the draft
 cannot convert (rule `latex`). The converter supports `$…$`, `$$…$$ {#eq:name}`, `@eq:`/`@fig:`/`@tab:`
-references, `[@key]`, figure and table labels, ```latex blocks and `!include`.
+references, `[@key]`, figure and table labels, `latex` fenced blocks and `!include`.
 
 ## Literature
 

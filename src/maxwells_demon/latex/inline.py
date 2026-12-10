@@ -22,6 +22,7 @@ _XREF_OUT = {"eq": "\\eqref{{{}}}", "fig": "Figure~\\ref{{{}}}", "tab": "Table~\
 _AUTOLINK = re.compile(r"<([A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*)>")
 _HTML = re.compile(r"</?[A-Za-z][A-Za-z0-9-]*(\s[^<>]*)?/?>")
 _PUNCT = frozenset(string.punctuation)
+_COMMAND = re.compile(r"\\[A-Za-z]+")
 _MASK = "\ue000"
 _BREAK = "\ue001"  # a hard break, resolved once the whole paragraph is converted
 _BREAK_BEFORE = re.compile(_BREAK + r"(?=\n[ \t]*[\[*])")  # LaTeX would read \\[ or \\*
@@ -180,8 +181,15 @@ class _Converter:
         if c == "\\":
             if nxt == "\n" and not self.tie:
                 return i + 1, _BREAK
+            if nxt in "()[]" and nxt:
+                self.problem(i, f"LaTeX maths delimiter \\{nxt} in text: use $…$ or $$…$$")
+                return i + 2, ""
             if nxt in _PUNCT and nxt:
                 return i + 2, escape_text(nxt, self.file, self.line_at(i), self.problems)
+            if cmd := _COMMAND.match(m, i):
+                self.problem(i, f"LaTeX command {cmd.group()} in text: use $…$, [@key],"
+                                " @eq:name or a ```latex block")
+                return cmd.end(), ""
             return None
         if c == " ":
             k = i

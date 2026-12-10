@@ -84,6 +84,13 @@ def test_display_math():
     assert len(problems) == 1 and "\\label" in problems[0].message
 
 
+@pytest.mark.parametrize("text", [
+    "$$\na\n\nb\n$$\n", "$$\\begin{align}\na\n   \nb\n\\end{align}$$\n"])
+def test_blank_line_inside_display_maths(text):
+    problems = _problems(text)
+    assert [(p.line, p.message) for p in problems] == [(3, "blank line inside display maths")]
+
+
 def test_image_line():
     assert _blocks("![A caption](../figures/x.pdf){#fig:x}\n") == [
         Image(1, "A caption", "../figures/x.pdf", "fig:x")]
@@ -105,6 +112,15 @@ def test_table_errors():
     assert len(problems) == 1 and problems[0].line == 4
     problems = _problems("Table: lone\n")
     assert len(problems) == 1 and problems[0].line == 1
+
+
+def test_escaped_pipe_inside_table_cell_maths():
+    problems = _problems("| a | b |\n|---|---|\n| $\\|v\\|$ | 1 |\n")
+    assert len(problems) == 1 and problems[0].line == 3 and "\\Vert" in problems[0].message
+    problems = _problems("| $\\|v\\|$ |\n|---|\n")
+    assert len(problems) == 1 and problems[0].line == 1
+    assert _blocks("| a | b |\n|---|---|\n| x\\|y $v$ | \\$ \\| `$` \\| |\n")[0].rows == (
+        ("x|y $v$", "\\$ | `$` |"),)
 
 
 def test_include():
