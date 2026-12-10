@@ -116,8 +116,11 @@ file named by `DEMON_FIGURE_INPUTS` and writes the figure to the path in `DEMON_
 `demon export <slug> --out <dir>`, and only after a passed L2 review of the whole paper made after
 its last change (`status: submitted` needs the same). The export holds the tag-free manuscript,
 figures, the listed studies, runs, claims and library code, `CLAIMS.md` (number -> claim),
-`PROVENANCE.md` and `EXPORT.json`. Nothing is committed or pushed. Converting to LaTeX is a
-by-hand step described in the `export-paper` skill.
+`PROVENANCE.md` and `EXPORT.json`. Nothing is committed or pushed. The export also holds `latex/`, a
+LaTeX draft of the manuscript (`latexmk -pdf main.tex`) for you to finish by hand. A re-export refuses
+while any file in `latex/` differs from what demon wrote. `demon check` reports Markdown the draft
+cannot convert (rule `latex`). The converter supports `$…$`, `$$…$$ {#eq:name}`, `@eq:`/`@fig:`/`@tab:`
+references, `[@key]`, figure and table labels, ```latex blocks and `!include`.
 
 ## Literature
 
@@ -126,7 +129,7 @@ Download them into `literature/refs/` under any name and run `demon refs --commi
 renamed to its key by DOI, arXiv ID or title, and the record and summary index are regenerated.
 Agents read `literature/summaries/INDEX.md`, then a summary, and the full text only when needed;
 they cite as `[@<key>]` in Markdown, and `demon check` flags unknown keys.
-`literature/references.bib` is generated for pandoc / reference managers. PDFs are git-ignored. Matching by
+`literature/references.bib` is generated for the LaTeX draft and reference managers. PDFs are git-ignored. Matching by
 content needs `pdftotext` (poppler-utils); without it files are matched by name only. Set
 `auto_fetch_open_access: true` in `.demon/config.yaml` to let `demon refs fetch` download arXiv
 papers. The `summarize-paper` skill is adapted from academic-article-summarizer (MIT); see

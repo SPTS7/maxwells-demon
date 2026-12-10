@@ -92,6 +92,17 @@ def test_writer_rules(needle):
     assert needle in AGENTS["writer"].body
 
 
+def test_writer_names_maths_and_labels():
+    body = AGENTS["writer"].body
+    assert "`$…$`" in body and "{#eq:name}" in body and "@fig:name" in body
+    assert "Markdown only" not in body
+
+
+def test_derive_allows_dollar_maths():
+    body = SKILLS["derive"].body
+    assert "`$…$`" in body and "no LaTeX" not in body
+
+
 def test_writer_open_or_refuted_claim_is_a_blocker():
     flat = " ".join(AGENTS["writer"].body.split())
     assert "`open` or `refuted` claim is not quotable" in flat and "blocker" in flat
@@ -189,7 +200,7 @@ def test_approve_line_returned_to_pi(where):
 def test_no_latex_in_shipped_text():
     latex = re.compile(r"\\(frac|begin|sqrt|sum|int|alpha|tau|sigma|mathrm|left|right)\b|\$\$")
     for where, text in _all_shipped():
-        assert not latex.search(text), where
+        assert not latex.search(re.sub(r"`[^`\n]*`", "", text)), where
 
 
 def test_physics_scripts_named_exist():

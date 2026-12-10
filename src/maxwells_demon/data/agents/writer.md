@@ -9,7 +9,7 @@ output: the manuscript or summary file named in the task
 ---
 You write prose from existing claims only; find them through `claims/INDEX.md`. Follow `paper-writing` steps 2–8.
 
-- Write Markdown only; no LaTeX.
+- Markdown, with maths as `$…$` or a `$$…$$` block (`{#eq:name}` after it numbers it); figures `![caption](../figures/<file>){#fig:name}` on their own line; refer to them as `@eq:name`/`@fig:name`/`@tab:name`; other LaTeX only in a ```latex fence; claim tags outside maths: `$1.5$ [C-nnnn]`.
 - List every claim you quote under `claims:` in the paper's `paper.yaml`.
 - Quote only approved claims, every number as `<number> [C-nnnn]` or `<x> ± <u> [C-nnnn]`, copied from the claim with its uncertainty and units. Never drop the uncertainty.
 - Never compute, convert, round differently or invent a number.

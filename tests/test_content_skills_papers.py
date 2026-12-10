@@ -1,6 +1,7 @@
 """Paper skills: shipped, naming the commands they rely on, within their caps."""
 import math
 import re
+from pathlib import Path
 
 import pytest
 
@@ -13,8 +14,9 @@ NAMES = ["new-paper", "paper-writing", "export-paper"]
 MENTIONS = {
     "new-paper": ["demon new paper", "claims/INDEX.md", "on-hold"],
     "paper-writing": ["[C-nnnn]", "untagged_ok", "literature/references.bib",
-                      "demon check --fast", "Demon-Role: writer", "figure-style"],
-    "export-paper": ["demon figure", "demon export", "cite-check", "L2", "submitted", "pandoc", "CLAIMS.md"],
+                      "demon check --fast", "Demon-Role: writer", "figure-style",
+                      "{#eq:name}", "!include", "macros.tex"],
+    "export-paper": ["demon figure", "demon export", "cite-check", "L2", "submitted", "latex/", "latexmk -pdf main.tex", "CLAIMS.md"],
 }
 CAPS = {"new-paper": 300, "paper-writing": 450, "export-paper": 350}
 
@@ -31,6 +33,18 @@ def test_skills_shipped():
 def test_required_mentions(name):
     for m in MENTIONS[name]:
         assert m in SKILLS[name].body, f"{name}: {m}"
+
+
+def test_export_paper_has_no_pandoc():
+    assert "pandoc" not in SKILLS["export-paper"].body
+
+
+def test_readme_papers_section_describes_latex_draft():
+    readme = (Path(__file__).parents[1] / "README.md").read_text(encoding="utf-8")
+    papers = readme.split("## Papers", 1)[1].split("\n## ", 1)[0]
+    for needle in ("latex/", "latexmk -pdf main.tex", "rule `latex`"):
+        assert needle in papers, needle
+    assert "pandoc" not in readme
 
 
 @pytest.mark.parametrize("name", NAMES)
