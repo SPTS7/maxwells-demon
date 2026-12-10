@@ -110,7 +110,7 @@ def test_sync_writes_agents_skills_settings_ci_and_ownership(proj):
     assert "name: claim" in read(proj, ".claude/skills/claim/SKILL.md")
     hooks = json.loads(read(proj, ".claude/settings.json"))["hooks"]
     assert {"SessionStart", "PreToolUse", "Stop"} <= set(hooks)
-    assert '@v0.1.0"' in read(proj, CI_PATH)
+    assert f'@v{maxwells_demon.__version__}"' in read(proj, CI_PATH)
     gen = generated(proj)
     assert gen["toolkit_version"] == maxwells_demon.__version__
     assert gen["mcp_servers"] == []
@@ -318,7 +318,7 @@ def test_older_demon_refuses_sync(proj, monkeypatch):
 
 
 def test_newer_demon_sync_refuses_and_names_migrate(proj, monkeypatch):
-    monkeypatch.setattr(maxwells_demon, "__version__", "0.2.0")
+    monkeypatch.setattr(maxwells_demon, "__version__", "99.0.0")
     before, cfg = head(proj), read(proj, ".demon/config.yaml")
     with pytest.raises(sync.SyncError, match="demon migrate"):
         run_sync(proj)
@@ -605,7 +605,7 @@ def test_reenabled_harness_reports_user_edit_left_in_place(proj):
 
 def test_sync_current_silent_on_version_mismatch(proj, monkeypatch):
     _write(proj.root / ".claude/agents/reviewer.md", "hand edit\n")
-    monkeypatch.setattr(maxwells_demon, "__version__", "0.2.0")
+    monkeypatch.setattr(maxwells_demon, "__version__", "99.0.0")
     assert _sync_findings(proj) == []
 
 
