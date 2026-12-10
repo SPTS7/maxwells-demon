@@ -789,7 +789,8 @@ def test_not_tracked_warning_skips_interpreter_and_directories(project):
 def test_absolute_figure_command_warns(project, tmp_path, monkeypatch):
     rec, *_ = _paper(project)  # figure_command is [sys.executable], an absolute path
     plan = build_export(project, rec.slug, tmp_path / "o")
-    assert plan.warnings == [f"figure_command {sys.executable} is absolute: the absolute "
+    # the LaTeX draft also warns about the .txt figure (papers/.../manuscript/main.md:5)
+    assert [w for w in plan.warnings if not w.startswith("papers/")] == [f"figure_command {sys.executable} is absolute: the absolute "
                              "interpreter path will be published in PROVENANCE.md"]
     monkeypatch.chdir(project.root)
     r = CliRunner().invoke(app, ["export", rec.slug, "--out", str(tmp_path / "p")])

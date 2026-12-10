@@ -7,7 +7,9 @@ run-scoped inputs rewritten to the export's own paths, the listed studies (witho
 `reviews/` and `notes/`) with their large outputs fetched from the store, the listed
 claims, the tracked code named on the needed runs' command lines (`<script path>`,
 `-m pkg.mod`), the library modules the exported scripts import, `CLAIMS.md` (the number ->
-claim map the tags carried), `PROVENANCE.md` and `EXPORT.json`.
+claim map the tags carried), `PROVENANCE.md` and `EXPORT.json`. A Markdown manuscript
+also gives a LaTeX draft in `latex/`; a re-export refuses while any file there differs
+from what demon wrote, is missing or was added.
 
 Run code named on a command is exported only when it is a `.py` file, under `library/`
 or in a listed study's folder (never its `notes/` or `reviews/`, a manuscript source or
@@ -37,7 +39,14 @@ from maxwells_demon.checks.paper_numbers import quotes, strip_tags
 from maxwells_demon.checks.paper_review import qualifying_review, review_problem
 from maxwells_demon.checks.records import load_records, load_runs, study_dirs
 from maxwells_demon.figures import FigureError, resolve_runs
-from maxwells_demon.papers import ManuscriptFile, PaperError, cite_keys, get_paper
+from maxwells_demon.latex import convert
+from maxwells_demon.papers import (
+    ManuscriptFile,
+    PaperError,
+    cite_keys,
+    figure_outputs,
+    get_paper,
+)
 from maxwells_demon.project import Project
 
 MANIFEST = "EXPORT.json"
@@ -47,6 +56,19 @@ _SHOWN_ERRORS = 10
 _TOP_FILES = ("pyproject.toml", "uv.lock", ".python-version")
 _DYNAMIC = ("Library modules were selected by static import analysis; a module loaded "
             "dynamically is not included.")
+_PROVENANCE_LATEX = 6
+LATEX_README = """# LaTeX draft
+
+Written by `demon export` from the Markdown manuscript. Compile it here with:
+
+    latexmk -pdf main.tex
+
+Finish it by hand: journal template, authors, polish. Figures are read from
+`../figures/` and citations from `references.bib`.
+
+A re-export refuses while any file in this folder differs from what demon wrote,
+is missing, or was added. Move or delete this folder first.
+"""
 
 
 class ExportError(RuntimeError):
@@ -316,6 +338,28 @@ def _previous(out: Path, slug: str) -> dict:
     return {k: v for k, v in files.items() if _safe_rel(k)} if isinstance(files, dict) else {}
 
 
+def _latex_edits(out: Path, previous: dict[str, str]) -> list[str]:
+    """Sorted `latex/<p> (changed|missing|not written by demon)` against the previous
+    export's hashes; [] when `out/latex` does not exist."""
+    folder = out / "latex"
+    if not folder.exists():
+        return []
+    edits = []
+    for rel, digest in previous.items():
+        if not rel.startswith("latex/"):
+            continue
+        target = out.joinpath(*rel.split("/"))
+        if not target.is_file():
+            edits.append(f"{rel} (missing)")
+        elif file_sha256(target) != digest:
+            edits.append(f"{rel} (changed)")
+    for p in folder.rglob("*"):
+        rel = p.relative_to(out).as_posix()
+        if (p.is_file() or p.is_symlink()) and rel not in previous:
+            edits.append(f"{rel} (not written by demon)")
+    return sorted(edits)
+
+
 def _cell(v: object) -> str:
     s = v if isinstance(v, str) else json.dumps(v, sort_keys=True, ensure_ascii=False)
     return " ".join(s.split()).replace("|", "\\|")
@@ -348,6 +392,13 @@ def build_export(project: Project, slug: str, out: Path, include: list[str] = ()
     if _inside(out.resolve(), root.resolve()):
         raise ExportError(f"{out} is inside the project; export outside {root}")
     previous = _previous(out, slug)
+    edits = _latex_edits(out, previous)
+    if edits:
+        rest = len(edits) - _SHOWN_ERRORS
+        more = f" … and {rest} more" if rest > 0 else ""
+        raise ExportError(f"{out}: latex/ differs from what demon wrote: "
+                          f"{', '.join(edits[:_SHOWN_ERRORS])}{more}; "
+                          f"move or delete {out / 'latex'} first")
     if not gitutil.is_clean(root):
         raise ExportError("working tree is not clean; commit or remove changes first")
     errors = [f for f in run_checks(project) if f.level == "error"]
@@ -401,6 +452,30 @@ def build_export(project: Project, slug: str, out: Path, include: list[str] = ()
             plan.texts[dest] = strip_tags(text)
         else:
             copy(dest, p)
+
+    # the LaTeX draft of the Markdown manuscript
+    tracked_set = set(tracked)
+    sources = {f.rel[len("manuscript/"):]: f.text for f in md_files}
+    if sources:
+        macros = "manuscript/macros.tex" in plan.copies  # tracked, and safe to copy
+        draft = convert(sources, figure_outputs(rec),
+                        "literature/references.bib" in tracked_set, macros)
+        if draft.problems:
+            shown = "\n".join(f"  {pdir}/manuscript/{p}"
+                              for p in draft.problems[:_SHOWN_ERRORS])
+            rest = len(draft.problems) - _SHOWN_ERRORS
+            more = f"\n  … and {rest} more" if rest > 0 else ""
+            raise ExportError(f"the LaTeX draft cannot be written:\n{shown}{more}")
+        for k, v in draft.files.items():
+            plan.texts[f"latex/{k}"] = v
+        plan.texts["latex/README.md"] = LATEX_README
+        if macros:
+            copy("latex/macros.tex", f"{pdir}/manuscript/macros.tex")
+        if draft.cited:
+            copy("latex/references.bib", "literature/references.bib")
+        plan.warnings += [f"{pdir}/manuscript/{w}" for w in draft.warnings]
+        plan.warnings += [f"figure {name} is declared but never placed in the manuscript; "
+                          "the LaTeX draft leaves it out" for name in draft.unplaced]
 
     # figures
     for p in _under(tracked, f"{pdir}/figures/"):
@@ -483,7 +558,6 @@ def build_export(project: Project, slug: str, out: Path, include: list[str] = ()
         copy(f"claims/{cid}.md", f"claims/{cid}.md")
 
     # the code that produced the runs, as named on their command lines
-    tracked_set = set(tracked)
     code: list[str] = []
     untracked: list[str] = []
     by_run: dict[str, list[str]] = {}
@@ -583,6 +657,16 @@ def build_export(project: Project, slug: str, out: Path, include: list[str] = ()
     plan.texts["CLAIMS.md"] = "\n".join(lines) + "\n"
 
     # PROVENANCE.md
+    def sha(d: str) -> str:
+        return file_sha256(plan.copies[d]) if d in plan.copies else _sha_text(plan.texts[d])
+
+    latex = sorted(d for d in set(plan.copies) | set(plan.texts) if d.startswith("latex/"))
+    latex_lines = [f"    {sha(d)}  {d}" for d in latex]
+    if len(latex_lines) > _PROVENANCE_LATEX:
+        latex_lines = latex_lines[:_PROVENANCE_LATEX - 1] + [
+            f"    … and {len(latex) - _PROVENANCE_LATEX + 1} more (hashes in {MANIFEST})"]
+    if latex:
+        latex_lines.insert(0, "- LaTeX draft (compile in latex/ with: latexmk -pdf main.tex):")
     prov = [f"# {paper.title or slug}", "",
             f"- Paper: {slug}" + (f" ({paper.venue})" if paper.venue else ""),
             f"- Source commit: {source_commit}",
@@ -591,6 +675,7 @@ def build_export(project: Project, slug: str, out: Path, include: list[str] = ()
             "- Studies: " + (", ".join(
                 f"{sid} ({getattr(studies.get(sid), 'verdict', None) or 'no verdict'})"
                 for sid in paper.studies) or "none"),
+            *latex_lines,
             "", "Regenerate a figure from this folder (POSIX shell):", ""]
     absolute = next((a for a in paper.figure_command if _absolute(a)), None)
     if figure_runs and absolute:
@@ -623,9 +708,7 @@ def build_export(project: Project, slug: str, out: Path, include: list[str] = ()
     for d in sorted(dests | set(plan.remove)):
         _no_symlinked_parent(out, d)
 
-    files: dict[str, str] = {d: _sha_text(t) for d, t in plan.texts.items()}
-    for d, src in plan.copies.items():
-        files[d] = file_sha256(src)
+    files: dict[str, str] = {d: sha(d) for d in dests}
     for d, want in expected.items():
         if files[d] != want:
             raise ExportError(f"store object for {d} is corrupt (sha256 {files[d]}, "
