@@ -19,6 +19,7 @@ PDFLATEX_EXTENSIONS = (".pdf", ".png", ".jpg", ".jpeg", ".eps")
 _INCLUDE_PATH = re.compile(r"(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.md")
 _TEX_LABEL = re.compile(r"\\label\{((?:eq|fig|tab):[a-z0-9][a-z0-9_-]*)\}")
 _DISPLAY_ENV = re.compile(r"\\begin\{((?:equation|align|gather|multline|flalign|alignat)\*?)\}")
+_LABEL_IN_MATH = re.compile(r"\{#[^{}]*\}")
 _ANY_LABEL = re.compile(r"\\label\{")
 _UNSAFE_PATH = re.compile(r"[%# {}\\~^$]")
 _ENUM_COUNTERS = ("enumi", "enumii", "enumiii", "enumiv")
@@ -179,6 +180,11 @@ class _Assembler:
         for label, file, line in self.refs.refs:
             if label not in self.labels:
                 self.problem(file, line, f"@{label}: no such label")
+        for prefix, name, file, line in self.refs.unknown:
+            hint = next((f"did you mean @{p}:{name}?" for p in ("eq", "fig", "tab")
+                         if f"{p}:{name}" in self.labels), "")
+            self.problem(file, line, f"@{prefix}:{name}: unsupported cross-reference prefix"
+                                     f" (use eq, fig or tab)" + (f"; {hint}" if hint else ""))
         if not has_bib:
             for _, file, line in self.refs.cites:
                 self.problem(file, line, "cited, but literature/references.bib is not tracked")
@@ -285,6 +291,10 @@ class _Assembler:
             self.problem(file, at, "two labels: drop the \\label inside the maths" if d.label
                          else "\\label outside an equation environment: use {#eq:name}"
                          " after the closing $$")
+        for m in _LABEL_IN_MATH.finditer(d.math):
+            self.problem(file, d.line + d.math.count("\n", 0, m.start()),
+                         f"{m.group()} inside $$…$$: put the label after the closing $$,"
+                         f" as $$…$$ {m.group()}")
         if d.label:  # written after the closing $$
             self.define(d.label, file, d.line + d.math.count("\n"))
             return "\\begin{equation}\\label{" + d.label + "}" + d.math + "\\end{equation}"

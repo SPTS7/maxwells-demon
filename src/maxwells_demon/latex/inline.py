@@ -18,6 +18,7 @@ _KEY_IN = re.compile(rf"@({_K})")
 _LOCATOR = re.compile(rf"@({_K})\s*,\s*(\S.*)", re.S)
 _MULTI_LOCATOR = re.compile(rf"@{_K}(?:\s*;\s*@{_K})+\s*,.*", re.S)
 _XREF = re.compile(r"(?<![A-Za-z0-9_.])@(eq|fig|tab):([a-z0-9][a-z0-9_-]*)")
+_BAD_XREF = re.compile(r"(?:(?<=^)|(?<=[\s(\[{\"']))@([a-z]+):([a-z0-9][a-z0-9_-]*)")
 _XREF_OUT = {"eq": "\\eqref{{{}}}", "fig": "Figure~\\ref{{{}}}", "tab": "Table~\\ref{{{}}}"}
 _AUTOLINK = re.compile(r"<([A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*)>")
 _HTML = re.compile(r"</?[A-Za-z][A-Za-z0-9-]*(\s[^<>]*)?/?>")
@@ -35,6 +36,7 @@ class Refs:
 
     refs: list[tuple[str, str, int]] = field(default_factory=list)
     cites: list[tuple[str, str, int]] = field(default_factory=list)
+    unknown: list[tuple[str, str, str, int]] = field(default_factory=list)  # prefix, name, file, line
 
 
 def convert_inline(text: str, file: str, line: int, problems: list[Problem], refs: Refs) -> str:
@@ -320,6 +322,9 @@ class _Converter:
         if k := _KEY.match(self.masked, i):
             self.problem(i, f"bare @{k.group(1)} outside brackets: write [@key] to cite")
             return k.end(), ""
+        if x := _BAD_XREF.match(self.masked, i):  # @tbl:name: a prefix demon does not know
+            self.refs.unknown.append((x.group(1), x.group(2), self.file, self.line_at(i)))
+            return x.end(), x.group()
         return None  # an email address or a lone @
 
     def _emphasis(self, i: int, b: int) -> tuple[int, str] | None:
