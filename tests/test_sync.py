@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 
@@ -698,7 +699,8 @@ def test_leftover_still_matching_is_committed(proj, monkeypatch):
 
 
 def test_help_says_no_commit_leaves_committing_to_you():
+    # CI sets GITHUB_ACTIONS/FORCE_COLOR, which makes Typer colour the help; strip the codes.
     r = CliRunner().invoke(app, ["sync", "--help"], terminal_width=200)
-    text = " ".join(r.output.split())
+    text = " ".join(re.sub(r"\x1b\[[0-9;]*m", "", r.output).split())
     assert "--no-commit" in text
     assert "committing is left to you" in text and "failed sync left" in text
