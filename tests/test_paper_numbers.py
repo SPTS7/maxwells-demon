@@ -230,3 +230,53 @@ def test_mask_preserves_length_and_newlines(t):
 
 def test_thousands_separator_in_tagged_quote_not_untagged():
     assert untagged("total 1,234.0 [C-0001]\n", []) == []
+
+
+# --- F-06: numbers spelled in words ---------------------------------------------
+
+from maxwells_demon.checks.paper_numbers import spelled_numbers  # noqa: E402
+
+
+def _words(text):
+    return [p for _, p in spelled_numbers(text)]
+
+
+@pytest.mark.parametrize("text, phrase", [
+    ("an error of seven thousandths here", "seven thousandths"),
+    ("about twenty-five percent of runs", "twenty-five percent"),
+    ("roughly three per cent", "three per cent"),
+    ("one tenth of the span", "one tenth"),
+    ("a spread of two hundredths", "two hundredths"),
+])
+def test_f06_spelled_fraction_flagged(text, phrase):
+    assert _words(text) == [phrase]
+
+
+@pytest.mark.parametrize("text, phrase", [
+    ("a value of zero point zero seven here", "zero point zero seven"),
+    ("beta is one point five", "one point five"),
+])
+def test_f06_spelled_decimal_flagged(text, phrase):
+    assert _words(text) == [phrase]
+
+
+def test_f06_plus_or_minus_words_flagged(project):
+    text = "the slope is 3 plus or minus seven thousandths overall\n"
+    assert _words(text) == ["plus or minus seven thousandths"]
+    assert _words("a shift, plus or minus two, was seen") == ["plus or minus two"]
+    make_paper(project, files={"manuscript/main.md": "x\n\n" + text})
+    found = [f for f in _untagged(project) if "in words" in f.message]
+    assert len(found) == 1
+    assert found[0].level == "warning"
+    assert found[0].message == ('line 3: "plus or minus seven thousandths" is a number in '
+                                "words; write it as digits and tag it [C-nnnn], or "
+                                "rephrase without a value")
+
+
+@pytest.mark.parametrize("text", [
+    "one of the two lattices", "the second point", "three seeds", "a hundred runs",
+    "point of view", "the first percentile", "one-to-one", "a tenth run",
+    "`seven percent` in code", "<!-- two tenths -->", "see https://x.org/five-percent",
+])
+def test_f06_no_false_positives(text):
+    assert _words(text) == []

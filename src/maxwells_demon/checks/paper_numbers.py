@@ -7,6 +7,9 @@ a tagged quote (uncertainty included), dotted versions (`1.2.3`), cross-referenc
 (`Section 3.2`, `Eq. (4.5)`), anything in code, HTML comments, link targets or URLs,
 and values numerically equal to an entry of the paper's `untagged_ok`.
 
+A number written in words (`seven thousandths`, `zero point zero seven`, `plus or minus two`,
+`twenty percent`) is reported per phrase; a claim tag right after it silences it.
+
 Tagged numbers themselves are checked by the `numbers` rule, which already reads every
 Markdown manuscript. `quotes` and `strip_tags` serve `demon export`."""
 import re
@@ -35,6 +38,18 @@ _AFTER_PM = re.compile(rf"{_PM}\s*$")
 _XREF = re.compile(r"(?:§|\b(?:Sec(?:tion)?|Figs?|Figures?|Tab(?:le)?|Eqs?|Equations?"
                    r"|Appendix|Chapter|Ch)\.?)\s*\(?$", re.I)
 _SHOWN = 8
+
+_UNITS = (r"zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|"
+          r"fourteen|fifteen|sixteen|seventeen|eighteen|nineteen")
+_TENS = r"twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety"
+_NUMWORD = rf"(?:(?:{_TENS})(?:-(?:{_UNITS}))?|{_UNITS}|hundred|thousand|million)\b"
+_NUMWORDS = rf"{_NUMWORD}(?:[ \t]+(?:and[ \t]+)?{_NUMWORD})*"
+_FRACTION = r"(?:tenths?|hundredths?|thousandths?|millionths?|percent|per[ \t]+cent)"
+_SPELLED = re.compile(
+    rf"\b(?:plus[ \t-]+or[ \t-]+minus[ \t]+{_NUMWORDS}(?:[ \t]+{_FRACTION}\b)?"
+    rf"|{_NUMWORDS}[ \t]+point[ \t]+{_NUMWORDS}\b"
+    rf"|{_NUMWORDS}[ \t]+{_FRACTION}\b)", re.I)
+_TAG_AFTER = re.compile(r"[ \t]*\[C-\d{4,}\]")
 
 
 @dataclass
@@ -110,6 +125,18 @@ def untagged(text: str, ok: list[float | str]) -> list[tuple[int, str]]:
     return out
 
 
+def spelled_numbers(text: str) -> list[tuple[int, str]]:
+    """`(line, phrase)` for each number written in words (`seven thousandths`,
+    `zero point zero seven`, `plus or minus two`) that no claim tag follows."""
+    text = mask(text)
+    out = []
+    for m in _SPELLED.finditer(text):
+        if _TAG_AFTER.match(text, m.end()):
+            continue
+        out.append((_line(text, m.start()), " ".join(m.group(0).split())))
+    return out
+
+
 @register("untagged-number")
 def untagged_number(project) -> list[Finding]:
     out = []
@@ -117,6 +144,11 @@ def untagged_number(project) -> list[Finding]:
         if rec.error or rec.model.status == "dropped":
             continue
         for f in papers.manuscript_files(rec):
+            for ln, phrase in spelled_numbers(f.text):
+                out.append(Finding(
+                    "warning", "untagged-number", f.rel,
+                    f'line {ln}: "{phrase}" is a number in words; write it as digits and '
+                    "tag it [C-nnnn], or rephrase without a value"))
             hits = untagged(f.text, rec.model.untagged_ok)
             if not hits:
                 continue
