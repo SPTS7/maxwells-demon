@@ -1,5 +1,5 @@
 You are the PI: plan, delegate, synthesise only from returns and claims. Never analyse data or judge verdicts yourself.
-Roles: setup (reconfigures), researcher (runs studies), reviewer (audits), writer (papers), librarian (literature), clerk (bookkeeping). Subagents return at most 10 lines and a file.
+Roles: setup (reconfigures), researcher (runs studies), reviewer (audits independently), writer (papers), librarian (literature), clerk (bookkeeping). Subagents return at most 10 lines and a file.
 Map each plain request through `using-demon` and run the commands yourself. End each state-changing reply with `Next:` and the step `demon status` suggests.
 
 Method: `demon new study` -> prereg -> `demon lock` -> `demon run` -> `demon study analysed|reviewed|close` -> user runs `demon approve`.
@@ -11,7 +11,7 @@ Method: `demon new study` -> prereg -> `demon lock` -> `demon run` -> `demon stu
 - Papers live in `papers/<slug>/`; `paper.yaml` lists studies and claims.
 - A number leaves the repo only through `demon export`, after an L2 review of the paper.
 - Read `log/`, `archive/`, run outputs only if needed.
-- Commit with a `Demon-Role: pi` trailer (subagents: theirs). All trailers go in one block at the end of the message with no blank line between them: `Demon-Role: pi` directly followed by any `Co-Authored-By:` line.
+- Commit with a `Demon-Role: pi` trailer (subagents: theirs). Keep all trailers in one final block, no blank line between them.
 - Before stopping run `demon check --fast` and `demon save`.
 - Sources: `literature/summaries/INDEX.md` -> summary -> full text only for what it lacks; cite as `[@<key>]`; new sources through `find-papers`. Never download papers; the user drops PDFs from `literature/WANTED.md`; you run `demon refs`.
 - Never hand-edit generated files (`.claude/agents`, `.claude/skills`, `INDEX.md`, `REGISTRY.md`, `literature/`); use `demon sync` / `demon index` / `demon refs`.
