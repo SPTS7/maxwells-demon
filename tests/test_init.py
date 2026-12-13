@@ -320,3 +320,39 @@ def test_setup_done_needs_a_question_table_row(tmp_path, monkeypatch):
     monkeypatch.chdir(p.root)
     r = CliRunner().invoke(app, ["setup", "done"])
     assert r.exit_code == 1 and "Q-" in r.output
+
+
+def _git_out(cwd, *args):
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True,
+                          check=True).stdout.strip()
+
+
+def test_f01_init_author_sets_local_identity(tmp_path, monkeypatch):
+    # the autouse fixture sets GIT_AUTHOR_*/GIT_COMMITTER_* to t@e.com; --author must win
+    monkeypatch.chdir(tmp_path)
+    r = CliRunner().invoke(app, ["init", "demo", "--author", "Ada Lovelace <ada@example.org>"])
+    assert r.exit_code == 0, r.output
+    root = tmp_path / "demo"
+    assert _git_out(root, "log", "-1", "--format=%an <%ae>|%cn <%ce>") == \
+        "Ada Lovelace <ada@example.org>|Ada Lovelace <ada@example.org>"
+    assert _git_out(root, "config", "--local", "user.email") == "ada@example.org"
+    assert _git_out(root, "config", "--local", "user.name") == "Ada Lovelace"
+    assert "first commit authored as" not in r.output
+
+
+@pytest.mark.parametrize("bad", ["Ada", "Ada <>", "<a@b.c>", "Ada <not an email>",
+                                 "Ada <a@b.c> extra", "Ada\n <a@b.c>"])
+def test_init_author_malformed_refused(tmp_path, monkeypatch, bad):
+    monkeypatch.chdir(tmp_path)
+    r = CliRunner().invoke(app, ["init", "demo", "--author", bad])
+    assert r.exit_code == 1
+    assert "--author" in r.output
+    assert not (tmp_path / "demo").exists()
+
+
+def test_f01_init_reports_identity(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    r = CliRunner().invoke(app, ["init", "demo"])
+    assert r.exit_code == 0, r.output
+    assert ("first commit authored as T t@e.com (git config); "
+            "use --author to choose another identity") in r.output

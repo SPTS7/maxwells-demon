@@ -32,10 +32,11 @@ runs for you.
 
 ## Life cycle
 
-1. `demon init <name>` creates a project (git repo, pre-commit hook running `demon check --fast`,
+1. `demon init <name> [--author "Name <email>"]` creates a project (git repo, pre-commit hook running `demon check --fast`,
    harness files). Open an agent session in it: the setup agent interviews you, writes the
    `## This project` block of `AGENTS.md` and the first `PLAN.md` questions (`Q-01`), then
-   `demon setup done`.
+   `demon setup done`. Without `--author`, the first commit uses your global git identity
+   (printed after init); `--author` writes it into the new repository's local config first.
 2. `demon new study <slug> --question Q-01` (commits the generated folder), then fill in
    `prereg.md` (hypothesis, predictions, falsification). Lock refuses a Predictions or
    Falsification criterion section that contains no number.
@@ -61,7 +62,7 @@ runs for you.
 
 | Command | Purpose |
 |---|---|
-| `demon init <name>` | Create a project in `./<name>` |
+| `demon init <name> [--author "Name <email>"]` | Create a project in `./<name>`; `--author` sets the project's git identity before the first commit |
 | `demon setup done` | Mark the setup conversation finished |
 | `demon new study\|claim\|decision\|review\|summary\|paper` | Create a record (`summary <key> --type <t> [--abstract-only]`, `paper <slug> [--study S-001]…`) |
 | `demon lock <study> [--amendment F]` | Lock a preregistration or amendment |

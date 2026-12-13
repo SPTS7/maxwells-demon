@@ -1,3 +1,6 @@
+import contextlib
+import os
+import re
 import shutil
 import stat
 import subprocess
@@ -104,18 +107,51 @@ def pdftotext_warning() -> str | None:
     return None
 
 
-def init_project(path: Path, name: str) -> Project:
+_AUTHOR = re.compile(r"^([^<>\n]*[^<>\s\n])\s*<([^<>\s@]+@[^<>\s@]+)>$")
+
+
+def parse_author(author: str) -> tuple[str, str]:
+    """Split "Name <email>" into (name, email), or raise InitError."""
+    m = _AUTHOR.match(author.strip()) if "\n" not in author else None
+    if not m:
+        raise InitError(f"--author must look like 'Name <email>', got {author!r}")
+    return m.group(1).strip(), m.group(2)
+
+
+@contextlib.contextmanager
+def _identity_env(identity: tuple[str, str] | None):
+    """Git prefers GIT_AUTHOR_*/GIT_COMMITTER_* over config, so for the first commit
+    --author must override them as well as being written to the local config."""
+    if identity is None:
+        yield
+        return
+    keys = {"GIT_AUTHOR_NAME": identity[0], "GIT_AUTHOR_EMAIL": identity[1],
+            "GIT_COMMITTER_NAME": identity[0], "GIT_COMMITTER_EMAIL": identity[1]}
+    saved = {k: os.environ.get(k) for k in keys}
+    os.environ.update(keys)
+    try:
+        yield
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+def init_project(path: Path, name: str, author: str | None = None) -> Project:
+    identity = parse_author(author) if author is not None else None
     root = Path(path)
     if (root / ".demon").exists():
         raise InitError(f"{root} already contains .demon/; refusing to re-initialise")
     if root.exists() and any(p.name != ".git" for p in root.iterdir()):
         raise InitError(f"{root} is not empty; run init in a new or empty directory")
     probe = root if root.is_dir() else next(p for p in root.parents if p.is_dir())
-    if not _has_identity(probe):
+    if identity is None and not _has_identity(probe):
         raise InitError(IDENTITY_ERROR)
     root_existed, git_existed = root.exists(), (root / ".git").exists()
     try:
-        return _scaffold(root, name)
+        return _scaffold(root, name, identity)
     except (gitutil.GitError, subprocess.CalledProcessError, OSError,
             sync.SyncError, VersionError) as e:
         # Leave things as they were: drop the folder we made, or everything but a prior .git.
@@ -153,7 +189,7 @@ def new_config() -> DemonConfig:
     return DemonConfig(toolkit_version=__version__, layout=migrations.latest())
 
 
-def _scaffold(root: Path, name: str) -> Project:
+def _scaffold(root: Path, name: str, identity: tuple[str, str] | None = None) -> Project:
     root.mkdir(parents=True, exist_ok=True)
     for d in DIRS:
         (root / d).mkdir(parents=True, exist_ok=True)
@@ -172,7 +208,12 @@ def _scaffold(root: Path, name: str) -> Project:
     sync.apply(project, sync.build_plan(project), commit=False)
     # Stage only what init created (everything except .git), never `add -A`.
     created = sorted(p for p in root.iterdir() if p.name != ".git")
-    gitutil.commit(root, created, "chore: demon init", {"Demon-Init": __version__},
-                   verify=False)  # the scaffold must not trip a pre-existing user hook
+    if identity is not None:  # before the first commit, so every commit uses it
+        _git(root, "config", "--local", "user.name", identity[0])
+        _git(root, "config", "--local", "user.email", identity[1])
+    with _identity_env(identity):
+        gitutil.commit(root, created, "chore: demon init", {"Demon-Init": __version__},
+                       verify=False)  # the scaffold must not trip a pre-existing user hook
+    project.first_author = gitutil.git(root, "log", "-1", "--format=%an %ae")
     project.hook_warning = _install_git_hook(project)
     return project
