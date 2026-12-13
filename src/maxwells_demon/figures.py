@@ -19,6 +19,7 @@ import tempfile
 from pathlib import Path, PurePosixPath
 
 from maxwells_demon.cache import file_sha256, object_path
+from maxwells_demon.gitutil import GitError, git
 from maxwells_demon.checks.records import RunRecord, load_records, load_runs
 from maxwells_demon.model.paper import Figure
 from maxwells_demon.papers import PaperRecord, get_paper
@@ -192,6 +193,19 @@ def _tail(log: Path) -> str:
     return "".join(f"\n  {line}" for line in lines)
 
 
+def _source_date_epoch(project: Project, runs: dict[str, RunRecord]) -> str | None:
+    """Committer time (unix seconds) of the newest commit among `runs`: the same on
+    every machine for the same inputs, so figure PDFs carry the same dates."""
+    times = []
+    for r in runs.values():
+        try:
+            times.append(int(git(project.root, "show", "-s", "--format=%ct",
+                                 r.model.commit)))
+        except (GitError, ValueError):
+            continue
+    return str(max(times)) if times else None
+
+
 def make_figure(project: Project, slug: str, name: str) -> Path:
     rec = get_paper(project, slug)
     fig = _figure(rec, name)
@@ -218,6 +232,10 @@ def make_figure(project: Project, slug: str, name: str) -> Path:
         out = tmp / f"figure{PurePosixPath(fig.output).suffix}"
         env = dict(os.environ, DEMON_FIGURE_INPUTS=str(inputs_file),
                    DEMON_FIGURE_OUT=str(out))
+        if "SOURCE_DATE_EPOCH" not in os.environ:
+            epoch = _source_date_epoch(project, resolve_runs(project, rec, name, by_ref))
+            if epoch is not None:
+                env["SOURCE_DATE_EPOCH"] = epoch
         cmd = [*rec.model.figure_command, str(script)]
         timeout = rec.model.figure_timeout
         log = tmp / "output.log"  # stdout and stderr; shown only on failure
