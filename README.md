@@ -118,7 +118,7 @@ its last change (`status: submitted` needs the same). The export holds the tag-f
 figures, the listed studies, runs, claims and library code, `CLAIMS.md` (number -> claim),
 `PROVENANCE.md` and `EXPORT.json`. Nothing is committed or pushed. The export also holds `latex/`, a
 LaTeX draft of the manuscript (`latexmk -pdf main.tex`) for you to finish by hand. A re-export refuses
-while any file in `latex/` differs from what demon wrote. `demon check` reports Markdown the draft
+while any file in `latex/` differs from what demon wrote (LaTeX build products such as `.aux`, `.log` and `.pdf` are ignored, so compiling in place is safe). `demon check` reports Markdown the draft
 cannot convert (rule `latex`). The converter supports `$…$`, `$$…$$ {#eq:name}`, `@eq:`/`@fig:`/`@tab:`
 references, `[@key]`, figure and table labels, `latex` fenced blocks and `!include`.
 

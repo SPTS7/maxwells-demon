@@ -102,6 +102,51 @@ def test_reexport_unchanged_latex_ok(project, tmp_path):
     assert _files(out) == first
 
 
+_BUILD = ["main.aux", "main.log", "main.out", "main.fls", "main.fdb_latexmk", "main.pdf",
+          "main.toc", "main.lof", "main.lot", "main.bbl", "main.blg", "main.synctex.gz",
+          "main.bcf", "main.run.xml", "main.nav", "main.snm", "main.vrb", "main.xdv",
+          "main.dvi", "sub/deep/part.aux", "sub/part.pdf"]
+
+
+def test_reexport_ignores_latex_build_products(project, tmp_path):
+    rec, *_ = _paper(project)
+    out = tmp_path / "o"
+    export_paper(project, rec.slug, out)
+    for rel in _BUILD:
+        f = out / "latex" / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(b"built " + rel.encode())
+    export_paper(project, rec.slug, out)
+    for rel in _BUILD:  # left in place, untouched
+        assert (out / "latex" / rel).read_bytes() == b"built " + rel.encode()
+
+
+def test_reexport_still_refuses_edit_next_to_build_products(project, tmp_path):
+    rec, *_ = _paper(project)
+    out = tmp_path / "o"
+    export_paper(project, rec.slug, out)
+    (out / "latex" / "main.aux").write_text("x", encoding="utf-8")
+    with (out / "latex" / "main.tex").open("a", encoding="utf-8") as f:
+        f.write("% mine\n")
+    with pytest.raises(ExportError, match=r"latex/main\.tex \(changed\)") as e:
+        export_paper(project, rec.slug, out)
+    assert "main.aux" not in str(e.value)
+
+
+@pytest.mark.parametrize("name", ["notes.txt", "extra.tex", "main.pdf.bak", "fig.png",
+                                  "sub/x.aux.tex"])
+def test_reexport_refuses_unknown_file_among_build_products(project, tmp_path, name):
+    rec, *_ = _paper(project)
+    out = tmp_path / "o"
+    export_paper(project, rec.slug, out)
+    (out / "latex" / "main.aux").write_text("x", encoding="utf-8")
+    f = out / "latex" / name
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text("mine\n", encoding="utf-8")
+    with pytest.raises(ExportError, match=rf"latex/{name} \(not written by demon\)"):
+        export_paper(project, rec.slug, out)
+
+
 def test_no_markdown_no_latex_folder(project, tmp_path):
     rec, *_ = _paper(project, extra={"manuscript/main.tex": "\\documentclass{article}\n"},
                      review=False)

@@ -67,8 +67,15 @@ Finish it by hand: journal template, authors, polish. Figures are read from
 `../figures/` and citations from `references.bib`.
 
 A re-export refuses while any file in this folder differs from what demon wrote,
-is missing, or was added. Move or delete this folder first.
+is missing, or was added. Move or delete this folder first. Files LaTeX tools build
+(.aux, .log, .pdf, .bbl, .synctex.gz and the like, in any subfolder) are ignored and
+left in place.
 """
+
+
+_LATEX_BUILD = (".aux", ".log", ".out", ".fls", ".fdb_latexmk", ".pdf", ".toc", ".lof", ".lot",
+                ".bbl", ".blg", ".synctex.gz", ".bcf", ".run.xml", ".nav", ".snm", ".vrb",
+                ".xdv", ".dvi")
 
 
 class ExportError(RuntimeError):
@@ -340,7 +347,8 @@ def _previous(out: Path, slug: str) -> dict:
 
 def _latex_edits(out: Path, previous: dict[str, str]) -> list[str]:
     """Sorted `latex/<p> (changed|missing|not written by demon)` against the previous
-    export's hashes; [] when `out/latex` does not exist."""
+    export's hashes; [] when `out/latex` does not exist. A file demon did not write whose
+    name ends in a LaTeX build extension (`_LATEX_BUILD`) is not an edit."""
     folder = out / "latex"
     if not folder.exists():
         return []
@@ -355,7 +363,8 @@ def _latex_edits(out: Path, previous: dict[str, str]) -> list[str]:
             edits.append(f"{rel} (changed)")
     for p in folder.rglob("*"):
         rel = p.relative_to(out).as_posix()
-        if (p.is_file() or p.is_symlink()) and rel not in previous:
+        if ((p.is_file() or p.is_symlink()) and rel not in previous
+                and not p.name.endswith(_LATEX_BUILD)):
             edits.append(f"{rel} (not written by demon)")
     return sorted(edits)
 
