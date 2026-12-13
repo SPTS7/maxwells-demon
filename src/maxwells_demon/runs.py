@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -226,3 +227,62 @@ def run_study(project: Project, study_id: str, command: list[str],
         if not dirty:  # a dirty run is never a cache entry
             cache.record(project, meta)
     return meta
+
+
+@dataclass
+class VerifyResult:
+    run_id: str
+    lines: list[tuple[str, str]]  # (status, path): ok / differs / missing / extra
+    exit_code: int
+
+    @property
+    def reproduces(self) -> bool:
+        return self.exit_code == 0 and all(st == "ok" for st, _ in self.lines)
+
+
+def _find_run(project: Project, run_id: str) -> tuple[Path, RunMetadata]:
+    for path in sorted(project.studies_dir.glob(f"S-*/runs/{run_id}/metadata.json")):
+        return path.parents[2], RunMetadata(**json.loads(path.read_text(encoding="utf-8")))
+    raise RunError(f"no recorded run {run_id}")
+
+
+def verify_run(project: Project, run_id: str) -> VerifyResult:
+    """Re-execute a recorded run's command and compare output hashes; records nothing."""
+    sdir, meta = _find_run(project, run_id)
+    root = project.root
+    if meta.exit_code != 0:
+        raise RunError(f"{run_id} failed (exit {meta.exit_code}); there is nothing to verify")
+    status = gitutil.git(root, "status", "--porcelain")
+    if status:
+        lines = status.splitlines()
+        shown = "\n".join(f"  {ln}" for ln in lines[:10])
+        more = f"\n  ... and {len(lines) - 10} more" if len(lines) > 10 else ""
+        raise RunError("working tree is not clean; commit or stash before verifying a "
+                       f"run:\n{shown}{more}")
+    params_path = sdir / "params.yaml"
+    params = read_yaml(params_path) if params_path.is_file() else {}
+    key = cache.cache_key(project, meta.command, params, meta.lock_hash, meta.study,
+                          cache.env_hash(project), meta.amendments)
+    if key != meta.cache_key:
+        raise RunError(f"{run_id} was made from different inputs (code, params, lock or "
+                       f"environment); check out its commit {meta.commit} to verify it")
+    tmp = Path(tempfile.mkdtemp(prefix="demon-verify-"))
+    try:
+        env = dict(os.environ, DEMON_PARAMS=str(params_path.resolve()),
+                   DEMON_RUN_DIR=str(tmp.resolve()), DEMON_STUDY=meta.study)
+        try:
+            code = subprocess.run(meta.command, cwd=root, env=env).returncode
+        except OSError as e:
+            raise RunError(f"cannot execute {meta.command[0]!r}: {e.strerror or e}") from e
+        got = _hash_outputs(tmp)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    lines: list[tuple[str, str]] = []
+    for rel in sorted(set(meta.outputs) | set(got)):
+        if rel not in got:
+            lines.append(("missing", rel))
+        elif rel not in meta.outputs:
+            lines.append(("extra", rel))
+        else:
+            lines.append(("ok" if got[rel] == meta.outputs[rel] else "differs", rel))
+    return VerifyResult(run_id, lines, code)
