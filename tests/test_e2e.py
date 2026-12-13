@@ -146,7 +146,7 @@ def test_full_cycle_with_real_hook(project, monkeypatch):
     sdir = next((project.root / "studies").glob("S-001-*"))
     (sdir / "prereg.md").write_text(
         "## Hypothesis\n\nh\n\n## Measured quantity\n\nx\n\n## Predictions\n\n1\n\n"
-        "## Falsification criterion\n\nf\n\n## Analysis plan\n\na\n\n## Stopping rules\n\ns\n",
+        "## Falsification criterion\n\nf = 1 fails\n\n## Analysis plan\n\na\n\n## Stopping rules\n\ns\n",
         encoding="utf-8", newline="\n")
     commit("study: toy")
     demon("lock", "S-001")

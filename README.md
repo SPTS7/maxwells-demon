@@ -37,7 +37,8 @@ runs for you.
    `## This project` block of `AGENTS.md` and the first `PLAN.md` questions (`Q-01`), then
    `demon setup done`.
 2. `demon new study <slug> --question Q-01` (commits the generated folder), then fill in
-   `prereg.md` (hypothesis, predictions, falsification).
+   `prereg.md` (hypothesis, predictions, falsification). Lock refuses a Predictions or
+   Falsification criterion section that contains no number.
 3. `demon lock S-001` commits `prereg.md` and `study.yaml`. The prereg hash is now the proof of
    precedence; later changes go in amendments locked with `demon lock S-001 --amendment <file>`.
 4. `demon run S-001 -- <cmd>` makes a confirmatory run (clean tree, cached, provenance recorded,

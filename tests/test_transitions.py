@@ -26,7 +26,7 @@ def _commit_all(project, msg="wip"):
 
 def _study(project, mode="confirmatory"):
     sdir = new_study(project, "demo", "Q-01")
-    body = "\n".join(f"## {h}\n\ncontent for {h}\n" for h in PREREG_HEADINGS)
+    body = "\n".join(f"## {h}\n\nx = 1 within 0.1 ({h})\n" for h in PREREG_HEADINGS)
     (sdir / "prereg.md").write_text(body, encoding="utf-8", newline="\n")
     if mode != "confirmatory":
         data = read_yaml(sdir / "study.yaml")
@@ -323,10 +323,10 @@ def test_dirty_prereg_not_shown_and_approval_refused(project):
     from maxwells_demon.checks.claims import study_approved
     sdir = _closed(project)
     p = sdir / "prereg.md"
-    p.write_text(p.read_text().replace("content for Predictions", "DOCTORED"),
+    p.write_text(p.read_text().replace("x = 1 within 0.1 (Predictions)", "DOCTORED"),
                  encoding="utf-8")
     s = approval_summary(project, "S-001")
-    assert "DOCTORED" not in s and "content for Predictions" in s
+    assert "DOCTORED" not in s and "x = 1 within 0.1 (Predictions)" in s
     with pytest.raises(ApproveError, match="uncommitted changes"):
         approve(project, "S-001", stdin=Tty(), input_fn=lambda _: "yes")
     assert not study_approved(project, "S-001")
@@ -336,7 +336,7 @@ def test_committed_prereg_edit_refuses_approval(project):
     from maxwells_demon.approve import ApproveError
     sdir = _closed(project)
     p = sdir / "prereg.md"
-    p.write_text(p.read_text().replace("content for Predictions", "DOCTORED"),
+    p.write_text(p.read_text().replace("x = 1 within 0.1 (Predictions)", "DOCTORED"),
                  encoding="utf-8")
     _commit_all(project, "edit prereg")
     with pytest.raises(ApproveError, match="prereg-integrity"):

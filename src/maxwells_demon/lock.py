@@ -44,6 +44,27 @@ def validate_prereg(text: str) -> list[str]:
             if h not in sections or not "".join(sections[h]).strip()]
 
 
+_FENCE = re.compile(r"^(```|~~~).*?^\1[^\n]*$", re.M | re.S)
+_ID = re.compile(r"\b(?:RV|[SQCAR])-[0-9A-Za-z][0-9A-Za-z-]*")
+_NUMBERED = ("Predictions", "Falsification criterion")
+
+
+def prereg_weaknesses(text: str) -> list[str]:
+    """Sections that must carry a number but do not, e.g. `Predictions: no number`.
+    Fenced code is ignored, and so are digits inside IDs such as S-001 or Q-01."""
+    text = _FENCE.sub("", text.replace("\r\n", "\n"))
+    sections: dict[str, list[str]] = {}
+    current: str | None = None
+    for line in text.split("\n"):
+        if line.startswith("## "):
+            current = line[3:].strip()
+            sections.setdefault(current, [])
+        elif current is not None:
+            sections[current].append(line)
+    return [f"{h}: no number" for h in _NUMBERED
+            if not re.search(r"\d", _ID.sub("", "\n".join(sections.get(h, []))))]
+
+
 def _study_dir(project: Project, study_id: str) -> Path:
     for d in sorted(project.studies_dir.glob(f"{study_id}-*")):
         if d.is_dir():
@@ -88,9 +109,12 @@ def lock_study(project: Project, study_id: str) -> str:
     meta = _load(sdir)
     if meta.lock_hash is not None or meta.status != "draft":
         raise LockError(f"{study_id} is already locked")
-    problems = validate_prereg((sdir / "prereg.md").read_text(encoding="utf-8"))
+    text = (sdir / "prereg.md").read_text(encoding="utf-8")
+    problems = validate_prereg(text)
     if problems:
         raise LockError("prereg.md incomplete: " + ", ".join(problems))
+    if weak := prereg_weaknesses(text):
+        raise LockError("prereg.md too vague to lock: " + "; ".join(weak))
     _require_clean_outside(project, sdir)
     yaml_path = sdir / "study.yaml"
     original = yaml_path.read_bytes()

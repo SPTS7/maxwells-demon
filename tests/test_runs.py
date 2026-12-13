@@ -34,7 +34,7 @@ def _count(c):
 @pytest.fixture
 def study(project):
     sdir = new_study(project, "demo", "Q-01")
-    body = "\n".join(f"## {h}\n\ncontent for {h}\n" for h in PREREG_HEADINGS)
+    body = "\n".join(f"## {h}\n\nx = 1 within 0.1 ({h})\n" for h in PREREG_HEADINGS)
     (sdir / "prereg.md").write_text(body, encoding="utf-8", newline="\n")
     gitutil.commit(project.root, [sdir], "fill prereg", {})
     return sdir
@@ -162,7 +162,7 @@ def test_other_study_never_hits_this_studys_cache(project, counter):
     ids = []
     for slug in ("one", "two"):
         sdir = new_study(project, slug, "Q-01")
-        body = "\n".join(f"## {h}\n\nsame\n" for h in PREREG_HEADINGS)
+        body = "\n".join(f"## {h}\n\nx = 1 within 0.1, same\n" for h in PREREG_HEADINGS)
         (sdir / "prereg.md").write_text(body, encoding="utf-8", newline="\n")
         gitutil.commit(project.root, [sdir], f"fill {slug}", {})
     lock_study(project, "S-001")

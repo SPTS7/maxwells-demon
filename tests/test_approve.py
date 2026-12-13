@@ -190,7 +190,7 @@ def test_study_summary_lists_runs_amendments_and_prereg(project):
     from maxwells_demon.new import PREREG_HEADINGS
     from maxwells_demon.runs import RunError, run_study
     sdir = new_study(project, "x", "Q-01")
-    body = "\n".join(f"## {h}\n\ncontent\n" for h in PREREG_HEADINGS)
+    body = "\n".join(f"## {h}\n\nx = 1 within 0.1\n" for h in PREREG_HEADINGS)
     (sdir / "prereg.md").write_text(body, encoding="utf-8", newline="\n")
     _commit_all(project)
     lock_study(project, "S-001")
@@ -213,7 +213,7 @@ def test_study_summary_lists_runs_amendments_and_prereg(project):
 
 # --- closed only; the approval screen shows the prediction and the results ---
 
-def _locked_study(project, predictions="content", falsification="content"):
+def _locked_study(project, predictions="x = 1 within 0.1", falsification="x = 1 within 0.1"):
     from maxwells_demon.lock import lock_study
     sdir = new_study(project, "y", "Q-01")
     parts = []

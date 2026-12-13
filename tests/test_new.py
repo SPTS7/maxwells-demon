@@ -155,7 +155,7 @@ def test_malformed_config_clean_error(project, monkeypatch):
 def test_git_errors_are_clean_in_new_review_and_lock(project, monkeypatch):
     from maxwells_demon import gitutil
     sdir = new_study(project, "x", "Q-01")
-    (sdir / "prereg.md").write_text("\n".join(f"{h}\n\ntext\n" for h in HEADINGS))
+    (sdir / "prereg.md").write_text("\n".join(f"{h}\n\ntext 1\n" for h in HEADINGS))
 
     def broken(*a, **k):
         raise gitutil.GitError("git status failed: simulated")

@@ -33,7 +33,7 @@ def _count(c):
 @pytest.fixture
 def locked(project):
     sdir = new_study(project, "demo", "Q-01")
-    body = "\n".join(f"## {h}\n\ncontent for {h}\n" for h in PREREG_HEADINGS)
+    body = "\n".join(f"## {h}\n\nx = 1 within 0.1 ({h})\n" for h in PREREG_HEADINGS)
     (sdir / "prereg.md").write_text(body, encoding="utf-8", newline="\n")
     gitutil.commit(project.root, [sdir], "fill prereg", {})
     lock_study(project, "S-001")
