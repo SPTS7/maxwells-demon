@@ -20,6 +20,8 @@ from maxwells_demon.new import new_claim
 from maxwells_demon.papers import get_paper
 from maxwells_demon.runs import RunError, run_study
 
+pytestmark = pytest.mark.slow
+
 # Concatenates the bytes of every listed output (runs in declared order, files sorted).
 SCRIPT = (
     "import json, os, pathlib\n"

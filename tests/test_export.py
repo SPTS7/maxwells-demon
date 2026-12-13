@@ -20,6 +20,8 @@ from maxwells_demon.figures import make_figure
 from maxwells_demon.frontmatter import read_yaml
 from maxwells_demon.new import new_study
 
+pytestmark = pytest.mark.slow
+
 # Concatenates the bytes of every listed output (runs in declared order, files sorted).
 SCRIPT = (
     "import json, os, pathlib\n"

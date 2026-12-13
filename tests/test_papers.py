@@ -239,6 +239,7 @@ def test_tagged_claims_line_numbers():
     }
 
 
+@pytest.mark.slow
 def test_paperkit_builds_closed_approved_study(project):
     sid, run_id = closed_study(project)
     cid = approved_claim(project, sid, run_id)

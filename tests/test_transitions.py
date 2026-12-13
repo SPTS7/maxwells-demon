@@ -159,6 +159,7 @@ def test_skipping_a_step_refused(project):
     assert _status(sdir)["status"] == "running"
 
 
+@pytest.mark.slow
 def test_full_path_then_approve(project, monkeypatch):
     sdir = _running(project)
     monkeypatch.chdir(project.root)

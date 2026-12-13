@@ -1,5 +1,7 @@
 import re
 
+import pytest
+
 from maxwells_demon.adopt import MAPPING_FILE, report
 from maxwells_demon.adopt import start as st
 from messy_repo import mapping_yaml
@@ -102,6 +104,7 @@ def test_alias_mapped_to_two_claims_is_a_problem(applied):
     assert not r.ok
 
 
+@pytest.mark.slow
 def test_paper_with_title_is_not_in_todo(applied):
     messy, proj, _ = applied
     f = messy.root / "papers" / "paper-x" / "paper.yaml"

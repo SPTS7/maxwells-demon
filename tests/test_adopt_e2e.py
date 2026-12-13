@@ -12,6 +12,8 @@ from maxwells_demon.project import Project
 from maxwells_demon.resources import load_skills
 from messy_repo import mapping_yaml
 
+pytestmark = pytest.mark.slow
+
 runner = CliRunner()
 BATCHES = ("B0", "B1", "B2", "B3")
 PROJECT_BLOCK = """## This project

@@ -98,6 +98,7 @@ def test_apply_dry_run_blocked_exits_1(messy, monkeypatch):
     assert "blocked" in r.output and "demon adopt approve B1" in r.output
 
 
+@pytest.mark.slow
 def test_apply_prints_report_and_exit_code(messy, monkeypatch):
     ready(messy)
     r = run(messy.root, monkeypatch, "apply", "--dry-run")
@@ -114,6 +115,7 @@ def test_apply_prints_report_and_exit_code(messy, monkeypatch):
     assert r.exit_code == 0 and "stage: applied" in r.output
 
 
+@pytest.mark.slow
 def test_apply_exits_1_when_report_not_ok(messy, monkeypatch):
     ready(messy)
     r = run(messy.root, monkeypatch, "apply")

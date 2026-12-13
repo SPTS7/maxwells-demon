@@ -104,6 +104,7 @@ def test_main_error_keeps_json_contract():
     assert code == 1 and "error" in out
 
 
+@pytest.mark.slow
 def test_drop_smallest_false_alarm_rate_low():
     alarms = sum("not asymptotic" in fss.fit(*synth(sigma=5e-3, seed=s)).get("warning", "")
                  for s in range(200))

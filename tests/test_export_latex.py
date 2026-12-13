@@ -11,6 +11,8 @@ from maxwells_demon import cache
 from maxwells_demon.export import LATEX_README, ExportError, build_export, export_paper
 from maxwells_demon.figures import make_figure
 
+pytestmark = pytest.mark.slow
+
 
 def test_latex_draft_written_and_hashed(project, tmp_path):
     rec, *_ = _paper(project)

@@ -26,7 +26,9 @@ packages = ["src/maxwells_demon"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-# Slow tests still run by default; skip them with `-m "not slow"`.
+# Slow tests run by default; the quick loop is `pytest -m "not slow"` (under 3 minutes).
+tmp_path_retention_count = 1
+tmp_path_retention_policy = "failed"
 markers = ["slow: builds the wheel or does other slow work"]
 
 [tool.hatch.build.targets.sdist]

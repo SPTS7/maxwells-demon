@@ -2,6 +2,8 @@
 import json
 import sys
 
+import pytest
+
 from typer.testing import CliRunner
 
 from maxwells_demon import gitutil
@@ -10,6 +12,8 @@ from maxwells_demon.checks.claims import claim_approved
 from maxwells_demon.cli import app
 from maxwells_demon.frontmatter import read_md, read_yaml, write_md
 from maxwells_demon.lock import prereg_hash
+
+pytestmark = pytest.mark.slow
 
 
 class FakeTTY:
