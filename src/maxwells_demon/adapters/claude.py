@@ -165,24 +165,33 @@ def merge_settings(existing: str | None) -> str:
     return _dump(data)
 
 
-def merge_mcp_json(existing: str | None, mcp: McpConfig, owned_before: list[str]) -> str | None:
-    if existing is None and not mcp.servers:
+def merge_mcp_entries(existing: str | None, entries: dict[str, dict], owned_before: list[str],
+                      where: str, *, keep_empty: bool = False) -> str | None:
+    """Merge demon's `mcpServers` entries into a user-editable JSON file: drop what demon
+    wrote before (`owned_before`), add `entries`, never touch other keys. None: nothing to do."""
+    if existing is None and not entries and not keep_empty:
         return None
     data = _load_object(existing)
-    if not mcp.servers and not owned_before and "mcpServers" not in data:
+    if not entries and not owned_before and "mcpServers" not in data and not keep_empty:
         return None  # nothing of demon's to add or remove: leave the user's file alone
     servers = data.get("mcpServers", {})
     if not isinstance(servers, dict):
         raise ValueError("'mcpServers' is not an object")
     servers = {k: v for k, v in servers.items() if k not in owned_before}
-    for s in mcp.servers:
-        if s.name in servers:
-            raise ValueError(f"MCP server {s.name!r} already exists in .mcp.json and is not demon's")
-        if s.command is not None:
-            entry: dict = {"command": s.command[0], "args": s.command[1:],
-                           "env": {n: "${" + n + "}" for n in s.env}}
-        else:
-            entry = {"type": "http", "url": s.url}
-        servers[s.name] = entry
+    for name, entry in entries.items():
+        if name in servers:
+            raise ValueError(f"MCP server {name!r} already exists in {where} and is not demon's")
+        servers[name] = entry
     data["mcpServers"] = servers
     return _dump(data)
+
+
+def merge_mcp_json(existing: str | None, mcp: McpConfig, owned_before: list[str]) -> str | None:
+    entries: dict[str, dict] = {}
+    for s in mcp.servers:
+        if s.command is not None:
+            entries[s.name] = {"command": s.command[0], "args": s.command[1:],
+                               "env": {n: "${" + n + "}" for n in s.env}}
+        else:
+            entries[s.name] = {"type": "http", "url": s.url}
+    return merge_mcp_entries(existing, entries, owned_before, ".mcp.json")

@@ -138,15 +138,25 @@ papers. The `summarize-paper` skill is adapted from academic-article-summarizer 
 ## Harnesses
 
 `demon sync` owns only what it generated: the files listed in `.demon/generated.json`
-(`.claude/agents/` and `.claude/skills/` for `claude-code`, `.agents/skills/` for `generic`,
-the CI workflow), the managed block of `AGENTS.md`, its
-`demon hook …` entries in `.claude/settings.json`, its servers in `.mcp.json`, and the git
+(each harness's agents and skills, the CI workflow), the managed block of `AGENTS.md`, its
+`demon hook …` entries in `.claude/settings.json`, its servers in the MCP files below, and the git
 pre-commit hook. Your own keys, hooks, servers and files are left alone. To add a project role
 or skill, put it in `.demon/agents/<name>.md` or `.demon/skills/<name>/SKILL.md` (same format
-as the shipped ones) and run `demon sync`. Set `harnesses` in `.demon/config.yaml`
-(`claude-code`, `generic`) for other agent tools, then run `demon sync`: it writes the new
-harness's files and removes the dropped one's (files you edited are left in place). The
-Claude Code hooks are conveniences; what binds is the CLI, the git hook and CI.
+as the shipped ones) and run `demon sync`. Set `harnesses` in `.demon/config.yaml` to any of the
+names below, then run `demon sync`: it writes the new harness's files and removes the dropped
+one's (files you edited are left in place).
+
+| Harness | Instruction file | Skills | Roles | MCP | Hooks |
+|---|---|---|---|---|---|
+| `claude-code` | `AGENTS.md` block | `.claude/skills/` | `.claude/agents/` | `.mcp.json` | `.claude/settings.json` |
+| `generic` | `AGENTS.md` block | `.agents/skills/` | `role-<name>` skills | notes printed by `demon sync` | none |
+| `gemini-cli` | `AGENTS.md`, made readable by `context.fileName` in `.gemini/settings.json` | `.gemini/skills/` | `role-<name>` skills | `mcpServers` in `.gemini/settings.json` | none |
+| `antigravity` | `AGENTS.md` (read unprompted) | `.agents/skills/` | `role-<name>` skills | `.agents/mcp_config.json`; servers that need env vars are printed as notes | none |
+
+Gemini CLI and Antigravity support was written from their official documentation, not tried in
+the tools; the sources, and what is unverified, are in [docs/harnesses.md](docs/harnesses.md).
+Only Claude Code gets hooks; for the other harnesses what binds is the CLI, the git hook and CI,
+as it does for Claude Code too.
 
 Approvals are only as strong as their signatures. By default a `Demon-Approved` commit is
 unsigned, so anything that can run git (an agent with a shell, for instance) can forge one. The
