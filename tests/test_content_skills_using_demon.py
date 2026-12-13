@@ -77,3 +77,10 @@ def test_block_routes_through_using_demon():
     assert tokens(render_block([], None)) <= 600  # the block text alone
     names = sorted(SKILLS)
     assert tokens(render_block(names, ".claude/skills")) <= 780
+
+
+def test_f03_block_says_trailers_go_in_one_block():
+    raw = (data_dir() / "agents_block.md").read_text(encoding="utf-8")
+    flat = " ".join(raw.split())
+    assert "one block at the end of the message with no blank line between them" in flat
+    assert "`Demon-Role: pi` directly followed by any `Co-Authored-By:` line" in flat

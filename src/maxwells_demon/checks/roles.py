@@ -47,7 +47,8 @@ def role_trailer(project) -> list[Finding]:
         findings.append(Finding(
             "warning", "role-trailer", "",
             f"{len(missing)} commits change the record without a Demon-Role trailer: "
-            + _fold(missing)))
+            + _fold(missing) + " (git reads trailers only in the last paragraph: put all "
+            "trailers in one block at the end, no blank line between them)"))
     if unknown:
         msgs = [f"unknown Demon-Role '{v}' in {h}" for h, v in unknown]
         extra = f" and {len(msgs) - SHOW} more" if len(msgs) > SHOW else ""
