@@ -765,3 +765,27 @@ def test_review_of_side_branch_commit_does_not_qualify(project):
     assert not review_qualifies(project, "C-0001")
     _pass_review(project, "C-0001", "L1")
     assert review_qualifies(project, "C-0001")
+
+
+# --- claim-status: a claim's refuted is not its study's refuted ------------
+
+def _refuted_study_claim(project, status):
+    sdir = _study(project)
+    _claim(project, status, source={"study": "S-001"})
+    data = read_yaml(sdir / "study.yaml")
+    data.update(status="analysed", verdict="refuted")
+    write_yaml(sdir / "study.yaml", data)
+    _commit_all(project)
+    return _rules(run_checks(project, fast=True), "claim-status")
+
+
+def test_f04_refuted_claim_from_refuted_study_warns(project):
+    f = _refuted_study_claim(project, "refuted")
+    assert len(f) == 1 and f[0].level == "warning" and f[0].path == "claims/C-0001.md"
+    assert f[0].message == (
+        "C-0001 is refuted, like its study's verdict; a claim's status is about its own "
+        "statement \u2014 a measurement that refutes a hypothesis is `measured`")
+
+
+def test_f04_measured_claim_from_refuted_study_is_clean(project):
+    assert _refuted_study_claim(project, "measured") == []

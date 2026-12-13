@@ -295,6 +295,21 @@ def verdict(project) -> list[Finding]:
             for msg in verdict_problems(project, r.model, runs)]
 
 
+@register("claim-status")
+def claim_status(project) -> list[Finding]:
+    """A claim's status is about its own statement, not its study's verdict."""
+    recs = load_records(project)
+    refuted = {r.model.id for r in recs
+               if r.kind == "study" and not r.error and r.model.verdict == "refuted"}
+    return [Finding("warning", "claim-status", r.rel,
+                    f"{r.model.id} is refuted, like its study's verdict; a claim's status "
+                    "is about its own statement \u2014 a measurement that refutes a "
+                    "hypothesis is `measured`")
+            for r in recs
+            if r.kind == "claim" and not r.error and r.model.status == "refuted"
+            and isinstance(r.model.source, dict) and r.model.source.get("study") in refuted]
+
+
 @register("exploratory-backing")
 def exploratory_backing(project) -> list[Finding]:
     out = []
