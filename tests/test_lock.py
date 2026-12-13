@@ -5,13 +5,18 @@ from maxwells_demon import gitutil
 from maxwells_demon.cli import app
 from maxwells_demon.frontmatter import read_yaml
 from maxwells_demon.lock import (LockError, lock_amendment, lock_commit,
-                                 lock_study, prereg_hash, validate_prereg)
+                                 lock_study, prereg_hash, prereg_weaknesses,
+                                 validate_prereg)
 from maxwells_demon.new import PREREG_HEADINGS, new_study
 
 
 def _fill(sdir):
-    body = "\n".join(f"## {h}\n\ncontent for {h}\n" for h in PREREG_HEADINGS)
+    body = "\n".join(f"## {h}\n\nx = 1 within 0.1 ({h})\n" for h in PREREG_HEADINGS)
     (sdir / "prereg.md").write_text(body, encoding="utf-8", newline="\n")
+
+
+def _prereg(**sections):
+    return "\n".join(f"## {h}\n\n{sections.get(h, 'x')}\n" for h in PREREG_HEADINGS)
 
 
 @pytest.fixture
@@ -169,7 +174,7 @@ def test_crlf_prereg_locks_and_checks_clean(project, tmp_path):
     from maxwells_demon.checks import run_checks
     from maxwells_demon.project import Project
     sdir = new_study(project, "demo", "Q-01")
-    body = "".join(f"## {h}\r\n\r\ncontent for {h}\r\n\r\n" for h in PREREG_HEADINGS)
+    body = "".join(f"## {h}\r\n\r\nx = 1 within 0.1 ({h})\r\n\r\n" for h in PREREG_HEADINGS)
     (sdir / "prereg.md").write_bytes(body.encode("utf-8"))
     gitutil.git(project.root, "add", "-A")
     gitutil.git(project.root, "commit", "-q", "-m", "crlf prereg")
@@ -203,3 +208,40 @@ def test_new_lock_run_with_no_manual_commit(project):
     lock_study(project, "S-001")
     meta = run_study(project, "S-001", [sys.executable, "-c", "pass"])
     assert meta.mode == "confirmatory" and meta.exit_code == 0
+
+
+def test_weak_prereg_names_each_weak_section():
+    text = _prereg(Predictions="it will be large", **{"Falsification criterion": "if it is wrong"})
+    assert prereg_weaknesses(text) == ["Predictions: no number",
+                                       "Falsification criterion: no number"]
+
+
+def test_numeric_prereg_has_no_weaknesses():
+    text = _prereg(Predictions="T_c = 2.2692 within 0.010",
+                   **{"Falsification criterion": "refuted if the difference exceeds 0.010"})
+    assert prereg_weaknesses(text) == []
+
+
+def test_ids_and_fenced_code_are_not_numbers():
+    text = _prereg(Predictions="see S-001, Q-01, C-0001, A-01, RV-0002 and R-2026-12-13",
+                   **{"Falsification criterion": "```\nx = 5\n```\nnothing else"})
+    assert prereg_weaknesses(text) == ["Predictions: no number",
+                                       "Falsification criterion: no number"]
+
+
+def test_lock_refuses_weak_prereg(project, study):
+    (study / "prereg.md").write_text(
+        _prereg(Predictions="it will be large", **{"Falsification criterion": "if it is wrong"}),
+        encoding="utf-8", newline="\n")
+    with pytest.raises(LockError, match="Predictions: no number"):
+        lock_study(project, "S-001")
+    assert read_yaml(study / "study.yaml")["status"] == "draft"
+
+
+def test_f02_tbd_prereg_refused(project):
+    sdir = new_study(project, "demo", "Q-01")
+    (sdir / "prereg.md").write_text(
+        "\n".join(f"## {h}\n\ntbd\n" for h in PREREG_HEADINGS), encoding="utf-8", newline="\n")
+    with pytest.raises(LockError, match="too vague to lock"):
+        lock_study(project, "S-001")
+    assert read_yaml(sdir / "study.yaml")["status"] == "draft"

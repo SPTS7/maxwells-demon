@@ -32,12 +32,14 @@ runs for you.
 
 ## Life cycle
 
-1. `demon init <name>` creates a project (git repo, pre-commit hook running `demon check --fast`,
+1. `demon init <name> [--author "Name <email>"]` creates a project (git repo, pre-commit hook running `demon check --fast`,
    harness files). Open an agent session in it: the setup agent interviews you, writes the
    `## This project` block of `AGENTS.md` and the first `PLAN.md` questions (`Q-01`), then
-   `demon setup done`.
+   `demon setup done`. Without `--author`, the first commit uses your global git identity
+   (printed after init); `--author` writes it into the new repository's local config first.
 2. `demon new study <slug> --question Q-01` (commits the generated folder), then fill in
-   `prereg.md` (hypothesis, predictions, falsification).
+   `prereg.md` (hypothesis, predictions, falsification). Lock refuses a Predictions or
+   Falsification criterion section that contains no number.
 3. `demon lock S-001` commits `prereg.md` and `study.yaml`. The prereg hash is now the proof of
    precedence; later changes go in amendments locked with `demon lock S-001 --amendment <file>`.
 4. `demon run S-001 -- <cmd>` makes a confirmatory run (clean tree, cached, provenance recorded,
@@ -60,11 +62,12 @@ runs for you.
 
 | Command | Purpose |
 |---|---|
-| `demon init <name>` | Create a project in `./<name>` |
+| `demon init <name> [--author "Name <email>"]` | Create a project in `./<name>`; `--author` sets the project's git identity before the first commit |
 | `demon setup done` | Mark the setup conversation finished |
 | `demon new study\|claim\|decision\|review\|summary\|paper` | Create a record (`summary <key> --type <t> [--abstract-only]`, `paper <slug> [--study S-001]…`) |
 | `demon lock <study> [--amendment F]` | Lock a preregistration or amendment |
 | `demon run <study> [--exploratory] [--no-cache] -- <cmd>` | Run with provenance |
+| `demon run --verify <run_id>` | Re-run a recorded run in a temp dir and compare output hashes; records nothing |
 | `demon study analysed <study> --verdict <v>` | Record the verdict (`supported`, `refuted`, `inconclusive`) |
 | `demon study reviewed\|close <study>` | Move a study on after its review |
 | `demon approve <ID>` | Human sign-off (interactive only) |
@@ -118,7 +121,7 @@ its last change (`status: submitted` needs the same). The export holds the tag-f
 figures, the listed studies, runs, claims and library code, `CLAIMS.md` (number -> claim),
 `PROVENANCE.md` and `EXPORT.json`. Nothing is committed or pushed. The export also holds `latex/`, a
 LaTeX draft of the manuscript (`latexmk -pdf main.tex`) for you to finish by hand. A re-export refuses
-while any file in `latex/` differs from what demon wrote. `demon check` reports Markdown the draft
+while any file in `latex/` differs from what demon wrote (LaTeX build products such as `.aux`, `.log` and `.pdf` are ignored, so compiling in place is safe). `demon check` reports Markdown the draft
 cannot convert (rule `latex`). The converter supports `$…$`, `$$…$$ {#eq:name}`, `@eq:`/`@fig:`/`@tab:`
 references, `[@key]`, figure and table labels, `latex` fenced blocks and `!include`.
 
@@ -138,15 +141,25 @@ papers. The `summarize-paper` skill is adapted from academic-article-summarizer 
 ## Harnesses
 
 `demon sync` owns only what it generated: the files listed in `.demon/generated.json`
-(`.claude/agents/` and `.claude/skills/` for `claude-code`, `.agents/skills/` for `generic`,
-the CI workflow), the managed block of `AGENTS.md`, its
-`demon hook …` entries in `.claude/settings.json`, its servers in `.mcp.json`, and the git
+(each harness's agents and skills, the CI workflow), the managed block of `AGENTS.md`, its
+`demon hook …` entries in `.claude/settings.json`, its servers in the MCP files below, and the git
 pre-commit hook. Your own keys, hooks, servers and files are left alone. To add a project role
 or skill, put it in `.demon/agents/<name>.md` or `.demon/skills/<name>/SKILL.md` (same format
-as the shipped ones) and run `demon sync`. Set `harnesses` in `.demon/config.yaml`
-(`claude-code`, `generic`) for other agent tools, then run `demon sync`: it writes the new
-harness's files and removes the dropped one's (files you edited are left in place). The
-Claude Code hooks are conveniences; what binds is the CLI, the git hook and CI.
+as the shipped ones) and run `demon sync`. Set `harnesses` in `.demon/config.yaml` to any of the
+names below, then run `demon sync`: it writes the new harness's files and removes the dropped
+one's (files you edited are left in place).
+
+| Harness | Instruction file | Skills | Roles | MCP | Hooks |
+|---|---|---|---|---|---|
+| `claude-code` | `AGENTS.md` block | `.claude/skills/` | `.claude/agents/` | `.mcp.json` | `.claude/settings.json` |
+| `generic` | `AGENTS.md` block | `.agents/skills/` | `role-<name>` skills | notes printed by `demon sync` | none |
+| `gemini-cli` | `AGENTS.md`, made readable by `context.fileName` in `.gemini/settings.json` | `.gemini/skills/` | `role-<name>` skills | `mcpServers` in `.gemini/settings.json` | none |
+| `antigravity` | `AGENTS.md` (read unprompted) | `.agents/skills/` | `role-<name>` skills | `.agents/mcp_config.json`; servers that need env vars are printed as notes | none |
+
+Gemini CLI and Antigravity support was written from their official documentation, not tried in
+the tools; the sources, and what is unverified, are in [docs/harnesses.md](docs/harnesses.md).
+Only Claude Code gets hooks; for the other harnesses what binds is the CLI, the git hook and CI,
+as it does for Claude Code too.
 
 Approvals are only as strong as their signatures. By default a `Demon-Approved` commit is
 unsigned, so anything that can run git (an agent with a shell, for instance) can forge one. The

@@ -179,6 +179,9 @@ def test_cli_add_os_and_git_errors_are_clean(project, monkeypatch):
     assert "Traceback" not in r.output
     monkeypatch.undo()
     monkeypatch.chdir(project.root)
+    for k in ("AUTHOR", "COMMITTER"):  # undo() dropped the fixture's identity; CI has no global one
+        monkeypatch.setenv(f"GIT_{k}_NAME", "Test")
+        monkeypatch.setenv(f"GIT_{k}_EMAIL", "test@example.com")
     r = CliRunner().invoke(app, ["sync"])
     assert r.exit_code == 0, r.output
     assert _git_status(project) == ""

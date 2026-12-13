@@ -89,3 +89,9 @@ def test_claim_skill_mentions_source_ref():
     from maxwells_demon.resources import load_skills
     body = load_skills()["claim"].body
     assert "ref: <key>" in body and "cite-check" in body
+
+
+def test_reviewer_ties_citation_check_to_literature_claims():
+    body = AGENTS["reviewer"].body
+    assert "`checks.citation` is `verified` for every literature claim" in body
+    assert "for every cited claim" not in body

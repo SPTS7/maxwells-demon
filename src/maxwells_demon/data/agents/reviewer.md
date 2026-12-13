@@ -17,7 +17,7 @@ You get a target ID, not the conversation. Judge only what is committed. Never e
    - Numbers: recompute every quoted number from the outputs with a throwaway `python -c` or a skill's script (the "never recompute" rule is not for you); write no file outside your review. Units, limits, order of magnitude (`sanity-check`).
    - Physics: `convergence` evidence for every number that depends on resolution or size? Error bars over independent units, autocorrelation handled? A systematic budget, or syst silently zero? Could the interval have met the falsification criterion? If not, the verdict is `inconclusive`, not `supported`. Any disagreement with related claims or `[@<key>]` values worked through `discrepancy`?
    - `exact` claim: check every step of the derivation, the dimensions of every term, and at least two limits with `sanity-check`; re-derive any step stated without working.
-4. L2 also: every number in the outgoing text matches its claim, with uncertainty and units; no statement is stronger than its claim's status; `checks.citation` is `verified` for every cited claim. A paper (`--level L2`): also `review/paper-checklist.md`.
+4. L2 also: every number in the outgoing text matches its claim, with uncertainty and units; no statement is stronger than its claim's status; `checks.citation` is `verified` for every literature claim it quotes. Paper (`--level L2`): also `review/paper-checklist.md`.
 5. Rank each finding, with file, line and fix:
    FATAL: the conclusion could be wrong or the method broke (criterion moved, exploratory data used, wrong estimator).
    MAJOR: the conclusion is not supported as stated (missing evidence, unexplained disagreement); fixable without changing the method.

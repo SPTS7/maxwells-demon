@@ -79,3 +79,14 @@ def test_not_in_fast_checks(project):
     _claim(project, "add claim")
     assert not any(f.rule == "role-trailer" for f in run_checks(project, fast=True))
     assert any(n == "role-trailer" and not fast for n, fast, _ in RULES)
+
+
+def test_f03_role_trailer_message_explains_one_block(project):
+    _claim(project, "add claim")
+    msg = _roles(project)[0].message
+    assert "one block" in msg and "no blank line" in msg
+
+
+def test_f03_blank_line_splits_trailers(project):
+    _claim(project, "x\n\nDemon-Role: researcher\n\nCo-Authored-By: A <a@b.c>")
+    assert len(_roles(project)) == 1

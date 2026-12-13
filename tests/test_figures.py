@@ -20,6 +20,8 @@ from maxwells_demon.new import new_claim
 from maxwells_demon.papers import get_paper
 from maxwells_demon.runs import RunError, run_study
 
+pytestmark = pytest.mark.slow
+
 # Concatenates the bytes of every listed output (runs in declared order, files sorted).
 SCRIPT = (
     "import json, os, pathlib\n"
@@ -511,3 +513,38 @@ def test_timeout_kills_the_whole_process_tree(project, tmp_path):
 def test_duplicate_outputs_and_inputs_json_refused(figs):
     with pytest.raises(ValidationError):
         PaperMeta.model_validate({"slug": "p", "figures": figs})
+
+
+# --- F-10: reproducible figure bytes ----------------------------------------
+
+EPOCH_SCRIPT = ("import os, pathlib\n"
+                "pathlib.Path(os.environ['DEMON_FIGURE_OUT']).write_text("
+                "os.environ.get('SOURCE_DATE_EPOCH', 'unset'), encoding='utf-8')\n")
+
+
+def _commit_time(project, sha):
+    return gitutil.git(project.root, "show", "-s", "--format=%ct", sha)
+
+
+def test_f10_figure_is_byte_reproducible(project, monkeypatch):
+    monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
+    rec, sid, rid = _setup(project, script=EPOCH_SCRIPT)
+    dest = make_figure(project, "paper-a", "fig1")
+    first = dest.read_bytes()
+    assert first != b"unset"
+    time.sleep(1.1)
+    assert make_figure(project, "paper-a", "fig1").read_bytes() == first
+
+
+def test_f10_epoch_is_run_commit_committer_time(project, monkeypatch):
+    monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
+    rec, sid, rid = _setup(project, script=EPOCH_SCRIPT)
+    dest = make_figure(project, "paper-a", "fig1")
+    run = figures.runs_by_ref(project)[f"{sid}/{rid}"]
+    assert dest.read_text(encoding="utf-8") == _commit_time(project, run.model.commit)
+
+
+def test_f10_users_source_date_epoch_is_kept(project, monkeypatch):
+    monkeypatch.setenv("SOURCE_DATE_EPOCH", "12345")
+    rec, sid, rid = _setup(project, script=EPOCH_SCRIPT)
+    assert make_figure(project, "paper-a", "fig1").read_text(encoding="utf-8") == "12345"

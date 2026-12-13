@@ -1,6 +1,8 @@
 """`demon status` Next: deterministic suggestions computed from project state."""
 import math
 
+import pytest
+
 from paperkit import (_approve, _pass_review, approved_claim, closed_study, commit_all,
                       l2_review, make_paper)
 
@@ -120,6 +122,7 @@ def test_promoted_claim_review_then_approve(project):
     assert _steps(project)[0] == "C-0001 reviewed → you: `demon approve C-0001`"
 
 
+@pytest.mark.slow
 def test_approved_claim_not_in_paper(project):
     sid, run = closed_study(project)
     cid = approved_claim(project, sid, run)
@@ -140,6 +143,7 @@ def test_reviewed_paper_export(project):
     assert not any("export" in s for s in next_steps(project, errors=2))
 
 
+@pytest.mark.slow
 def test_closed_approved_study_without_claim(project):
     sid, run = closed_study(project)
     assert f"{sid} closed, no claim yet → `claim` (researcher)" in _steps(project)

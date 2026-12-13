@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 
@@ -698,7 +699,54 @@ def test_leftover_still_matching_is_committed(proj, monkeypatch):
 
 
 def test_help_says_no_commit_leaves_committing_to_you():
+    # CI sets GITHUB_ACTIONS/FORCE_COLOR, which makes Typer colour the help; strip the codes.
     r = CliRunner().invoke(app, ["sync", "--help"], terminal_width=200)
-    text = " ".join(r.output.split())
+    text = " ".join(re.sub(r"\x1b\[[0-9;]*m", "", r.output).split())
     assert "--no-commit" in text
     assert "committing is left to you" in text and "failed sync left" in text
+
+
+GOOGLE = ["claude-code", "gemini-cli", "antigravity"]
+
+
+def test_google_harnesses_sync_merge_and_drop(proj):
+    add_server(proj, _server("arxiv"))
+    _write(proj.root / ".gemini/settings.json", json.dumps({"theme": "dark"}))
+    _write(proj.root / ".agents/mcp_config.json",
+           json.dumps({"mcpServers": {"mine": {"command": "m"}}}))
+    _set_harnesses(proj, GOOGLE)
+    commit_all(proj)
+    run_sync(proj)
+    files = generated(proj)["files"]
+    for rel in (".gemini/skills/claim/SKILL.md", ".gemini/skills/role-reviewer/SKILL.md",
+                ".agents/skills/claim/SKILL.md", ".agents/skills/role-reviewer/SKILL.md"):
+        assert rel in files and (proj.root / rel).is_file()
+    gem = json.loads(read(proj, ".gemini/settings.json"))
+    assert gem["theme"] == "dark" and "arxiv" in gem["mcpServers"]
+    assert "AGENTS.md" in gem["context"]["fileName"]
+    ag = json.loads(read(proj, ".agents/mcp_config.json"))
+    assert ag["mcpServers"] == {"mine": {"command": "m"}}  # arxiv needs env: notes only
+    assert ".gemini/settings.json" not in files and ".agents/mcp_config.json" not in files
+    assert generated(proj)["mcp_servers"] == ["arxiv"]
+    assert git(proj, "status", "--porcelain") == ""
+    _set_harnesses(proj, ["claude-code"])
+    commit_all(proj)
+    run_sync(proj)
+    assert not (proj.root / ".gemini/skills").exists()
+    assert not (proj.root / ".agents/skills").exists()
+    assert (proj.root / ".claude/skills/claim/SKILL.md").is_file()
+    gem = json.loads(read(proj, ".gemini/settings.json"))
+    assert gem["theme"] == "dark" and "arxiv" not in gem.get("mcpServers", {})
+    assert json.loads(read(proj, ".agents/mcp_config.json"))["mcpServers"] == {
+        "mine": {"command": "m"}}
+
+
+def test_gemini_settings_created_by_demon_keeps_only_filename_when_dropped(proj):
+    _set_harnesses(proj, ["claude-code", "gemini-cli"])
+    commit_all(proj)
+    run_sync(proj)
+    assert (proj.root / ".gemini/settings.json").is_file()
+    _set_harnesses(proj, ["claude-code"])
+    commit_all(proj)
+    run_sync(proj)
+    assert json.loads(read(proj, ".gemini/settings.json")).get("mcpServers", {}) == {}

@@ -18,6 +18,8 @@ class Project:
         self.config = config
         # Set by init_project when the pre-commit hook could not be installed.
         self.hook_warning: str | None = None
+        # Set by init_project: the identity the init commit was authored as.
+        self.first_author: str | None = None
 
     @classmethod
     def find(cls, start: Path) -> "Project":

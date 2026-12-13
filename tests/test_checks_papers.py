@@ -6,6 +6,8 @@ from maxwells_demon.checks import run_checks
 from maxwells_demon.frontmatter import read_md, write_md
 from maxwells_demon.new import new_claim, new_study
 
+pytestmark = pytest.mark.slow
+
 PAPERS = ("paper-refs", "paper-consistency", "paper-claims")
 
 

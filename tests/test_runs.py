@@ -34,7 +34,7 @@ def _count(c):
 @pytest.fixture
 def study(project):
     sdir = new_study(project, "demo", "Q-01")
-    body = "\n".join(f"## {h}\n\ncontent for {h}\n" for h in PREREG_HEADINGS)
+    body = "\n".join(f"## {h}\n\nx = 1 within 0.1 ({h})\n" for h in PREREG_HEADINGS)
     (sdir / "prereg.md").write_text(body, encoding="utf-8", newline="\n")
     gitutil.commit(project.root, [sdir], "fill prereg", {})
     return sdir
@@ -162,7 +162,7 @@ def test_other_study_never_hits_this_studys_cache(project, counter):
     ids = []
     for slug in ("one", "two"):
         sdir = new_study(project, slug, "Q-01")
-        body = "\n".join(f"## {h}\n\nsame\n" for h in PREREG_HEADINGS)
+        body = "\n".join(f"## {h}\n\nx = 1 within 0.1, same\n" for h in PREREG_HEADINGS)
         (sdir / "prereg.md").write_text(body, encoding="utf-8", newline="\n")
         gitutil.commit(project.root, [sdir], f"fill {slug}", {})
     lock_study(project, "S-001")
@@ -341,3 +341,81 @@ def test_dirty_tree_error_lists_paths(project, locked, counter):
     msg = str(exc.value)
     assert "stray00.txt" in msg and "stray09.txt" in msg
     assert "stray10.txt" not in msg and "2 more" in msg
+
+
+# --- F-07: demon run --verify ---------------------------------------------------
+
+DET_CMD = [sys.executable, "-c",
+           "import os, pathlib\n"
+           "d = pathlib.Path(os.environ['DEMON_RUN_DIR'])\n"
+           "d.joinpath('a.txt').write_text('same')\n"
+           "d.joinpath('sub').mkdir(); d.joinpath('sub', 'b.txt').write_text('also')\n"]
+RAND_CMD = [sys.executable, "-c",
+            "import os, pathlib, time\n"
+            "pathlib.Path(os.environ['DEMON_RUN_DIR'], 'a.txt').write_text(str(time.time_ns()))\n"]
+
+
+def _commits(project):
+    return int(gitutil.git(project.root, "rev-list", "--count", "HEAD"))
+
+
+def _verify(project, *args, monkeypatch=None):
+    import os
+    old = os.getcwd()
+    os.chdir(project.root)
+    try:
+        return CliRunner().invoke(app, ["run", *args])
+    finally:
+        os.chdir(old)
+
+
+def _run_dirs(locked):
+    return sorted(p.name for p in (locked / "runs").iterdir())
+
+
+def test_f07_verify_reproduces(project, locked):
+    meta = run_study(project, "S-001", DET_CMD)
+    n, dirs = _commits(project), _run_dirs(locked)
+    store = sorted(p.name for p in project.store_dir.rglob("*"))
+    res = _verify(project, "--verify", meta.run_id)
+    assert res.exit_code == 0, res.output
+    assert "ok a.txt" in res.output and "ok sub/b.txt" in res.output
+    assert f"{meta.run_id} reproduces: 2/2 outputs identical" in res.output
+    assert _commits(project) == n and _run_dirs(locked) == dirs
+    assert sorted(p.name for p in project.store_dir.rglob("*")) == store
+    assert gitutil.is_clean(project.root)
+
+
+def test_f07_verify_detects_difference(project, locked):
+    meta = run_study(project, "S-001", RAND_CMD)
+    n = _commits(project)
+    res = _verify(project, "--verify", meta.run_id)
+    assert res.exit_code == 1
+    assert "differs a.txt" in res.output and "does not reproduce" in res.output
+    assert _commits(project) == n
+
+
+def test_f07_verify_refuses_changed_inputs(project, locked, counter):
+    meta = run_study(project, "S-001", CMD)
+    params = locked / "params.yaml"
+    params.write_text(params.read_text() + "extra: 1\n", encoding="utf-8")
+    gitutil.commit(project.root, [params], "change params", {})
+    res = _verify(project, "--verify", meta.run_id)
+    assert res.exit_code == 1
+    assert "different inputs" in res.output and meta.commit in res.output
+    assert _count(counter) == 1  # nothing ran
+
+
+def test_f07_verify_refuses_dirty_tree(project, locked, counter):
+    meta = run_study(project, "S-001", CMD)
+    (project.root / "stray.txt").write_text("x")
+    res = _verify(project, "--verify", meta.run_id)
+    assert res.exit_code == 1 and "clean" in res.output
+    assert _count(counter) == 1
+
+
+@pytest.mark.parametrize("extra", [["--exploratory"], ["--no-cache"], ["S-001"],
+                                   ["S-001", "--", "echo", "hi"]])
+def test_f07_verify_argument_combinations(project, locked, extra):
+    res = _verify(project, "--verify", "R-x", *extra)
+    assert res.exit_code == 1 and "--verify takes only a run ID" in res.output

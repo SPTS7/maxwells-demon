@@ -3,7 +3,7 @@ import json
 import pytest
 from hypothesis import assume, given, strategies as st
 
-from maxwells_demon.adapters import ADAPTERS, claude, load_adapters
+from maxwells_demon.adapters import ADAPTERS, antigravity, claude, gemini, load_adapters
 from maxwells_demon.model.agent import RETURN_CONTRACT, AgentDef
 from maxwells_demon.model.mcp import McpConfig, McpServer
 from maxwells_demon.model.skill import SkillDef
@@ -221,3 +221,67 @@ def test_footer_points_at_skills_dir():
     assert "\nSkills: .claude/skills/<name>/SKILL.md\n" in text
     g = _render("generic", {"reviewer": _agent()}).files[".agents/skills/role-reviewer/SKILL.md"]
     assert "\nSkills: .agents/skills/<name>/SKILL.md\n" in g
+
+
+def _shipped_agents():
+    return {"reviewer": _agent(), "researcher": _agent("researcher")}
+
+
+@pytest.mark.parametrize("name,skills_dir", [("gemini-cli", ".gemini/skills"),
+                                             ("antigravity", ".agents/skills")])
+def test_google_harness_skills_and_roles(name, skills_dir):
+    r = _render(name, _shipped_agents(), {"s": _skill()})
+    assert r.skills_dir == skills_dir
+    assert f"{skills_dir}/s/SKILL.md" in r.files
+    assert r.files[f"{skills_dir}/s/scripts/run.py"] == "print(1)\n"
+    for role in ("reviewer", "researcher"):
+        text = r.files[f"{skills_dir}/role-{role}/SKILL.md"]
+        assert f"name: role-{role}\n" in text and "Body text." in text
+    assert not any(p.startswith((".claude/", ".gemini/agents", ".agents/agents")) for p in r.files)
+
+
+def test_gemini_mcp_in_settings_not_adapter_files():
+    r = _render("gemini-cli", {}, mcp=_mcp())
+    assert not any(p.endswith("settings.json") for p in r.files)
+    out = json.loads(gemini.merge_settings(None, _mcp(), []))
+    assert out["mcpServers"]["arxiv"] == {"command": "npx", "args": ["-y", "arx"],
+                                          "env": {"KEY": "${KEY}"}}
+    assert out["context"]["fileName"] == ["GEMINI.md", "AGENTS.md"]
+    assert "hooks" not in out
+
+
+def test_gemini_remote_server_uses_httpurl():
+    mcp = McpConfig(servers=[McpServer(name="web", url="https://x.example/mcp",
+                                       capabilities={"web": []})])
+    out = json.loads(gemini.merge_settings(None, mcp, []))
+    assert out["mcpServers"]["web"] == {"httpUrl": "https://x.example/mcp"}
+
+
+def test_gemini_settings_keep_user_keys_and_filenames():
+    user = json.dumps({"theme": "x", "context": {"fileName": ["CONTEXT.md"]},
+                       "mcpServers": {"mine": {"command": "m"}}})
+    out = json.loads(gemini.merge_settings(user, _mcp(), []))
+    assert out["theme"] == "x" and "mine" in out["mcpServers"]
+    assert out["context"]["fileName"] == ["CONTEXT.md", "AGENTS.md"]
+    again = json.loads(gemini.merge_settings(json.dumps(out), _mcp(), ["arxiv"]))
+    assert again == out
+    stripped = json.loads(gemini.strip_settings(json.dumps(out), ["arxiv"]))
+    assert "arxiv" not in stripped["mcpServers"] and "mine" in stripped["mcpServers"]
+
+
+def test_gemini_settings_name_clash_is_an_error():
+    with pytest.raises(ValueError, match="not demon's"):
+        gemini.merge_settings(json.dumps({"mcpServers": {"arxiv": {}}}), _mcp(), [])
+
+
+def test_antigravity_mcp_file_and_env_servers_in_notes():
+    r = _render("antigravity", {}, mcp=_mcp())
+    assert ".agents/mcp_config.json" not in r.files
+    assert any("arxiv" in n and "KEY" in n for n in r.notes)
+    mcp = McpConfig(servers=[
+        McpServer(name="local", command=["tool", "--x"], capabilities={"a": []}),
+        McpServer(name="web", url="https://x.example/mcp", capabilities={"b": []}),
+        _mcp().servers[0]])
+    out = json.loads(antigravity.merge_mcp(None, mcp, []))
+    assert out["mcpServers"] == {"local": {"command": "tool", "args": ["--x"]},
+                                 "web": {"serverUrl": "https://x.example/mcp"}}

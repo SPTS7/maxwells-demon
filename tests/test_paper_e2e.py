@@ -9,6 +9,8 @@ from typer.testing import CliRunner
 from maxwells_demon.cli import app
 from maxwells_demon.frontmatter import read_yaml, write_yaml
 
+pytestmark = pytest.mark.slow
+
 runner = CliRunner()
 
 PAPER_SKILLS = ("new-paper", "paper-writing", "figure-style", "export-paper")
