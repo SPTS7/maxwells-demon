@@ -902,3 +902,69 @@ def test_starter_collision_error_names_it(project, tmp_path):
     (out / "COPYING").write_bytes(b"mine\n")
     with pytest.raises(ExportError, match="starter file"):
         export_paper(project, rec.slug, out, include=["COPYING"])
+
+
+# ---------------------------------------------------------------- every blocker at once (A-10)
+
+def _broken(project, tmp_path):
+    """No L2 review, a failing check (an unknown claim tag) and a dirty tree."""
+    rec, *_ = _paper(project, review=False,
+                     manuscript="# T\n\nWe find x = 1.0 [C-0999] here.\n")
+    (project.root / "scratch.txt").write_text("x", encoding="utf-8")
+    return rec
+
+
+def test_export_collects_every_blocker(project, tmp_path):
+    rec = _broken(project, tmp_path)
+    with pytest.raises(ExportError) as e:
+        build_export(project, rec.slug, tmp_path / "o")
+    kinds = e.value.blockers
+    assert len(kinds) == 3
+    assert "not clean" in kinds[0]
+    assert kinds[1].startswith("demon check has ") and "C-0999" in kinds[1]
+    assert "no passed L2 review" in kinds[2]
+    assert str(e.value).startswith("export blocked by 3 problems:\n  1. ")
+
+
+def test_export_cli_prints_all_blockers_and_dry_run_does_too(project, tmp_path, monkeypatch):
+    rec = _broken(project, tmp_path)
+    monkeypatch.chdir(project.root)
+    for extra in ([], ["--dry-run"]):
+        out = tmp_path / "o"
+        r = CliRunner().invoke(app, ["export", rec.slug, "--out", str(out), *extra])
+        assert r.exit_code == 1
+        assert "blocked by 3 problems" in r.output and "C-0999" in r.output
+        assert "no passed L2 review" in r.output and "not clean" in r.output
+        assert not out.exists()
+
+
+def test_export_dry_run_lists_files_and_writes_nothing(project, tmp_path, monkeypatch):
+    rec, *_ = _paper(project)
+    monkeypatch.chdir(project.root)
+    out = tmp_path / "o"
+    r = CliRunner().invoke(app, ["export", rec.slug, "--out", str(out), "--dry-run"])
+    assert r.exit_code == 0, r.output
+    assert r.output.startswith(f"would export {rec.slug} at ")
+    assert "  manuscript/main.md" in r.output and "dry run: nothing written." in r.output
+    assert not out.exists()
+
+
+def test_export_strips_legacy_tags_from_manuscript_and_latex(project, tmp_path):
+    from maxwells_demon.frontmatter import read_md, write_md, write_yaml
+    from maxwells_demon.new import new_claim
+    rec, *_ = _paper(project, manuscript="# T\n\nA value 0.5 [L 2.65] is kept.\n",
+                     review=False)
+    data = read_yaml(rec.dir / "paper.yaml")
+    data["legacy_tags"] = {"pattern": r"\[(L [\d.]+)\]"}
+    write_yaml(rec.dir / "paper.yaml", data)
+    p = new_claim(project, "legacy")
+    meta, body = read_md(p)
+    meta = dict(meta)
+    meta.update(aliases=["L 2.65"], values={"x": 0.5})
+    write_md(p, meta, body)
+    commit_all(project, "claim: legacy")
+    l2_review(project, rec.slug)
+    out = tmp_path / "o"
+    r = build_export(project, rec.slug, out)
+    assert r.texts["manuscript/main.md"] == "# T\n\nA value 0.5 is kept.\n"
+    assert "[L 2.65]" not in r.texts["latex/main.tex"] and "0.5 is kept" in r.texts["latex/main.tex"]
