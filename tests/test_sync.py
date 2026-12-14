@@ -750,3 +750,67 @@ def test_gemini_settings_created_by_demon_keeps_only_filename_when_dropped(proj)
     commit_all(proj)
     run_sync(proj)
     assert json.loads(read(proj, ".gemini/settings.json")).get("mcpServers", {}) == {}
+
+
+def test_opencode_and_pi_sync_merge_and_drop(proj):
+    add_server(proj, _server("arxiv"))
+    _write(proj.root / "opencode.json", json.dumps({"theme": "dark"}))
+    _write(proj.root / ".pi/mcp.json", json.dumps({"mcpServers": {"mine": {"command": "m"}}}))
+    _set_harnesses(proj, ["claude-code", "opencode", "pi"])
+    commit_all(proj)
+    plan = sync.build_plan(proj)
+    assert any("trust this project" in n for n in plan.notes)
+    run_sync(proj)
+    files = generated(proj)["files"]
+    for rel in (".opencode/skills/claim/SKILL.md", ".opencode/skills/role-reviewer/SKILL.md",
+                ".pi/skills/claim/SKILL.md", ".pi/skills/role-reviewer/SKILL.md"):
+        assert rel in files and (proj.root / rel).is_file()
+    oc = json.loads(read(proj, "opencode.json"))
+    assert oc["theme"] == "dark" and oc["$schema"] == "https://opencode.ai/config.json"
+    assert oc["mcp"]["servers"]["arxiv"]["environment"] == {"KEY": "{env:KEY}"}
+    p_ = json.loads(read(proj, ".pi/mcp.json"))
+    assert set(p_["mcpServers"]) == {"mine", "arxiv"}
+    assert "opencode.json" not in files and ".pi/mcp.json" not in files
+    assert generated(proj)["mcp_servers"] == ["arxiv"]
+    assert git(proj, "status", "--porcelain") == ""
+    _set_harnesses(proj, ["claude-code"])
+    commit_all(proj)
+    run_sync(proj)
+    assert not (proj.root / ".opencode/skills").exists()
+    assert not (proj.root / ".pi/skills").exists()
+    assert json.loads(read(proj, "opencode.json")) == {
+        "$schema": "https://opencode.ai/config.json", "theme": "dark"}
+    assert json.loads(read(proj, ".pi/mcp.json")) == {"mcpServers": {"mine": {"command": "m"}}}
+
+
+def test_opencode_pi_files_created_by_demon_are_removed_when_dropped(proj):
+    add_server(proj, _server("arxiv"))
+    _set_harnesses(proj, ["claude-code", "opencode", "pi"])
+    commit_all(proj)
+    run_sync(proj)
+    assert (proj.root / "opencode.json").is_file() and (proj.root / ".pi/mcp.json").is_file()
+    _set_harnesses(proj, ["claude-code"])
+    commit_all(proj)
+    run_sync(proj)
+    assert not (proj.root / "opencode.json").exists()
+    assert not (proj.root / ".pi/mcp.json").exists()
+
+
+def test_opencode_v1_and_jsonc_fall_back_to_notes(proj):
+    add_server(proj, _server("arxiv"))
+    v1 = json.dumps({"mcp": {"old": {"type": "local", "command": ["o"]}}})
+    _write(proj.root / "opencode.json", v1)
+    _set_harnesses(proj, ["claude-code", "opencode"])
+    commit_all(proj)
+    plan = sync.build_plan(proj)
+    assert any("arxiv" in n and "V1" in n for n in plan.notes)
+    run_sync(proj)
+    assert json.loads(read(proj, "opencode.json")) == json.loads(v1)
+    (proj.root / "opencode.json").unlink()
+    _write(proj.root / "opencode.jsonc", "// c\n{}\n")
+    commit_all(proj)
+    plan = sync.build_plan(proj)
+    assert any("opencode.jsonc" in n and "arxiv" in n for n in plan.notes)
+    run_sync(proj)
+    assert not (proj.root / "opencode.json").exists()
+    assert read(proj, "opencode.jsonc") == "// c\n{}\n"
