@@ -347,6 +347,7 @@ def test_opencode_drop_removes_only_demons_servers():
 
 def test_opencode_nothing_to_do_leaves_file_alone():
     assert opencode.merge_config(None, False, McpConfig(), []) == (None, [])
+    assert opencode.merge_config(None, False, McpConfig(), ["arxiv"]) == (None, [])
     user = json.dumps({"theme": "x"})
     assert opencode.merge_config(user, False, McpConfig(), []) == (None, [])
 

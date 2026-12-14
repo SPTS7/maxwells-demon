@@ -53,6 +53,8 @@ def merge_config(existing: str | None, jsonc_exists: bool, mcp: McpConfig,
     if existing is None and jsonc_exists:
         return None, _by_hand(mcp, CONFIG_JSONC, "comments would be lost if demon rewrote it")
     entries = _entries(mcp)
+    if existing is None and not entries:
+        return None, []  # never create the file just to take servers out
     data = _load_object(existing)
     block = data.get("mcp")
     if block is not None and not isinstance(block, dict):

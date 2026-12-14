@@ -162,3 +162,20 @@ def test_setup_skill_order_with_two_harnesses(fresh, monkeypatch):
     assert "0 errors" in demon("check")
     log = gitutil.git(fresh, "log", "--format=%s").splitlines()
     assert log[:3] == ["chore: setup done", "chore: demon sync", "setup: project drafts"]
+
+
+def test_opencode_and_pi_through_the_cli(fresh):
+    cfg = fresh / ".demon" / "config.yaml"
+    cfg.write_text(cfg.read_text(encoding="utf-8").replace(
+        "harnesses:\n- claude-code", "harnesses:\n- claude-code\n- opencode\n- pi"),
+        encoding="utf-8")
+    out = demon("sync")
+    assert "trust this project" in out
+    demon("mcp", "add", "arxiv")
+    assert (fresh / ".opencode" / "skills" / "role-reviewer" / "SKILL.md").is_file()
+    assert (fresh / ".pi" / "skills" / "claim" / "SKILL.md").is_file()
+    assert "arxiv" in json.loads((fresh / "opencode.json").read_text(encoding="utf-8"))["mcp"]["servers"]
+    assert "arxiv" in json.loads((fresh / ".pi" / "mcp.json").read_text(encoding="utf-8"))["mcpServers"]
+    assert "already in sync" in demon("sync")
+    assert "0 errors" in demon("check")
+    assert gitutil.git(fresh, "status", "--porcelain").split() == ["M", ".demon/config.yaml"]
