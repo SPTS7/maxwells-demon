@@ -237,9 +237,9 @@ runs for you.
 ## Importing an existing repository
 
 1. `demon adopt <path>` (a clean git repository) makes branch `demon-adopt`; your branch is never touched.
-2. Open the folder in your agent and ask it to follow `demon adopt guide`. It reads the repository and writes `.demon/adopt/mapping.yaml`: every file is moved, kept or archived; long notes are split into claims, logs and decisions.
-3. You review each batch (`demon adopt show B1`) and approve it yourself (`demon adopt approve B1`, typing `yes`).
-4. `demon adopt apply` does it all in one commit (`--dry-run` first), then prints the coverage report; `demon adopt report` repeats it.
+2. Open the folder in your agent and ask it to follow `demon adopt guide`. It reads the repository and writes `.demon/adopt/mapping.yaml`: every file is moved, kept or archived; long notes are split into claims, logs and decisions (by heading, table row or list item). Anything it had to assume is listed under `pending`, and an amendment whose `results_seen` it could not learn is marked `ask`; `demon adopt status` shows both.
+3. You review each batch (`demon adopt show B1` says how many records each split rule makes) and approve it yourself (`demon adopt approve B1`, typing `yes`); a batch with an `ask` is refused until it is answered, and approving B0 shows the assumed answers again.
+4. `demon adopt apply` does it all in one commit (`--dry-run` first lists every new record; `--full` lifts its cap), then prints the coverage report; `demon adopt report` repeats it.
 5. Review and merge the branch yourself. Nothing is deleted: originals of split files go to `archive/`, old IDs live on as claim aliases (`demon alias <old-id>`).
 
 Apply installs demon's git pre-commit hook on the branch; the hook does nothing on branches without `.demon/`. LaTeX files move as opaque files; only Markdown is parsed.
