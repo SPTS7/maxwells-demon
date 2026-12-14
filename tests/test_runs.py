@@ -1,3 +1,4 @@
+import json
 import sys
 from pathlib import Path
 
@@ -395,23 +396,91 @@ def test_f07_verify_detects_difference(project, locked):
     assert _commits(project) == n
 
 
-def test_f07_verify_refuses_changed_inputs(project, locked, counter):
+def test_f07_verify_leaves_dirty_tree_untouched(project, locked, counter):
+    meta = run_study(project, "S-001", CMD)
+    stray = project.root / "stray.txt"
+    stray.write_text("x")
+    tracked = locked / "params.yaml"
+    tracked.write_text(tracked.read_text() + "edited: 1\n", encoding="utf-8")
+    before = gitutil.git(project.root, "status", "--porcelain")
+    res = _verify(project, "--verify", meta.run_id)
+    assert res.exit_code == 0, res.output
+    assert "reproduces" in res.output
+    assert stray.read_text() == "x" and "edited: 1" in tracked.read_text()
+    assert gitutil.git(project.root, "status", "--porcelain") == before
+    assert _count(counter) == 2
+
+
+def _worktrees(project):
+    return gitutil.git(project.root, "worktree", "list").splitlines()
+
+
+def test_f11_verify_after_later_commits(project, locked):
+    meta = run_study(project, "S-001", DET_CMD)
+    other = project.root / "notes.txt"
+    other.write_text("unrelated")
+    gitutil.commit(project.root, [other], "unrelated change", {})
+    params = locked / "params.yaml"
+    params.write_text(params.read_text() + "extra: 1\n", encoding="utf-8")
+    gitutil.commit(project.root, [params], "change params", {})
+    n, dirs = _commits(project), _run_dirs(locked)
+    res = _verify(project, "--verify", meta.run_id)
+    assert res.exit_code == 0, res.output
+    assert f"{meta.run_id} reproduces: 2/2 outputs identical" in res.output
+    assert "note:" not in res.output
+    assert _commits(project) == n and _run_dirs(locked) == dirs
+    assert len(_worktrees(project)) == 1
+
+
+def test_f11_verify_uses_params_of_the_run_commit(project, locked, counter):
     meta = run_study(project, "S-001", CMD)
     params = locked / "params.yaml"
     params.write_text(params.read_text() + "extra: 1\n", encoding="utf-8")
     gitutil.commit(project.root, [params], "change params", {})
     res = _verify(project, "--verify", meta.run_id)
-    assert res.exit_code == 1
-    assert "different inputs" in res.output and meta.commit in res.output
-    assert _count(counter) == 1  # nothing ran
+    assert res.exit_code == 0, res.output  # out.txt is a copy of the params at the run commit
 
 
-def test_f07_verify_refuses_dirty_tree(project, locked, counter):
-    meta = run_study(project, "S-001", CMD)
-    (project.root / "stray.txt").write_text("x")
+def test_f11_verify_leaves_no_worktree(project, locked):
+    meta = run_study(project, "S-001", DET_CMD)
+    assert _verify(project, "--verify", meta.run_id).exit_code == 0
+    assert len(_worktrees(project)) == 1
+    bad = run_study(project, "S-001", DET_CMD, no_cache=True)
+    mpath = locked / "runs" / bad.run_id / "metadata.json"
+    data = json.loads(mpath.read_text())
+    data["command"] = [sys.executable, "-c", "raise SystemExit(3)"]
+    mpath.write_text(json.dumps(data))
+    gitutil.commit(project.root, [mpath], "tamper", {})
+    res = _verify(project, "--verify", bad.run_id)
+    assert res.exit_code == 1 and "does not reproduce" in res.output
+    assert len(_worktrees(project)) == 1
+
+
+def test_f11_verify_notes_env_difference(project, locked, monkeypatch):
+    meta = run_study(project, "S-001", DET_CMD)
+    monkeypatch.setattr(cache, "env_hash", lambda p: "f" * 64)
     res = _verify(project, "--verify", meta.run_id)
-    assert res.exit_code == 1 and "clean" in res.output
+    assert res.exit_code == 0, res.output
+    assert f"note: environment differs from the run's ({meta.env_hash[:8]} vs ffffffff)" \
+        in res.output
+    assert "note: inputs at" in res.output
+    assert "reproduces" in res.output
+    assert len(_worktrees(project)) == 1
+
+
+def test_f11_verify_missing_commit_refused(project, locked, counter):
+    meta = run_study(project, "S-001", CMD)
+    mpath = locked / "runs" / meta.run_id / "metadata.json"
+    data = json.loads(mpath.read_text())
+    data["commit"] = "0" * 40
+    mpath.write_text(json.dumps(data))
+    gitutil.commit(project.root, [mpath], "tamper", {})
+    res = _verify(project, "--verify", meta.run_id)
+    assert res.exit_code == 1
+    assert (f"{'0' * 40} is not in this repository; fetch the full history "
+            f"(git fetch --unshallow) to verify {meta.run_id}") in res.output
     assert _count(counter) == 1
+    assert len(_worktrees(project)) == 1
 
 
 @pytest.mark.parametrize("extra", [["--exploratory"], ["--no-cache"], ["S-001"],

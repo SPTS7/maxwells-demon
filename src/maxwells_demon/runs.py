@@ -8,7 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -234,6 +234,7 @@ class VerifyResult:
     run_id: str
     lines: list[tuple[str, str]]  # (status, path): ok / differs / missing / extra
     exit_code: int
+    notes: list[str] = field(default_factory=list)
 
     @property
     def reproduces(self) -> bool:
@@ -246,37 +247,68 @@ def _find_run(project: Project, run_id: str) -> tuple[Path, RunMetadata]:
     raise RunError(f"no recorded run {run_id}")
 
 
+def _commit_present(root: Path, commit: str) -> bool:
+    proc = gitutil._run(root, "cat-file", "-e", f"{commit}^{{commit}}")
+    return proc.returncode == 0
+
+
 def verify_run(project: Project, run_id: str) -> VerifyResult:
-    """Re-execute a recorded run's command and compare output hashes; records nothing."""
+    """Re-execute a recorded run's command in a temporary detached worktree at the
+    run's own commit and compare output hashes. Records nothing and never touches
+    the current working tree."""
     sdir, meta = _find_run(project, run_id)
     root = project.root
     if meta.exit_code != 0:
         raise RunError(f"{run_id} failed (exit {meta.exit_code}); there is nothing to verify")
-    status = gitutil.git(root, "status", "--porcelain")
-    if status:
-        lines = status.splitlines()
-        shown = "\n".join(f"  {ln}" for ln in lines[:10])
-        more = f"\n  ... and {len(lines) - 10} more" if len(lines) > 10 else ""
-        raise RunError("working tree is not clean; commit or stash before verifying a "
-                       f"run:\n{shown}{more}")
-    params_path = sdir / "params.yaml"
-    params = read_yaml(params_path) if params_path.is_file() else {}
-    key = cache.cache_key(project, meta.command, params, meta.lock_hash, meta.study,
-                          cache.env_hash(project), meta.amendments)
-    if key != meta.cache_key:
-        raise RunError(f"{run_id} was made from different inputs (code, params, lock or "
-                       f"environment); check out its commit {meta.commit} to verify it")
-    tmp = Path(tempfile.mkdtemp(prefix="demon-verify-"))
+    if not _commit_present(root, meta.commit):
+        raise RunError(f"{meta.commit} is not in this repository; fetch the full history "
+                       f"(git fetch --unshallow) to verify {run_id}")
+    study_rel = sdir.relative_to(root)
+    scratch = Path(tempfile.mkdtemp(prefix="demon-verify-"))
+    wt = scratch / "tree"
+    out = scratch / "out"
+    out.mkdir()
+    added = False
     try:
-        env = dict(os.environ, DEMON_PARAMS=str(params_path.resolve()),
-                   DEMON_RUN_DIR=str(tmp.resolve()), DEMON_STUDY=meta.study)
         try:
-            code = subprocess.run(meta.command, cwd=root, env=env).returncode
+            gitutil.git(root, "worktree", "add", "--detach", str(wt), meta.commit)
+        except gitutil.GitError as e:
+            raise RunError(f"cannot check out {meta.commit} to verify {run_id}: {e}") from e
+        added = True
+        try:
+            wt_project = Project.find(wt)
+        except Exception:  # no config at that commit: fall back to the current one
+            wt_project = Project(wt, project.config)
+        params_path = wt / study_rel / "params.yaml"
+        params = read_yaml(params_path) if params_path.is_file() else {}
+        env_now = cache.env_hash(wt_project)
+        key = cache.cache_key(wt_project, meta.command, params, meta.lock_hash, meta.study,
+                              env_now, meta.amendments)
+        notes: list[str] = []
+        if key != meta.cache_key:
+            notes.append(f"inputs at {meta.commit} do not give the recorded cache key; "
+                         "the environment or toolkit may differ")
+        if env_now != meta.env_hash:
+            notes.append(f"environment differs from the run's "
+                         f"({meta.env_hash[:8]} vs {env_now[:8]})")
+        env = dict(os.environ, DEMON_PARAMS=str(params_path.resolve()),
+                   DEMON_RUN_DIR=str(out.resolve()), DEMON_STUDY=meta.study)
+        try:
+            code = subprocess.run(meta.command, cwd=wt, env=env).returncode
         except OSError as e:
             raise RunError(f"cannot execute {meta.command[0]!r}: {e.strerror or e}") from e
-        got = _hash_outputs(tmp)
+        got = _hash_outputs(out)
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        if added:
+            try:
+                gitutil.git(root, "worktree", "remove", "--force", str(wt))
+            except gitutil.GitError:
+                pass
+        shutil.rmtree(scratch, ignore_errors=True)
+        try:
+            gitutil.git(root, "worktree", "prune")
+        except gitutil.GitError:
+            pass
     lines: list[tuple[str, str]] = []
     for rel in sorted(set(meta.outputs) | set(got)):
         if rel not in got:
@@ -285,4 +317,4 @@ def verify_run(project: Project, run_id: str) -> VerifyResult:
             lines.append(("extra", rel))
         else:
             lines.append(("ok" if got[rel] == meta.outputs[rel] else "differs", rel))
-    return VerifyResult(run_id, lines, code)
+    return VerifyResult(run_id, lines, code, notes)
