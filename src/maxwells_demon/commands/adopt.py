@@ -12,7 +12,8 @@ from maxwells_demon.adopt import AdoptError, apply as apply_mod, approval, repor
 from maxwells_demon.adopt import inventory as inv
 from maxwells_demon.adopt import load_adopt_state, load_mapping
 from maxwells_demon.adopt import start as start_mod
-from maxwells_demon.adopt.mapping import problems, resolve, show_batch
+from maxwells_demon.adopt.mapping import (NEEDS_ANSWER, label_counts, label_hits, pending_lines,
+                                          problems, resolve, show_batch)
 from maxwells_demon.gitutil import GitError
 from maxwells_demon.project import Project
 from maxwells_demon.resources import load_skills
@@ -88,7 +89,8 @@ def register(app: typer.Typer) -> None:
     @_guarded
     def outline(file: str = typer.Argument(..., help="A path tracked at the start commit."),
                 level: int | None = typer.Option(None, "--level", min=1),
-                grep: str | None = typer.Option(None, "--grep", help="Regex on heading text.")
+                grep: str | None = typer.Option(None, "--grep", help="Regex on heading text."),
+                full: bool = typer.Option(False, "--full", help="Do not cut headings at 80 characters.")
                 ) -> None:
         """Headings of a file as it was at the start commit, with line ranges."""
         proj = _proj()
@@ -98,7 +100,7 @@ def register(app: typer.Typer) -> None:
             raise AdoptError(f"{file} was not tracked at the start commit ({st.base[:7]}); "
                              "see demon adopt inventory")
         text = split.decode(gitutil.show_bytes(proj.root, st.base, rel) or b"", rel)
-        out = split.render_outline(text, level, grep)
+        out = split.render_outline(text, level, grep, full=full)
         if out:
             typer.echo(out)
 
@@ -119,8 +121,19 @@ def register(app: typer.Typer) -> None:
             typer.echo(f"  {p}")
         if len(res.unmapped) > 10:
             typer.echo(f"  … {len(res.unmapped) - 10} more")
-        for p in problems(mapping, res, items):
-            typer.echo(f"problem: {p}")
+        probs = problems(mapping, res, items)
+        asks = [p for p in probs if NEEDS_ANSWER in p]
+        if asks:
+            typer.echo("needs your answer:")
+            for p in asks:
+                typer.echo(f"  {p}")
+        for line in pending_lines(mapping):
+            typer.echo(line)
+        for w in label_counts(mapping, label_hits(mapping, inv.reader(proj.root, st.base))):
+            typer.echo(f"warning: {w}")
+        for p in probs:
+            if NEEDS_ANSWER not in p:
+                typer.echo(f"problem: {p}")
         typer.echo(f"stage: {st.stage}")
 
     @adopt.command("show")
@@ -131,7 +144,8 @@ def register(app: typer.Typer) -> None:
         st = load_adopt_state(proj)
         mapping = load_mapping(proj)
         items = inv.inventory(proj.root, st.base)
-        typer.echo(show_batch(mapping, resolve(mapping, items), items, batch), nl=False)
+        typer.echo(show_batch(mapping, resolve(mapping, items), items, batch,
+                              inv.reader(proj.root, st.base)), nl=False)
 
     @adopt.command("approve")
     @_guarded
@@ -143,12 +157,14 @@ def register(app: typer.Typer) -> None:
     @adopt.command("apply")
     @_guarded
     def apply(dry_run: bool = typer.Option(False, "--dry-run",
-                                           help="Show the plan; change nothing.")) -> None:
+                                           help="Show the plan; change nothing."),
+              full: bool = typer.Option(False, "--full",
+                                        help="With --dry-run, list every new record.")) -> None:
         """Move, archive and split as mapped, in one commit; then report coverage."""
         proj = _proj()
         if dry_run:
             p = apply_mod.plan(proj)
-            typer.echo(p.summary(), nl=False)
+            typer.echo(p.summary(full=full), nl=False)
             if p.blocked:
                 raise typer.Exit(1)
             return

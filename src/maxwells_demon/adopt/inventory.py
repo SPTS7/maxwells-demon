@@ -87,3 +87,18 @@ def drift(project, state: AdoptState) -> list[str]:
     changed = set(_out(root, "diff", "--name-only", "-z", "--no-renames", state.base, "HEAD"))
     changed |= set(gitutil.porcelain_paths(root, "--no-renames"))
     return sorted(p for p in changed if p != ".demon" and not p.startswith(".demon/"))
+
+
+def reader(root: Path, base: str):
+    """`path -> text` of a file at the start commit; None when absent or not UTF-8."""
+    from maxwells_demon.adopt import split
+
+    def read(path: str) -> str | None:
+        data = gitutil.show_bytes(root, base, path)
+        if data is None:
+            return None
+        try:
+            return split.decode(data, path)
+        except split.SplitError:
+            return None
+    return read

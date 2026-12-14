@@ -14,10 +14,10 @@ from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 
 from maxwells_demon import gitutil
-from maxwells_demon.adopt import (MAPPING_FILE, STATE_FILE, AdoptError, _root, load_adopt_state,
+from maxwells_demon.adopt import (MAPPING_FILE, PLAN_BATCH, STATE_FILE, AdoptError, _root, load_adopt_state,
                                   load_mapping, save_adopt_state)
-from maxwells_demon.adopt.inventory import inventory
-from maxwells_demon.adopt.mapping import batch_hash, batch_ids, problems, resolve, show_batch
+from maxwells_demon.adopt.inventory import inventory, reader
+from maxwells_demon.adopt.mapping import batch_hash, batch_ids, pending_lines, problems, resolve, show_batch
 from maxwells_demon.model.adopt import Mapping
 
 Status = Literal["approved", "stale", "unapproved"]
@@ -69,8 +69,12 @@ def approve(project, batch_id: str, *, stdin=sys.stdin, input_fn=input) -> str:
     if own:
         body = "\n".join(f"  {p}" for p in own)
         raise AdoptError(f"{batch_id} has {len(own)} problem(s); fix them first:\n{body}")
-    print(show_batch(mapping, res, items, batch_id), end="")
-    if input_fn(f"Approve {batch_id}? Type yes: ").strip() != "yes":
+    print(show_batch(mapping, res, items, batch_id, reader(root, state.base)), end="")
+    prompt = f"Approve {batch_id}? Type yes: "
+    if batch_id == PLAN_BATCH and mapping.pending:
+        print("\n".join(pending_lines(mapping)))
+        prompt = f"Approve {batch_id} with these assumed answers? Type yes: "
+    if input_fn(prompt).strip() != "yes":
         raise AdoptError("not approved")
     state.approved[batch_id] = batch_hash(mapping, batch_id)
     save_adopt_state(project, state)

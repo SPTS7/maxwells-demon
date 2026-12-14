@@ -22,6 +22,7 @@ version: 1
 name: {name}
 status_map: {{}}          # old status label -> exact|measured|open|refuted (unlisted -> open)
 questions: []            # - {{id: Q-01, question: "...", status: open}}
+pending: []              # - {{question: "Is S-002 exploratory?", assumed: "confirmatory"}}  (every assumption you made)
 studies: []              # - {{id: S-001, slug: decay, question: Q-01, status: on-hold, mode: confirmatory, why: "one line"}}
                          #   status: on-hold|dropped|preregistered; mode: confirmatory|exploratory
 batches: []
@@ -38,9 +39,11 @@ batches: []
 #         - {{kind: claim, heading: '^### (?P<alias>\\d+\\.\\d+) \\[(?P<label>\\w+)\\] (?P<statement>.+)$', alias_prefix: "ledger "}}
 #         - {{kind: log, heading: '^## (?P<date>\\d{{4}}-\\d{{2}}-\\d{{2}})'}}
 #         - {{kind: decision, heading: '^## Decision (?P<date>\\S+): (?P<title>.+)$'}}
+#         - {{kind: decision, unit: table-row, heading: '^## Decisions register', columns: {{title: Decision, date: Date}}}}
+#         - {{kind: decision, unit: list-item, heading: '^## Decisions$', item: '(?P<date>\\d{{4}}-\\d{{2}}-\\d{{2}}): (?P<title>.+)'}}
 #       parts:                 # single items, by line range (demon adopt outline <file>)
 #         - {{kind: prereg, study: S-001, lines: [120, 164]}}
-#         - {{kind: amendment, study: S-001, lines: [165, 180], results_seen: true}}
+#         - {{kind: amendment, study: S-001, lines: [165, 180], results_seen: true}}   # true|false|ask (ask: the user must answer before approval)
 #         - {{kind: note, to: "studies/S-001-decay/study.md", lines: [1, 20]}}
 """
 

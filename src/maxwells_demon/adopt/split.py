@@ -6,7 +6,7 @@ import unicodedata
 from dataclasses import dataclass, field
 
 from maxwells_demon.adopt import AdoptError
-from maxwells_demon.model.adopt import Entry
+from maxwells_demon.model.adopt import Entry, SectionRule
 
 _HEADING = re.compile(r"^(#{1,6}) ")
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
@@ -68,14 +68,15 @@ def outline(text: str) -> list[Heading]:
 
 
 def render_outline(text: str, level: int | None = None, grep: str | None = None,
-                   limit: int = 200) -> str:
+                   limit: int = 200, full: bool = False) -> str:
     try:
         rx = re.compile(grep) if grep else None
     except re.error as e:
         raise SplitError(f"--grep is not a valid regex: {e}") from None
     keep = [h for h in outline(text)
             if (level is None or h.level <= level) and (rx is None or rx.search(h.text))]
-    out = [f"{h.line}-{h.end}  {h.level}  {h.text[:80]}" for h in keep[:limit]]
+    out = [f"{h.line}-{h.end}  {h.level}  {h.text if full else h.text[:80]}"
+           for h in keep[:limit]]
     if len(keep) > limit:
         out.append(f"… {len(keep) - limit} more; narrow with --grep or --level")
     return "\n".join(out)
@@ -93,6 +94,7 @@ class Piece:
     lines: tuple[int, int]
     text: str
     fields: dict = field(default_factory=dict)
+    head: str = ""  # the heading, table row or bullet this piece was matched on
 
 
 def _check_date(value: str, where: str) -> datetime.date:
@@ -104,6 +106,116 @@ def _check_date(value: str, where: str) -> datetime.date:
 
 def _text(lines: list[str], a: int, b: int) -> str:
     return "\n".join(lines[a - 1:b]) + "\n"
+
+
+_BULLET = re.compile(r"^([-*+]|\d+[.)]) +(.*)$")
+
+
+def _cells(row: str) -> list[str]:
+    row = row.strip()
+    row = row[1:] if row.startswith("|") else row
+    row = row[:-1] if row.endswith("|") else row
+    return [c.strip() for c in re.split(r"(?<!\\)\|", row)]
+
+
+def _is_rule_row(row: str) -> bool:
+    return bool(re.fullmatch(r"\|?[\s:|-]+\|?", row.strip())) and "-" in row
+
+
+def _rows(lines: list[str], a: int, b: int, rule: SectionRule, where: str):
+    """(line, text, groups) of each data row of each table in lines a..b."""
+    want = {k: v.casefold() for k, v in rule.columns.items()}
+    i = a
+    while i <= b:
+        if lines[i - 1].lstrip().startswith("|") and i < b and _is_rule_row(lines[i]):
+            head = [c.casefold() for c in _cells(lines[i - 1])]
+            missing = [v for v in want.values() if v not in head]
+            if missing:
+                raise SplitError(f"{where} line {i}: table has no column "
+                                 f"{', '.join(repr(m) for m in missing)}; its columns: "
+                                 f"{', '.join(_cells(lines[i - 1]))}")
+            idx = {k: head.index(v) for k, v in want.items()}
+            j = i + 2
+            while j <= b and lines[j - 1].lstrip().startswith("|"):
+                cells = _cells(lines[j - 1])
+                g = {k: cells[n] for k, n in idx.items() if n < len(cells) and cells[n]}
+                yield j, lines[j - 1].strip(), g
+                j += 1
+            i = j
+        else:
+            i += 1
+
+
+def _items(lines: list[str], a: int, b: int, rule: SectionRule, where: str):
+    """(first line, last line, text, groups) of each top-level bullet in lines a..b."""
+    rx = re.compile(rule.item)
+    starts = [i for i in range(a, b + 1) if _BULLET.match(lines[i - 1])]
+    for k, i in enumerate(starts):
+        stop = starts[k + 1] - 1 if k + 1 < len(starts) else b
+        j = i
+        for n in range(i + 1, stop + 1):  # continuation: indented lines, or blanks before them
+            if lines[n - 1].startswith((" ", "\t")):
+                j = n
+            elif lines[n - 1].strip():
+                break
+        body = _BULLET.match(lines[i - 1]).group(2)
+        m = rx.search(body)
+        if m:
+            yield i, j, body, {k2: v for k2, v in m.groupdict().items() if v is not None}
+
+
+def rule_pieces(text: str, rule: SectionRule, where: str) -> list[Piece]:
+    """The records one section rule makes, in file order."""
+    lines = _lines(text)
+    rx = re.compile(rule.heading)
+    within = re.compile(rule.within) if rule.within else None
+    hits: list[tuple[int, int, str, dict, str]] = []  # first, last, text head, groups, at
+    stack: list[Heading] = []
+    sections = 0
+    for h in outline(text):
+        while stack and stack[-1].level >= h.level:
+            stack.pop()
+        ancestors = list(stack)
+        stack.append(h)
+        m = rx.search(h.text)
+        if not m or (within and not any(within.search(a.text) for a in ancestors)):
+            continue
+        sections += 1
+        if rule.unit == "heading":
+            g = {k: v for k, v in m.groupdict().items() if v is not None}
+            hits.append((h.line, h.end, h.text, g, f"{where} line {h.line}"))
+        elif rule.unit == "table-row":
+            for n, row, g in _rows(lines, h.line + 1, h.end, rule, where):
+                hits.append((n, n, row, g, f"{where} line {n}"))
+        else:
+            for a, z, body, g in _items(lines, h.line + 1, h.end, rule, where):
+                hits.append((a, z, body, g, f"{where} line {a}"))
+    if sections == 0:
+        raise SplitError(f"{where}: section rule {rule.heading!r} matches no heading")
+    if not hits:
+        unit = {"heading": "heading", "table-row": "table row",
+                "list-item": "list item"}[rule.unit]
+        raise SplitError(f"{where}: section rule {rule.heading!r} matches no {unit}")
+    found: list[Piece] = []
+    for a, z, head, g, at in hits:
+        for name in _REQUIRED[rule.kind]:
+            if name not in g:
+                raise SplitError(f"{at}: {head!r} matches rule {rule.heading!r} "
+                                 f"but captures no {name}")
+        if rule.kind == "claim":
+            g["alias"] = rule.alias_prefix + g["alias"]
+        elif rule.kind == "decision":
+            g["slug"] = slugify(g["title"])
+            if "date" in g:
+                g["date"] = _check_date(g["date"], at)
+        else:
+            d = g["date"]
+            if not _LOG_DATE.match(d):
+                raise SplitError(f"{at}: date {d!r} is not YYYY-MM-DD or YYYY-MM")
+            _check_date(d, at)
+            g["month"] = d[:7]
+        found.append(Piece(rule.kind, (a, z), _text(lines, a, z), g, head))
+    return found
 
 
 def pieces(text: str, entry: Entry) -> list[Piece]:
@@ -118,42 +230,8 @@ def pieces(text: str, entry: Entry) -> list[Piece]:
         fields = part.model_dump(exclude={"kind", "lines"}, include=part.model_fields_set)
         found.append(Piece(part.kind, (a, b), _text(lines, a, b), fields))
 
-    heads = outline(text)
     for rule in entry.sections:
-        rx = re.compile(rule.heading)
-        within = re.compile(rule.within) if rule.within else None
-        count = 0
-        stack: list[Heading] = []
-        for h in heads:
-            while stack and stack[-1].level >= h.level:
-                stack.pop()
-            ancestors = list(stack)
-            stack.append(h)
-            m = rx.search(h.text)
-            if not m or (within and not any(within.search(a.text) for a in ancestors)):
-                continue
-            count += 1
-            g = {k: v for k, v in m.groupdict().items() if v is not None}
-            at = f"{where} line {h.line}"
-            for name in _REQUIRED[rule.kind]:
-                if name not in g:
-                    raise SplitError(f"{at}: heading {h.text!r} matches rule {rule.heading!r} "
-                                     f"but captures no {name}")
-            if rule.kind == "claim":
-                g["alias"] = rule.alias_prefix + g["alias"]
-            elif rule.kind == "decision":
-                g["slug"] = slugify(g["title"])
-                if "date" in g:
-                    g["date"] = _check_date(g["date"], at)
-            else:
-                d = g["date"]
-                if not _LOG_DATE.match(d):
-                    raise SplitError(f"{at}: date {d!r} is not YYYY-MM-DD or YYYY-MM")
-                _check_date(d, at)
-                g["month"] = d[:7]
-            found.append(Piece(rule.kind, (h.line, h.end), _text(lines, h.line, h.end), g))
-        if count == 0:
-            raise SplitError(f"{where}: section rule {rule.heading!r} matches no heading")
+        found += rule_pieces(text, rule, where)
 
     found.sort(key=lambda p: p.lines)
     for prev, nxt in zip(found, found[1:]):
