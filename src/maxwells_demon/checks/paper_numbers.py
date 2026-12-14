@@ -16,9 +16,10 @@ import re
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 
-from maxwells_demon import papers
+from maxwells_demon import aliases, papers
 from maxwells_demon.checks import Finding, register
-from maxwells_demon.checks.numbers import NUMBER_TAG, number_tag
+from maxwells_demon.checks.numbers import NUMBER_TAG, judge, number_tag
+from maxwells_demon.checks.records import load_records
 from maxwells_demon.literature.citations import mask_code
 from maxwells_demon.papers import ManuscriptFile
 
@@ -77,9 +78,11 @@ def _blank(m: re.Match) -> str:
     return re.sub(r"[^\n]", " ", m.group(0))
 
 
-def strip_tags(text: str) -> str:
-    """Remove every claim tag and the blanks before it; no other character changes."""
-    return TAG_STRIP.sub("", text)
+def strip_tags(text: str, legacy: str | None = None) -> str:
+    """Remove every claim tag (and legacy tag) and the blanks before it; no other
+    character changes."""
+    text = TAG_STRIP.sub("", text)
+    return re.sub(rf"[ \t]*(?:{legacy})", "", text) if legacy else text
 
 
 def quotes(f: ManuscriptFile) -> list[Quote]:
@@ -186,4 +189,56 @@ def untagged_number(project) -> list[Finding]:
                 "warning", "untagged-number", f.rel,
                 f"{len(hits)} untagged numbers: {shown} — tag them [C-nnnn] or list "
                 "parameters under untagged_ok in paper.yaml"))
+    return out
+
+
+_FOREIGN_LIMIT = 20
+# `[...]` that is not a link, image, task box or reference definition, and holds a digit
+_BRACKET = re.compile(r"\[(?!@|C-\d{4,}\])[^\[\]\n]{0,40}\d[^\[\]\n]{0,40}\](?![(\[:])")
+
+
+def legacy_tags(rec, text: str) -> list[tuple[int, str, str | None]]:
+    """`(line, old id, number quoted with it or None)` per legacy tag in `text`."""
+    pattern = legacy_pattern(rec)
+    if not pattern:
+        return []
+    text = mask(text)
+    quoted_at = {m.start("tag"): m.group(1)
+                 for m in number_tag(f"(?P<tag>{pattern})").finditer(text)}
+    return [(_line(text, t.start()), t.group(1), quoted_at.get(t.start()))
+            for t in re.finditer(pattern, text)]
+
+
+@register("legacy-tags")
+def legacy_tag_rule(project) -> list[Finding]:
+    out = []
+    claims = {r.expected_id: r for r in load_records(project) if r.kind == "claim"}
+    for rec in papers.load_papers(project):
+        if rec.error or rec.model.status == "dropped":
+            continue
+        total = foreign = 0
+        for f in papers.manuscript_files(rec):
+            if not legacy_pattern(rec):
+                foreign += len(_BRACKET.findall(mask_code(f.text)))
+                continue
+            for ln, old, quoted in legacy_tags(rec, f.text):
+                total += 1
+                cid = aliases.resolve(project, old)
+                if cid is None or cid not in claims:
+                    out.append(Finding("error", "legacy-tags", f.rel,
+                                       f"line {ln}: unknown legacy tag {old}"))
+                    continue
+                if quoted is None:
+                    continue  # a tag with no number before it has nothing to check
+                bad = judge(claims, cid, quoted, shown=old)
+                if bad:
+                    out.append(Finding(bad[0], bad[1], f.rel, f"line {ln}: {bad[2]}"))
+        if total:
+            out.append(Finding("warning", "legacy-tags", rec.rel,
+                               f"{total} legacy tags; retag them as [C-NNNN]"))
+        if foreign > _FOREIGN_LIMIT:
+            out.append(Finding(
+                "warning", "legacy-tags", rec.rel,
+                f"{foreign} bracketed tags not of the form [C-NNNN]; set legacy_tags in "
+                "paper.yaml if they are claim ids"))
     return out

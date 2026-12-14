@@ -35,7 +35,7 @@ from maxwells_demon import __version__, gitutil
 from maxwells_demon.cache import file_sha256, object_path
 from maxwells_demon.checks import run_checks
 from maxwells_demon.checks.numbers import NUMBER_TAG, TAG
-from maxwells_demon.checks.paper_numbers import quotes, strip_tags
+from maxwells_demon.checks.paper_numbers import legacy_pattern, quotes, strip_tags
 from maxwells_demon.checks.paper_review import qualifying_review, review_problem
 from maxwells_demon.checks.records import load_records, load_runs, study_dirs
 from maxwells_demon.figures import FigureError, resolve_runs
@@ -458,7 +458,7 @@ def build_export(project: Project, slug: str, out: Path, include: list[str] = ()
             except UnicodeDecodeError as e:
                 raise ExportError(f"{p} is not UTF-8; re-save it as UTF-8") from e
             md_files.append(ManuscriptFile(src, dest, text))
-            plan.texts[dest] = strip_tags(text)
+            plan.texts[dest] = strip_tags(text, legacy_pattern(rec))
         else:
             copy(dest, p)
 

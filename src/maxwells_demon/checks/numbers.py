@@ -80,6 +80,30 @@ def quoted_matches(quoted: str, values: list[float]) -> bool:
     return False
 
 
+def judge(claims: dict, cid: str, quoted: str | None, shown: str | None = None):
+    """What is wrong with `quoted` (a number or None) tagged with claim `cid`:
+    `(level, rule, message)`, or None when fine. `shown` is how the tag is written."""
+    shown = shown or cid
+    label = f"{quoted} [{shown}]" if quoted is not None else f"[{shown}]"
+    r = claims.get(cid)
+    if r is None:
+        return "error", "numbers", f"{label}: claim {cid} does not exist"
+    if r.error:
+        return None  # schema reports the unreadable claim
+    if r.model.status == "refuted":
+        return "error", "numbers", f"{label}: claim {cid} is refuted"
+    if r.model.superseded_by:
+        return ("error", "numbers",
+                f"{label}: claim {cid} is superseded by {r.model.superseded_by}")
+    if quoted is None:
+        return ("warning", "unchecked-tag",
+                f"[{shown}] tag not checked: no number found directly before it")
+    if not quoted_matches(quoted, _flatten(r.model.values)):
+        return ("error", "numbers", f"{label} does not match any value of {cid} "
+                f"({', '.join(repr(v) for v in _flatten(r.model.values)) or 'none'})")
+    return None
+
+
 @register("numbers")
 def numbers(project) -> list[Finding]:
     out = []
@@ -93,26 +117,9 @@ def numbers(project) -> list[Finding]:
         # tag position -> the number quoted with it
         quoted_at = {m.start(2) - 1: m.group(1) for m in NUMBER_TAG.finditer(text)}
         for t in TAG.finditer(text):
-            cid, quoted = t.group(1), quoted_at.get(t.start())
+            cid = t.group(1)
             line = text.count("\n", 0, t.start()) + 1
-            label = f"{quoted} [{cid}]" if quoted is not None else f"[{cid}]"
-
-            def finding(msg, level="error", rule="numbers"):
-                out.append(Finding(level, rule, path, f"line {line}: {msg}"))
-
-            r = claims.get(cid)
-            if r is None:
-                finding(f"{label}: claim {cid} does not exist")
-            elif r.error:
-                continue  # schema reports the unreadable claim
-            elif r.model.status == "refuted":
-                finding(f"{label}: claim {cid} is refuted")
-            elif r.model.superseded_by:
-                finding(f"{label}: claim {cid} is superseded by {r.model.superseded_by}")
-            elif quoted is None:
-                finding(f"[{cid}] tag not checked: no number found directly before it",
-                        level="warning", rule="unchecked-tag")
-            elif not quoted_matches(quoted, _flatten(r.model.values)):
-                finding(f"{label} does not match any value of {cid} "
-                        f"({', '.join(repr(v) for v in _flatten(r.model.values)) or 'none'})")
+            bad = judge(claims, cid, quoted_at.get(t.start()))
+            if bad:
+                out.append(Finding(bad[0], bad[1], path, f"line {line}: {bad[2]}"))
     return out
