@@ -30,5 +30,5 @@ class DemonConfig(BaseModel):
         "studies/*/runs/**", "studies/*/reviews/**", "log/**",
         "archive/**", "literature/**", "**/*.md", "studies/*/study.yaml", "papers/**"])
     large_file_bytes: int = 1_000_000
-    harnesses: list[Literal["claude-code", "generic", "gemini-cli", "antigravity"]] = Field(
-        default_factory=lambda: ["claude-code"])
+    harnesses: list[Literal["claude-code", "generic", "gemini-cli", "antigravity",
+                            "opencode", "pi"]] = Field(default_factory=lambda: ["claude-code"])

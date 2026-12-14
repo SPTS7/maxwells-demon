@@ -14,5 +14,5 @@ def render(project, agents, skills, mcp) -> Rendered:
     for s in mcp.servers:
         where = " ".join(s.command) if s.command else s.url
         env = ", ".join(s.env) or "none"
-        r.notes.append(f"{s.name}: {where}; env {env}; capabilities {', '.join(s.capabilities)}")
+        r.notes.append(f"{s.name}: configure by hand: {where}; env {env}; capabilities {', '.join(s.capabilities)}")
     return r

@@ -11,7 +11,7 @@
   <a href="https://github.com/SPTS7/maxwells-demon/tags"><img src="https://img.shields.io/github/v/tag/SPTS7/maxwells-demon?sort=semver&label=release" alt="latest release"></a>
   <img src="https://img.shields.io/badge/python-3.12%2B-blue" alt="Python 3.12+">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/SPTS7/maxwells-demon" alt="MIT licence"></a>
-  <img src="https://img.shields.io/badge/agents-Claude%20Code%20%7C%20Gemini%20CLI%20%7C%20Antigravity%20%7C%20AGENTS.md-informational" alt="supported agents">
+  <img src="https://img.shields.io/badge/agents-Claude%20Code%20%7C%20Gemini%20CLI%20%7C%20Antigravity%20%7C%20OpenCode%20%7C%20pi%20%7C%20AGENTS.md-informational" alt="supported agents">
 </p>
 
 # maxwells-demon
@@ -35,7 +35,7 @@ pass when they are broken:
 - **Markdown in, LaTeX out.** You write in Markdown; `demon export` builds a standalone companion
   folder with a LaTeX draft.
 
-It works with the agent you already use (Claude Code, Gemini CLI, Antigravity, or any tool that
+It works with the agent you already use (Claude Code, Gemini CLI, Antigravity, OpenCode, pi, or any tool that
 reads `AGENTS.md`), and it can import an existing research repository.
 
 > **Status:** pre-1.0 (current release in the badge above). The project layout may still change;
@@ -192,6 +192,21 @@ Antigravity reads `AGENTS.md` unprompted. `demon sync` writes skills in `.agents
 printed as notes instead). No hooks. Run `agy` in the project and ask it to run the `setup-project`
 skill.
 
+### OpenCode (`opencode`)
+
+OpenCode reads `AGENTS.md` unprompted. `demon sync` writes skills in `.opencode/skills/`, roles as
+`role-<name>` skills, and MCP servers under `mcp.servers` in `opencode.json`. If your
+`opencode.json` uses the flat V1 `mcp` shape, or you only have an `opencode.jsonc`, demon does not
+edit it and prints the servers as notes. No hooks. Run `opencode` in the project and ask it to run
+the `setup-project` skill.
+
+### pi (`pi`)
+
+pi reads `AGENTS.md` without any setup. `demon sync` writes skills in `.pi/skills/`, roles as
+`role-<name>` skills (pi has no subagents), and MCP servers in `.pi/mcp.json`. pi loads `.pi/skills`
+and `.pi/mcp.json` only after you trust the project, so answer the prompt when you run `pi` (or run
+`/trust`). No hooks. Then ask it to run the `setup-project` skill.
+
 ### Any tool that reads `AGENTS.md` (`generic`)
 
 `demon sync` writes the `AGENTS.md` block, skills in `.agents/skills/` and roles as `role-<name>`
@@ -343,8 +358,10 @@ one's (files you edited are left in place).
 | `generic` | `AGENTS.md` block | `.agents/skills/` | `role-<name>` skills | notes printed by `demon sync` | none |
 | `gemini-cli` | `AGENTS.md`, made readable by `context.fileName` in `.gemini/settings.json` | `.gemini/skills/` | `role-<name>` skills | `mcpServers` in `.gemini/settings.json` | none |
 | `antigravity` | `AGENTS.md` (read unprompted) | `.agents/skills/` | `role-<name>` skills | `.agents/mcp_config.json`; servers that need env vars are printed as notes | none |
+| `opencode` | `AGENTS.md` (read unprompted) | `.opencode/skills/` | `role-<name>` skills | `mcp.servers` in `opencode.json` (V1 or `.jsonc` configs: notes) | none |
+| `pi` | `AGENTS.md` (read without trust) | `.pi/skills/` | `role-<name>` skills | `mcpServers` in `.pi/mcp.json` | none |
 
-Gemini CLI and Antigravity support was written from their official documentation, not tried in
+Gemini CLI, Antigravity, OpenCode and pi support was written from their official documentation, not tried in
 the tools; the sources, and what is unverified, are in [docs/harnesses.md](docs/harnesses.md).
 Only Claude Code gets hooks; for the other harnesses what binds is the CLI, the git hook and CI,
 as it does for Claude Code too.
@@ -371,10 +388,10 @@ whether a review was careful, and whether a claim's wording says no more than th
   `demon approve` guards against accidents, not against a determined agent.
 - The local pre-commit hook can be bypassed with `--no-verify`; CI is the backstop.
 - When importing an existing repository, LaTeX files move as opaque files; only Markdown is parsed.
-- Gemini CLI and Antigravity support was written from their official documentation and has not yet
-  been tried in the tools themselves. Unverified: demon's hook commands for both (not rendered),
-  subagent tool names (roles are skills instead), and `${VAR}` expansion in Antigravity MCP env
-  values. See [docs/harnesses.md](docs/harnesses.md).
+- Gemini CLI, Antigravity, OpenCode and pi support was written from their official documentation
+  and has not yet been tried in the tools themselves. Unverified: demon's hook commands (not
+  rendered), subagent tool names and formats (roles are skills instead), `${VAR}` expansion in
+  Antigravity MCP env values, and whether an installed OpenCode takes the V1 or V2 config shape. See [docs/harnesses.md](docs/harnesses.md).
 
 ## Notes
 

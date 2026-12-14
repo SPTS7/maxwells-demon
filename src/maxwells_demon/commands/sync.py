@@ -29,7 +29,7 @@ def register(app: typer.Typer) -> None:
             for path, reason in plan.skipped:
                 typer.echo(f"skipped {path}: {reason}")
             for note in plan.notes:
-                typer.echo(f"note: configure by hand: {note}")
+                typer.echo(f"note: {note}")
             if dry_run:
                 typer.echo("dry run: nothing written")
                 return

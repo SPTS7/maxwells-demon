@@ -3,7 +3,8 @@ import json
 import pytest
 from hypothesis import assume, given, strategies as st
 
-from maxwells_demon.adapters import ADAPTERS, antigravity, claude, gemini, load_adapters
+from maxwells_demon.adapters import (
+    ADAPTERS, antigravity, claude, gemini, load_adapters, opencode, pi)
 from maxwells_demon.model.agent import RETURN_CONTRACT, AgentDef
 from maxwells_demon.model.mcp import McpConfig, McpServer
 from maxwells_demon.model.skill import SkillDef
@@ -188,7 +189,7 @@ def test_generic_emits_roles_as_skills_and_notes():
     assert "name: role-reviewer\n" in role
     assert "Use when acting as the reviewer role: Reviews: a study." in role
     assert role.rstrip("\n").endswith("Commit with the trailer `Demon-Role: reviewer`.")
-    assert r.notes == ["arxiv: npx -y arx; env KEY; capabilities literature-search"]
+    assert r.notes == ["arxiv: configure by hand: npx -y arx; env KEY; capabilities literature-search"]
 
 
 def test_mcp_json_untouched_when_nothing_demon_and_no_servers_key():
@@ -285,3 +286,132 @@ def test_antigravity_mcp_file_and_env_servers_in_notes():
     out = json.loads(antigravity.merge_mcp(None, mcp, []))
     assert out["mcpServers"] == {"local": {"command": "tool", "args": ["--x"]},
                                  "web": {"serverUrl": "https://x.example/mcp"}}
+
+
+OC_SCHEMA = "https://opencode.ai/config.json"
+
+
+def _web():
+    return McpServer(name="web", url="https://x.example/mcp", capabilities={"b": []})
+
+
+@pytest.mark.parametrize("name,skills_dir", [("opencode", ".opencode/skills"), ("pi", ".pi/skills")])
+def test_opencode_pi_skills_and_roles(name, skills_dir):
+    r = _render(name, _shipped_agents(), {"s": _skill()})
+    assert r.skills_dir == skills_dir
+    assert r.files[f"{skills_dir}/s/scripts/run.py"] == "print(1)\n"
+    for role in ("reviewer", "researcher"):
+        text = r.files[f"{skills_dir}/role-{role}/SKILL.md"]
+        assert f"name: role-{role}\n" in text and "Body text." in text
+    assert not any(p.startswith((".claude/", ".opencode/agents", ".pi/agents")) for p in r.files)
+    assert not any(p.endswith(("opencode.json", "mcp.json")) for p in r.files)
+
+
+def test_opencode_merge_v2_shape_and_env_syntax():
+    mcp = McpConfig(servers=[_mcp().servers[0], _web()])
+    text, notes = opencode.merge_config(None, False, mcp, [])
+    out = json.loads(text)
+    assert notes == [] and out["$schema"] == OC_SCHEMA
+    assert out["mcp"]["servers"] == {
+        "arxiv": {"type": "local", "command": ["npx", "-y", "arx"],
+                  "environment": {"KEY": "{env:KEY}"}},
+        "web": {"type": "remote", "url": "https://x.example/mcp"}}
+    assert "hooks" not in out
+
+
+def test_opencode_merge_keeps_user_content_and_schema():
+    user = json.dumps({"$schema": "mine", "theme": "x",
+                       "mcp": {"servers": {"mine": {"type": "local", "command": ["m"]}}}})
+    out = json.loads(opencode.merge_config(user, False, _mcp(), [])[0])
+    assert out["$schema"] == "mine" and out["theme"] == "x"
+    assert set(out["mcp"]["servers"]) == {"mine", "arxiv"}
+    again = opencode.merge_config(json.dumps(out), False, _mcp(), ["arxiv"])[0]
+    assert json.loads(again) == out
+
+
+def test_opencode_name_clash_is_an_error():
+    user = json.dumps({"mcp": {"servers": {"arxiv": {"type": "remote", "url": "u"}}}})
+    with pytest.raises(ValueError, match="not demon's"):
+        opencode.merge_config(user, False, _mcp(), [])
+
+
+def test_opencode_drop_removes_only_demons_servers():
+    user = json.dumps({"theme": "x", "mcp": {"servers": {"mine": {"type": "remote", "url": "u"}}}})
+    merged = opencode.merge_config(user, False, _mcp(), [])[0]
+    out = json.loads(opencode.merge_config(merged, False, McpConfig(), ["arxiv"])[0])
+    assert out["mcp"]["servers"] == {"mine": {"type": "remote", "url": "u"}}
+    only = opencode.merge_config(None, False, _mcp(), [])[0]
+    gone = json.loads(opencode.merge_config(only, False, McpConfig(), ["arxiv"])[0])
+    assert gone == {"$schema": OC_SCHEMA}
+
+
+def test_opencode_nothing_to_do_leaves_file_alone():
+    assert opencode.merge_config(None, False, McpConfig(), []) == (None, [])
+    assert opencode.merge_config(None, False, McpConfig(), ["arxiv"]) == (None, [])
+    user = json.dumps({"theme": "x"})
+    assert opencode.merge_config(user, False, McpConfig(), []) == (None, [])
+
+
+def test_opencode_v1_flat_mcp_is_not_rewritten():
+    v1 = json.dumps({"mcp": {"old": {"type": "local", "command": ["o"]}}})
+    text, notes = opencode.merge_config(v1, False, _mcp(), [])
+    assert text is None
+    assert len(notes) == 1 and "arxiv" in notes[0] and "V1" in notes[0] and "opencode.json" in notes[0]
+    assert opencode.merge_config(v1, False, McpConfig(), ["arxiv"]) == (None, [])
+
+
+def test_opencode_jsonc_only_is_not_edited():
+    text, notes = opencode.merge_config(None, True, _mcp(), [])
+    assert text is None and len(notes) == 1 and "opencode.jsonc" in notes[0] and "arxiv" in notes[0]
+    assert opencode.merge_config(None, True, McpConfig(), []) == (None, [])
+
+
+def test_opencode_bad_shapes_are_errors():
+    with pytest.raises(ValueError, match="'mcp' is not an object"):
+        opencode.merge_config(json.dumps({"mcp": []}), False, _mcp(), [])
+    with pytest.raises(ValueError, match="not valid JSON"):
+        opencode.merge_config("{", False, _mcp(), [])
+
+
+def test_pi_mcp_entries_and_merge():
+    mcp = McpConfig(servers=[_mcp().servers[0], _web()])
+    out = json.loads(pi.merge_mcp(None, mcp, []))
+    assert out["mcpServers"] == {"arxiv": {"command": "npx", "args": ["-y", "arx"],
+                                           "env": {"KEY": "${KEY}"}},
+                                 "web": {"url": "https://x.example/mcp"}}
+    user = json.dumps({"mcpServers": {"mine": {"command": "m"}}, "other": 1})
+    merged = pi.merge_mcp(user, _mcp(), [])
+    assert json.loads(merged)["other"] == 1 and "mine" in json.loads(merged)["mcpServers"]
+    stripped = json.loads(pi.strip_mcp(merged, ["arxiv"]))
+    assert stripped == {"mcpServers": {"mine": {"command": "m"}}, "other": 1}
+    assert json.loads(pi.strip_mcp(pi.merge_mcp(None, _mcp(), []), ["arxiv"])) == {}
+    with pytest.raises(ValueError, match="not demon's"):
+        pi.merge_mcp(json.dumps({"mcpServers": {"arxiv": {}}}), _mcp(), [])
+
+
+def test_pi_trust_note():
+    r = _render("pi", {})
+    assert ("pi: trust this project (answer the prompt or run /trust) so it loads "
+            ".pi/skills and .pi/mcp.json") in r.notes
+    assert not [n for n in _render("opencode", {}).notes if "trust" in n]
+
+
+_PI_NAME = r"^[a-z0-9]+(-[a-z0-9]+)*$"
+
+
+def test_pi_skill_names_and_descriptions_meet_limits():
+    import re
+    from maxwells_demon.resources import load_agents, load_skills
+    r = _render("pi", load_agents(), load_skills())
+    names = set()
+    for path, text in r.files.items():
+        if not path.endswith("/SKILL.md"):
+            continue
+        meta = text.split("---\n")[1]
+        name = re.search(r"^name: (.*)$", meta, re.M).group(1).strip().strip("'\"")
+        desc = text.split("description:", 1)[1].split("\n---\n", 1)[0]
+        assert path == f".pi/skills/{name}/SKILL.md"
+        assert re.match(_PI_NAME, name) and len(name) <= 64, name
+        assert 0 < len(desc.strip()) <= 1024, (name, len(desc))
+        names.add(name)
+    assert any(n.startswith("role-") for n in names) and len(names) > 20
