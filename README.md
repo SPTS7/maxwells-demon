@@ -45,7 +45,7 @@ reads `AGENTS.md`), and it can import an existing research repository.
 [Install](#install) · [Quick start](#quick-start) · [Agents](#using-it-with-your-agent) ·
 [Life cycle](#life-cycle) · [Commands](#commands) · [Importing a repository](#importing-an-existing-repository) ·
 [Papers](#papers) · [Literature](#literature) · [Harnesses](#harnesses) · [Limits](#limits) ·
-[Contributing](#contributing) · [Licence](#licence)
+[Licence](#licence)
 
 ## Proven on a real problem
 
@@ -382,30 +382,6 @@ whether a review was careful, and whether a claim's wording says no more than th
   Run outputs are kept by content hash in `.demon/store/objects/`; large ones are not committed.
 - Provenance lives in commit trailers (`Demon-Lock`, `Demon-Run`, `Demon-Approved`, and other `Demon-*` trailers): merge
   branches with merge commits (no squash or rebase merges) and use full-depth clones in CI.
-
-## Contributing
-
-Issues and pull requests are welcome. To work on the tool:
-
-```bash
-git clone https://github.com/SPTS7/maxwells-demon
-cd maxwells-demon
-uv sync
-uv run pytest -m "not slow"   # about 4 minutes
-uv run pytest                 # the full suite, about 10 minutes
-```
-
-- Write the failing test first; every behaviour change comes with a test.
-- Keep agent-facing text short: skills, roles and the `AGENTS.md` block have token budgets that
-  the tests enforce.
-- Merge with merge commits, not squash or rebase: provenance lives in commit trailers.
-- CI runs the full suite on every push ([tests workflow](.github/workflows/tests.yml)).
-- Problems found by using the tool on real research are the most useful reports: say what you were
-  doing, what `demon` did (the exact message) and what it should have done. The demo's
-  [FRICTION.md](https://github.com/SPTS7/maxwells-demon-demo/blob/main/FRICTION.md) shows the format.
-
-Releases are git tags (`v0.4.0`, …); install a specific one with
-`uv tool install git+https://github.com/SPTS7/maxwells-demon@<tag>`.
 
 ## Logo
 
