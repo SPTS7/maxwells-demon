@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 
 from maxwells_demon import aliases, papers
+from maxwells_demon import checks
 from maxwells_demon.checks import Finding, register
 from maxwells_demon.checks.numbers import NUMBER_TAG, judge, number_tag
 from maxwells_demon.checks.records import load_records
@@ -167,6 +168,24 @@ def spelled_numbers(text: str) -> list[tuple[int, str]]:
     return out
 
 
+_SECTION = re.compile(r"^#{1,2}[ \t]+(.*?)[ \t#]*$", re.M)
+
+
+def by_section(text: str, hits: list[tuple[int, str]]) -> str:
+    """`Results 412, Methods 120`: findings per nearest preceding `#`/`##` heading,
+    most first (ties in document order)."""
+    heads = [(_line(text, m.start()), m.group(1)) for m in _SECTION.finditer(mask(text))]
+    counts: dict[str, int] = {}
+    for ln, _ in hits:
+        name = "(before first heading)"
+        for h_ln, h in heads:
+            if h_ln > ln:
+                break
+            name = h
+        counts[name] = counts.get(name, 0) + 1
+    return ", ".join(f"{k} {v}" for k, v in sorted(counts.items(), key=lambda kv: -kv[1]))
+
+
 @register("untagged-number")
 def untagged_number(project) -> list[Finding]:
     out = []
@@ -182,13 +201,15 @@ def untagged_number(project) -> list[Finding]:
             hits = untagged(f.text, rec.model.untagged_ok, legacy_pattern(rec))
             if not hits:
                 continue
-            shown = ", ".join(f"line {ln} ({n})" for ln, n in hits[:_SHOWN])
-            if len(hits) > _SHOWN:
-                shown += f", … and {len(hits) - _SHOWN} more"
+            cap = len(hits) if checks.FULL else _SHOWN
+            shown = ", ".join(f"line {ln} ({n})" for ln, n in hits[:cap])
+            if len(hits) > cap:
+                shown += f", … and {len(hits) - cap} more"
             out.append(Finding(
                 "warning", "untagged-number", f.rel,
                 f"{len(hits)} untagged numbers: {shown} — tag them [C-nnnn] or list "
-                "parameters under untagged_ok in paper.yaml"))
+                "parameters under untagged_ok in paper.yaml\n"
+                f"  by section: {by_section(f.text, hits)}"))
     return out
 
 
