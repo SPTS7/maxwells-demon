@@ -15,8 +15,9 @@ def register(app: typer.Typer) -> None:
                                          help="Exploratory run: dirty tree allowed, never confirms."),
         no_cache: bool = typer.Option(False, "--no-cache", help="Ignore the run cache."),
         verify: str = typer.Option(None, "--verify", metavar="RUN_ID",
-                                   help="Re-run a recorded run's command in a temp dir and "
-                                        "compare output hashes; records nothing."),
+                                   help="Re-run a recorded run's command at the commit it used "
+                                        "(in a temporary worktree) and compare output "
+                                        "hashes; records nothing, leaves your tree alone."),
     ) -> None:
         """Run a command for a study, recording provenance and using the cache."""
         proj = Project.find(Path.cwd())
@@ -31,6 +32,8 @@ def register(app: typer.Typer) -> None:
             except runs.RunError as e:
                 typer.echo(f"error: {e}", err=True)
                 raise typer.Exit(1)
+            for note in res.notes:
+                typer.echo(f"note: {note}")
             for st, path in res.lines:
                 typer.echo(f"{st} {path}")
             n_ok = sum(1 for st, _ in res.lines if st == "ok")

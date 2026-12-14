@@ -67,7 +67,7 @@ runs for you.
 | `demon new study\|claim\|decision\|review\|summary\|paper` | Create a record (`summary <key> --type <t> [--abstract-only]`, `paper <slug> [--study S-001]…`) |
 | `demon lock <study> [--amendment F]` | Lock a preregistration or amendment |
 | `demon run <study> [--exploratory] [--no-cache] -- <cmd>` | Run with provenance |
-| `demon run --verify <run_id>` | Re-run a recorded run in a temp dir and compare output hashes; records nothing |
+| `demon run --verify <run_id>` | Re-run a recorded run at its own commit (temporary git worktree; any checkout with the full history) and compare output hashes; records nothing, leaves your working tree alone |
 | `demon study analysed <study> --verdict <v>` | Record the verdict (`supported`, `refuted`, `inconclusive`) |
 | `demon study reviewed\|close <study>` | Move a study on after its review |
 | `demon approve <ID>` | Human sign-off (interactive only) |
