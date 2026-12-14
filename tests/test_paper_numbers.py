@@ -280,3 +280,29 @@ def test_f06_plus_or_minus_words_flagged(project):
 ])
 def test_f06_no_false_positives(text):
     assert _words(text) == []
+
+
+# --- section numbering and reference brackets (A-12) -------------------------------
+
+@pytest.mark.parametrize("text, expected", [
+    ("### 9.8 Results\n", []),
+    ("# 1. Intro\n", []),
+    ("## 3.2.1 Setup\n", []),
+    ("## A. Appendix\n", []),
+    ("## A.1 Extra\n", []),
+    ("## 3.2 Rates of 0.5 here\n", ["0.5"]),  # other numbers in a heading still count
+    ("## The 0.5 case\n", ["0.5"]),
+    ("text 9.8 here\n", ["9.8"]),  # not a heading
+])
+def test_heading_numbering_skipped(text, expected):
+    assert _nums(text) == expected
+
+
+def test_citation_bracket_contents_skipped():
+    assert _nums("as shown [@smith2020; @lee1.5] elsewhere 0.5\n") == ["0.5"]
+
+
+def test_legacy_bracket_contents_skipped_only_with_pattern():
+    text = "see [L 2.65] and 0.5\n"
+    assert _nums(text) == ["2.65", "0.5"]
+    assert [n for _, n in untagged(text, [], legacy=r"\[L ([\d.]+)\]")] == ["0.5"]

@@ -18,7 +18,7 @@ from decimal import Decimal, InvalidOperation
 
 from maxwells_demon import papers
 from maxwells_demon.checks import Finding, register
-from maxwells_demon.checks.numbers import NUMBER_TAG
+from maxwells_demon.checks.numbers import NUMBER_TAG, number_tag
 from maxwells_demon.literature.citations import mask_code
 from maxwells_demon.papers import ManuscriptFile
 
@@ -38,6 +38,10 @@ _AFTER_PM = re.compile(rf"{_PM}\s*$")
 _XREF = re.compile(r"(?:§|\b(?:Sec(?:tion)?|Figs?|Figures?|Tab(?:le)?|Eqs?|Equations?"
                    r"|Appendix|Chapter|Ch)\.?)\s*\(?$", re.I)
 _SHOWN = 8
+# a heading's own section number (`1.`, `3.2.1`, `A.`, `A.1`) is numbering, not a result
+_HEADING_NUMBER = re.compile(
+    r"^(#{1,6}[ \t]+)(\d+(?:\.\d+)*\.?|[A-Z](?:\.\d+)+\.?|[A-Z]\.)(?=[ \t])", re.M)
+_CITATION = re.compile(r"\[@[^\]\n]*\]")
 
 _UNITS = (r"zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|"
           r"fourteen|fifteen|sixteen|seventeen|eighteen|nineteen")
@@ -57,6 +61,12 @@ class Quote:
     line: int
     number: str
     claim: str
+
+
+def legacy_pattern(rec) -> str | None:
+    """The paper's `legacy_tags` pattern, or None."""
+    lt = getattr(rec.model, "legacy_tags", None)
+    return lt.pattern if lt else None
 
 
 def _line(text: str, pos: int) -> int:
@@ -100,10 +110,27 @@ def _ok_set(ok: list[float | str]) -> set[Decimal]:
     return {d for d in map(parse_ok, ok) if d is not None}
 
 
-def untagged(text: str, ok: list[float | str]) -> list[tuple[int, str]]:
-    """`(line, number)` for every number that needs a claim tag and has none."""
+def _skip_references(text: str, legacy: str | None) -> str:
+    """`text` with section numbers in headings, `[@key]` citations and legacy tags
+    blanked (same length)."""
+    text = _HEADING_NUMBER.sub(lambda m: m.group(1) + _blank_str(m.group(2)), text)
+    text = _CITATION.sub(_blank, text)
+    return re.sub(legacy, _blank, text) if legacy else text
+
+
+def _blank_str(s: str) -> str:
+    return " " * len(s)
+
+
+def untagged(text: str, ok: list[float | str],
+             legacy: str | None = None) -> list[tuple[int, str]]:
+    """`(line, number)` for every number that needs a claim tag and has none. `legacy`
+    is the paper's extra tag pattern: its tags count as tags and their text is skipped."""
     text = mask(text)
     tagged = [(m.start(), m.end()) for m in NUMBER_TAG.finditer(text)]
+    if legacy:
+        tagged += [(m.start(), m.end()) for m in number_tag(legacy).finditer(text)]
+    text = _skip_references(text, legacy)
     allowed = _ok_set(ok)
     out = []
     for m in _VALUE.finditer(text):
@@ -149,7 +176,7 @@ def untagged_number(project) -> list[Finding]:
                     "warning", "untagged-number", f.rel,
                     f'line {ln}: "{phrase}" is a number in words; write it as digits and '
                     "tag it [C-nnnn], or rephrase without a value"))
-            hits = untagged(f.text, rec.model.untagged_ok)
+            hits = untagged(f.text, rec.model.untagged_ok, legacy_pattern(rec))
             if not hits:
                 continue
             shown = ", ".join(f"line {ln} ({n})" for ln, n in hits[:_SHOWN])

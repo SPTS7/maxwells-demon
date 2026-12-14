@@ -25,11 +25,18 @@ _UNIT_TOKEN = rf"{_UNIT_ATOM}(?:[/·]{_UNIT_ATOM})*(?![\w^])"
 # `untagged-number` reads them; `12,34.5` never yields a partial `34.5`.
 _NUM = r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:[eE][-+]?\d+)?"
 _START = r"(?:(?<![\w.,/:-])|(?<=(?<!\w)_)|(?<=(?<!\w)__))"
-NUMBER_TAG = re.compile(
-    rf"{_START}(-?{_NUM})"
-    rf"(?:\s*(?:±|\+/-|\+-)\s*{_NUM})?"
-    rf"{_MARKUP}?(?:\s?%|(?:\s+{_UNIT_TOKEN}){{1,3}})?{_MARKUP}?"
-    r"\s*\[(C-\d{4,})\]")
+_NUMBER_HEAD = (rf"{_START}(-?{_NUM})"
+                rf"(?:\s*(?:±|\+/-|\+-)\s*{_NUM})?"
+                rf"{_MARKUP}?(?:\s?%|(?:\s+{_UNIT_TOKEN}){{1,3}})?{_MARKUP}?\s*")
+NUMBER_TAG = re.compile(_NUMBER_HEAD + r"\[(C-\d{4,})\]")
+
+
+def number_tag(tag_pattern: str) -> re.Pattern:
+    """`NUMBER_TAG` for another tag form: the pattern (one group, the id) follows the
+    number the same way; group 1 is the number, group 2 the id."""
+    return re.compile(_NUMBER_HEAD + tag_pattern)
+
+
 TAG = re.compile(r"\[(C-\d{4,})\]")
 
 

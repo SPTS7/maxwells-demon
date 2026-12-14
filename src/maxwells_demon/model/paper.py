@@ -71,6 +71,24 @@ class Figure(BaseModel):
         return self
 
 
+class LegacyTags(BaseModel):
+    """A manuscript's own claim-id tag form, kept while the paper moves to `[C-NNNN]`."""
+    pattern: str  # a regex with one group capturing the old id, e.g. `\\[L ([\\d.]+)\\]`
+
+    @field_validator("pattern")
+    @classmethod
+    def _pattern(cls, v: str) -> str:
+        try:
+            rx = re.compile(v)
+        except re.error as e:
+            raise ValueError(f"legacy_tags pattern is not a regex: {e}") from e
+        if rx.groups != 1:
+            raise ValueError("legacy_tags pattern needs exactly one group, the old id")
+        if rx.match(""):
+            raise ValueError("legacy_tags pattern must not match the empty string")
+        return v
+
+
 class PaperMeta(BaseModel):
     slug: str = Field(pattern=SLUG)
     title: str = ""
@@ -80,6 +98,7 @@ class PaperMeta(BaseModel):
     claims: list[str] = Field(default_factory=list)
     figures: dict[str, Figure] = Field(default_factory=dict)
     untagged_ok: list[float | str] = Field(default_factory=list)
+    legacy_tags: LegacyTags | None = None
     figure_command: list[str] = Field(default_factory=lambda: ["uv", "run", "python"],
                                       min_length=1)
     figure_timeout: int = Field(default=600, gt=0)  # seconds per figure script
