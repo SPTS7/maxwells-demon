@@ -4,7 +4,7 @@ Pure and deterministic: files are visited in `sorted` order and includes depth f
 the same sources give the same bytes. A non-empty `Draft.problems` means `files` is unusable."""
 import posixpath
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from maxwells_demon.checks.paper_numbers import strip_tags
 from maxwells_demon.latex.blocks import (
@@ -12,7 +12,7 @@ from maxwells_demon.latex.blocks import (
 )
 from maxwells_demon.latex.common import Problem
 from maxwells_demon.latex.inline import Refs, convert_inline
-from maxwells_demon.latex.text import check_math, escape_code
+from maxwells_demon.latex.text import check_math, escape_code, html_in_math
 
 MAIN = "main.md"
 PDFLATEX_EXTENSIONS = (".pdf", ".png", ".jpg", ".jpeg", ".eps")
@@ -282,6 +282,7 @@ class _Assembler:
         return "\n".join(lines)
 
     def display(self, file: str, d: Display) -> str:
+        d = replace(d, math=html_in_math(d.math))
         check_math(d.math, file, d.line, self.problems)
         if env := _display_env(d.math):
             self.tex_labels(d.math, file, d.line, "eq")
@@ -344,7 +345,8 @@ class _Assembler:
 
     def table(self, file: str, t: Table) -> str:
         def row(cells, line: int) -> str:
-            out = [self.inline(c, file, line) for c in cells]
+            out = [convert_inline(c, file, line, self.problems, self.refs, cell=True)
+                   for c in cells]
             if out and out[0][:1] in ("[", "*"):  # after \\ or \toprule LaTeX reads [ or *
                 out[0] = "{}" + out[0]
             return " & ".join(out) + " \\\\"

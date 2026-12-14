@@ -130,8 +130,6 @@ def test_include():
 
 @pytest.mark.parametrize(("text", "line", "needle"), [
     ("a\n===\n", 2, "setext"),
-    ("a\n\n---\n", 3, "thematic"),
-    ("x\n\n***\n", 3, "thematic"),
     ("    code\n", 1, "indented"),
     ("\tx\n", 1, "tab"),
     ("<div>\nx\n</div>\n", 1, "HTML"),
@@ -157,9 +155,11 @@ def test_two_images_on_a_line_are_not_one_image():
 
 
 def test_front_matter_with_blank_or_heading_is_not_dropped():
-    for text in ("---\n# Title\n---\ntext\n", "---\na: 1\n\nb: 2\n---\ntext\n"):
-        problems = _problems(text)
-        assert problems and problems[0].line == 1
+    # the `---` lines are rules now, but what lies between them is kept as content
+    blocks, _ = P("---\n# Title\n---\ntext\n", "main.md")
+    assert "Title" in repr(blocks) and "text" in repr(blocks)
+    _, problems = P("---\na: 1\n\nb: 2\n---\ntext\n", "main.md")
+    assert problems and problems[0].line == 5  # `b: 2` over `---` is a setext heading
 
 
 def test_mid_line_comment_keeps_words_apart():
@@ -175,3 +175,10 @@ def test_tab_after_list_marker():
 def test_empty_heading():
     problems = _problems("#\n")
     assert len(problems) == 1 and problems[0].line == 1 and "empty heading" in problems[0].message
+
+
+@pytest.mark.parametrize("rule", ["---", "***", "___", "- - -", "* * *"])
+def test_horizontal_rule_is_dropped(rule):
+    text = f"a\n\n{rule}\n\nb\n"
+    assert _problems(text) == []
+    assert [b.text for b in _blocks(text)] == ["a", "b"]

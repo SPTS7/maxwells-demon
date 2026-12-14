@@ -464,7 +464,8 @@ def build_export(project: Project, slug: str, out: Path, include: list[str] = ()
 
     # the LaTeX draft of the Markdown manuscript
     tracked_set = set(tracked)
-    sources = {f.rel[len("manuscript/"):]: f.text for f in md_files}
+    sources = {f.rel[len("manuscript/"):]: strip_tags(f.text, legacy_pattern(rec))
+               for f in md_files}
     if sources:
         macros = "manuscript/macros.tex" in plan.copies  # tracked, and safe to copy
         draft = convert(sources, figure_outputs(rec),

@@ -1,6 +1,8 @@
 """Character-level escaping for pdflatex: the fixed ASCII escapes and the Unicode table.
 
 Pure. A character with no fixed mapping is a `file:line` problem, never guessed."""
+import re
+
 from maxwells_demon.checks.numbers import TAG
 from maxwells_demon.latex.common import Problem
 
@@ -22,6 +24,12 @@ _OTHER_GREEK = {
 
 UNICODE: dict[str, str] = {
     "±": "\\ensuremath{\\pm}",
+    "≠": "\\ensuremath{\\neq}",
+    "−": "\\ensuremath{-}",
+    "→": "\\ensuremath{\\rightarrow}",
+    "∞": "\\ensuremath{\\infty}",
+    "·": "\\ensuremath{\\cdot}",
+    "\u00a0": "~",
     "×": "\\ensuremath{\\times}",
     "µ": "\\textmu{}",
     "°": "\\textdegree{}",
@@ -39,6 +47,15 @@ UNICODE: dict[str, str] = {
     **{chr(0x03B1 + i): f"$\\{name}$" for i, name in enumerate(_LOWER_GREEK) if name},
     **{c: f"$\\{name}$" for c, name in _OTHER_GREEK.items()},
 }
+
+
+_MATH_SCRIPT = re.compile(r"<(sub|sup)>(.*?)</\1>", re.I | re.S)
+
+
+def html_in_math(math: str) -> str:
+    """`<sub>x</sub>` and `<sup>x</sup>` written inside maths become `_{x}` and `^{x}`."""
+    return _MATH_SCRIPT.sub(lambda m: ("_{" if m.group(1).lower() == "sub" else "^{")
+                            + m.group(2) + "}", math)
 
 
 def _add(problems: list[Problem], problem: Problem) -> None:

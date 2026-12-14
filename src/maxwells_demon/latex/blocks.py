@@ -357,8 +357,7 @@ class _Parser:
                 self.problem(ln, "Table: caption does not follow a table")
                 i = self._skip_paragraph(lines, i)
             elif _THEMATIC.fullmatch(line):
-                self.problem(ln, "thematic break (horizontal rule) is not supported")
-                i += 1
+                i += 1  # a horizontal rule is dropped
             elif _HTML.match(line):
                 self.problem(ln, "HTML block is not supported")
                 i = self._skip_paragraph(lines, i)
