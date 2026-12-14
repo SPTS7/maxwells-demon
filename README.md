@@ -5,11 +5,47 @@
   </picture>
 </p>
 
+<p align="center">
+  <a href="https://github.com/SPTS7/maxwells-demon/actions/workflows/tests.yml"><img src="https://github.com/SPTS7/maxwells-demon/actions/workflows/tests.yml/badge.svg?branch=main" alt="tests"></a>
+  <a href="https://github.com/SPTS7/maxwells-demon-demo/actions/workflows/demon-check.yml"><img src="https://github.com/SPTS7/maxwells-demon-demo/actions/workflows/demon-check.yml/badge.svg?branch=main" alt="demo: demon check"></a>
+  <a href="https://github.com/SPTS7/maxwells-demon/tags"><img src="https://img.shields.io/github/v/tag/SPTS7/maxwells-demon?sort=semver&label=release" alt="latest release"></a>
+  <img src="https://img.shields.io/badge/python-3.12%2B-blue" alt="Python 3.12+">
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/SPTS7/maxwells-demon" alt="MIT licence"></a>
+  <img src="https://img.shields.io/badge/agents-Claude%20Code%20%7C%20Gemini%20CLI%20%7C%20Antigravity%20%7C%20AGENTS.md-informational" alt="supported agents">
+</p>
+
 # maxwells-demon
 
-A toolkit (`demon`) that enforces the scientific method in physics research: predictions are
-locked before results, every tagged number in a paper is checked against its claim, and a human
-signs off.
+**A command-line tool (`demon`) that makes AI-assisted physics research follow the scientific
+method — enforced by code, not by prompts.**
+
+Language-model agents are good at writing plausible prose. Physics needs more than that: a
+prediction stated before the result, a run anyone can repeat, and every number in the paper
+traceable to the data that produced it. `demon` turns those habits into checks that refuse to
+pass when they are broken:
+
+- **Predictions are locked before the run.** A preregistration is hashed and committed; editing
+  it later is reported, and confirmatory runs need a locked study and a clean tree.
+- **Every run is recorded.** Code commit, parameters, environment and output hashes; anyone can
+  re-run it with `demon run --verify <run_id>` and get the same bytes.
+- **Every number in the paper is checked.** A result is written `1.23 [C-0001]`, and `demon check`
+  compares it with the claim and the run behind it. Untagged result numbers are reported.
+- **A person signs off.** A separate reviewer role audits studies, claims and papers; a human
+  types `demon approve`, and a paper is exported only after a passed review of its final text.
+- **Markdown in, LaTeX out.** You write in Markdown; `demon export` builds a standalone companion
+  folder with a LaTeX draft.
+
+It works with the agent you already use (Claude Code, Gemini CLI, Antigravity, or any tool that
+reads `AGENTS.md`), and it can import an existing research repository.
+
+> **Status:** pre-1.0 (current release in the badge above). The project layout may still change;
+> `demon migrate` upgrades existing projects. Feedback and issues are welcome.
+
+**Contents:** [Proof](#proven-on-a-real-problem) ·
+[Install](#install) · [Quick start](#quick-start) · [Agents](#using-it-with-your-agent) ·
+[Life cycle](#life-cycle) · [Commands](#commands) · [Importing a repository](#importing-an-existing-repository) ·
+[Papers](#papers) · [Literature](#literature) · [Harnesses](#harnesses) · [Limits](#limits) ·
+[Contributing](#contributing) · [Licence](#licence)
 
 ## Proven on a real problem
 
@@ -347,6 +383,30 @@ whether a review was careful, and whether a claim's wording says no more than th
 - Provenance lives in commit trailers (`Demon-Lock`, `Demon-Run`, `Demon-Approved`, and other `Demon-*` trailers): merge
   branches with merge commits (no squash or rebase merges) and use full-depth clones in CI.
 
+## Contributing
+
+Issues and pull requests are welcome. To work on the tool:
+
+```bash
+git clone https://github.com/SPTS7/maxwells-demon
+cd maxwells-demon
+uv sync
+uv run pytest -m "not slow"   # about 4 minutes
+uv run pytest                 # the full suite, about 10 minutes
+```
+
+- Write the failing test first; every behaviour change comes with a test.
+- Keep agent-facing text short: skills, roles and the `AGENTS.md` block have token budgets that
+  the tests enforce.
+- Merge with merge commits, not squash or rebase: provenance lives in commit trailers.
+- CI runs the full suite on every push ([tests workflow](.github/workflows/tests.yml)).
+- Problems found by using the tool on real research are the most useful reports: say what you were
+  doing, what `demon` did (the exact message) and what it should have done. The demo's
+  [FRICTION.md](https://github.com/SPTS7/maxwells-demon-demo/blob/main/FRICTION.md) shows the format.
+
+Releases are git tags (`v0.4.0`, …); install a specific one with
+`uv tool install git+https://github.com/SPTS7/maxwells-demon@<tag>`.
+
 ## Logo
 
 The mark and its variants (light/dark, monochrome, favicon, avatar, PNG sizes) are in
@@ -355,4 +415,5 @@ The mark and its variants (light/dark, monochrome, favicon, avatar, PNG sizes) a
 ## Licence
 
 [MIT](LICENSE). The logo is covered by the same licence; its wordmark uses JetBrains Mono
-(SIL Open Font License), converted to outlines.
+(SIL Open Font License), converted to outlines. Third-party notices are in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
