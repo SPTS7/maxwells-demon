@@ -11,14 +11,156 @@ A toolkit (`demon`) that enforces the scientific method in physics research: pre
 locked before results, every tagged number in a paper is checked against its claim, and a human
 signs off.
 
+## Proven on a real problem
+
+[maxwells-demon-demo](https://github.com/SPTS7/maxwells-demon-demo) runs the whole life cycle on the 2D Ising model, where the exact
+answers are known. Every number in its paper is tied to a locked preregistration, a recorded
+run, a review and a human approval, and `demon check` passes on the result.
+
+| Study | Prediction, locked before the run | Verdict |
+|---|---|---|
+| S-001 | The Binder-cumulant crossing gives T_c within 0.010 of the exact 2.2692 for L <= 32 | Supported: T_c = 2.2675 ± 0.0013 (statistical) |
+| S-002 | Mean-field theory: the slope of log<abs m> against log L at T_c is -1 | Refuted: slope -0.1238, 95% interval -0.1294 to -0.1199 |
+| S-003 | None. Exploratory look at the susceptibility peak | Confirms nothing; no claim |
+
+- S-002 is a refutation, and it went through review, approval and the paper like a supported result.
+- S-003 is exploratory. The tool refused to let it back a claim: a claim sourced from its run is
+  caught by `demon check` and stopped by the pre-commit hook.
+- [TAMPER.md](https://github.com/SPTS7/maxwells-demon-demo/blob/main/TAMPER.md) lists the attempts to cheat the rules (edit a locked
+  prediction, forge the lock hash, run on a dirty tree, change a number in the manuscript, back a
+  claim with an exploratory run). Every one was refused or caught.
+- [FRICTION.md](https://github.com/SPTS7/maxwells-demon-demo/blob/main/FRICTION.md) lists the 11 problems the demo found in the tool.
+  All 11 are fixed: 10 in 0.3.0, and F-11 in 0.3.1.
+- Both confirmatory runs reproduce bit for bit with `demon run --verify <run_id>`, and the
+  figures reproduce byte for byte.
+- The paper is [paper/ising-demo.pdf](https://github.com/SPTS7/maxwells-demon-demo/blob/main/paper/ising-demo.pdf).
+- The demo was last re-proved with maxwells-demon 0.3.1.
+
+The uncertainties are statistical only. The claims say so, and the finite-size error of S-001 is
+not estimated.
+
 ## Install
+
+Prerequisites:
+
+- Python >= 3.12 and git. `uv` installs a suitable Python itself.
+- `uv` (recommended) or `pip`.
+- Optional: `poppler-utils` (`pdftotext`), to match literature PDFs by content.
+- Optional: `latexmk` and a TeX distribution, to build the LaTeX draft that `demon export` writes.
+- Optional: GPG or SSH signing, for signed approvals (see [Limits](#limits)).
+
+Debian/Ubuntu:
+
+```bash
+sudo apt install git poppler-utils latexmk texlive-latex-recommended
+curl -LsSf https://astral.sh/uv/install.sh | sh
+```
+
+macOS (Homebrew):
+
+```bash
+brew install git uv poppler
+brew install --cask mactex-no-gui
+```
+
+Install `demon`:
 
 ```bash
 uv tool install git+https://github.com/SPTS7/maxwells-demon
 # or: pip install git+https://github.com/SPTS7/maxwells-demon
 ```
 
-Upgrade with `uv tool upgrade maxwells-demon`. From a local checkout: `uv tool install .`
+Nothing is pinned by default. To pin a release, add its tag:
+`uv tool install git+https://github.com/SPTS7/maxwells-demon@v0.3.1`.
+
+Check it:
+
+```bash
+demon --version
+```
+
+Upgrade with `uv tool upgrade maxwells-demon`, then run `demon migrate` in each project
+(`--dry-run` shows the plan). Projects made by an older demon keep working until then; `demon check`
+warns when they are behind. A tool installed from a pinned tag does not move: reinstall with
+`uv tool install --force git+https://github.com/SPTS7/maxwells-demon@<tag>`.
+
+Uninstall with `uv tool uninstall maxwells-demon` (or `pip uninstall maxwells-demon`). Projects are
+plain git repositories and stay as they are.
+
+From a checkout, for development:
+
+```bash
+git clone https://github.com/SPTS7/maxwells-demon
+cd maxwells-demon
+uv sync
+uv run pytest -m "not slow"
+uv tool install .
+```
+
+## Quick start
+
+```bash
+demon init my-project --author "Your Name <you@example.com>"   # 1. project, git repo, hooks, harness files
+cd my-project && claude          # 2. the setup agent interviews you and writes PLAN.md (Q-01)
+demon new study first --question Q-01    # 3. creates studies/S-001-first/
+$EDITOR studies/S-001-first/prereg.md    # 4. hypothesis, predictions, falsification criterion
+git add -A && git commit -m "prereg"     # 5. a locked study needs a clean tree
+demon lock S-001                         # 6. commits the lock; the prereg hash is now the proof
+```
+
+`--author` is optional; without it the first commit uses your global git identity. Step 2 is an
+agent session: the agent runs `demon setup done` itself when the interview is over. With another
+harness, open the folder in your tool and ask the agent to run the `setup-project` skill; see
+[Using it with your agent](#using-it-with-your-agent). `demon lock` refuses a prediction or
+falsification criterion that contains no number.
+
+Or clone the demo and run `demon check`:
+
+```bash
+git clone https://github.com/SPTS7/maxwells-demon-demo
+cd maxwells-demon-demo && demon check
+```
+
+It prints `0 errors, 0 warnings`. Then `demon run --verify <run_id>` re-runs a confirmatory run at
+its own commit (the demo README lists the two run IDs).
+
+## Using it with your agent
+
+Set `harnesses` in `.demon/config.yaml` (a list; `demon init` starts with `claude-code`), run
+`demon sync`, and open the project folder in your tool. `demon sync` writes the files in the
+[table below](#harnesses). In every harness the agent maps what you say to a skill (see
+[Just say what you want](#just-say-what-you-want)). Facts about each tool are in
+[docs/harnesses.md](docs/harnesses.md).
+
+### Claude Code (`claude-code`)
+
+`demon sync` writes the managed block of `AGENTS.md` (with a `CLAUDE.md` that points to it), skills
+in `.claude/skills/`, roles as subagents in `.claude/agents/`, MCP servers in `.mcp.json`, and
+`demon hook` entries in `.claude/settings.json`. Run `claude` in the project; the session opens the
+setup conversation. This is the only harness with hooks.
+
+### Gemini CLI (`gemini-cli`)
+
+Gemini CLI reads `GEMINI.md`, not `AGENTS.md`, so `demon sync` adds `AGENTS.md` to `context.fileName`
+in `.gemini/settings.json`. It also writes skills in `.gemini/skills/`, roles as `role-<name>`
+skills, and MCP servers under `mcpServers` in `.gemini/settings.json`. No hooks. Run `gemini` in the
+project and ask it to run the `setup-project` skill.
+
+Its documentation says Gemini CLI was succeeded by the Antigravity CLI (`agy`) on 2026-06-18; the
+adapter stays for projects still on it.
+
+### Antigravity (`antigravity`)
+
+Antigravity reads `AGENTS.md` unprompted. `demon sync` writes skills in `.agents/skills/`, roles as
+`role-<name>` skills, and MCP servers in `.agents/mcp_config.json` (servers that need env vars are
+printed as notes instead). No hooks. Run `agy` in the project and ask it to run the `setup-project`
+skill.
+
+### Any tool that reads `AGENTS.md` (`generic`)
+
+`demon sync` writes the `AGENTS.md` block, skills in `.agents/skills/` and roles as `role-<name>`
+skills. MCP servers are printed as notes for you to configure by hand. No hooks. Open the project
+in your tool and ask it to run the `setup-project` skill.
 
 ## Just say what you want
 
@@ -103,11 +245,6 @@ runs for you.
 Apply installs demon's git pre-commit hook on the branch; the hook does nothing on branches without `.demon/`. LaTeX files move as opaque files; only Markdown is parsed.
 Until apply has run, the repository has no agent hooks: the guards are `demon adopt approve`'s terminal check (an interactive terminal and a typed `yes`) and the `adopt-project` skill.
 
-## Upgrading
-
-`uv tool upgrade maxwells-demon`, then `demon migrate` in each project (`--dry-run` shows the plan).
-Projects made by an older demon keep working until then; `demon check` warns when they are behind.
-
 ## Papers
 
 `demon new paper <slug>` creates `papers/<slug>/`: `paper.yaml` lists its studies, claims and
@@ -166,6 +303,27 @@ unsigned, so anything that can run git (an agent with a shell, for instance) can
 real guarantee is `require_signed_approvals: true` in `.demon/config.yaml`: approvers sign their
 commits (GPG or SSH) and CI needs the signers' public keys (for SSH, an allowed-signers file set
 as `gpg.ssh.allowedSignersFile`) so that the signatures verify.
+
+## Limits
+
+Enforced by code: a locked prediction cannot change unnoticed (`prereg-integrity`); a confirmatory
+run needs a clean tree and a locked study; a measured claim needs a confirmatory run behind it;
+tagged numbers in a paper must match their claim; `lock` refuses predictions with no number;
+`approve` needs a passed review that postdates the last change; export needs a passed L2 review.
+`demon check` runs these as deterministic rules, and the pre-commit hook and CI run it.
+
+Left to reviewers: whether a prediction is a good one, whether the analysis answers the question,
+whether a review was careful, and whether a claim's wording says no more than the data does.
+
+- Approvals are unsigned by default, so an agent with a shell can forge one. The guarantee is
+  `require_signed_approvals: true` (see [Harnesses](#harnesses)). The interactive-terminal check on
+  `demon approve` guards against accidents, not against a determined agent.
+- The local pre-commit hook can be bypassed with `--no-verify`; CI is the backstop.
+- When importing an existing repository, LaTeX files move as opaque files; only Markdown is parsed.
+- Gemini CLI and Antigravity support was written from their official documentation and has not yet
+  been tried in the tools themselves. Unverified: demon's hook commands for both (not rendered),
+  subagent tool names (roles are skills instead), and `${VAR}` expansion in Antigravity MCP env
+  values. See [docs/harnesses.md](docs/harnesses.md).
 
 ## Notes
 
