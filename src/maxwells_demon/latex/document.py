@@ -12,7 +12,7 @@ from maxwells_demon.latex.blocks import (
 )
 from maxwells_demon.latex.common import Problem
 from maxwells_demon.latex.inline import Refs, convert_inline
-from maxwells_demon.latex.text import check_math, escape_code, html_in_math
+from maxwells_demon.latex.text import check_math, escape_code, normalize_math
 
 MAIN = "main.md"
 PDFLATEX_EXTENSIONS = (".pdf", ".png", ".jpg", ".jpeg", ".eps")
@@ -282,7 +282,7 @@ class _Assembler:
         return "\n".join(lines)
 
     def display(self, file: str, d: Display) -> str:
-        d = replace(d, math=html_in_math(d.math))
+        d = replace(d, math=normalize_math(d.math))
         check_math(d.math, file, d.line, self.problems)
         if env := _display_env(d.math):
             self.tex_labels(d.math, file, d.line, "eq")

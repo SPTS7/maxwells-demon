@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from maxwells_demon.checks.paper_numbers import TAG_STRIP, strip_tags
 from maxwells_demon.latex.common import Problem
 from maxwells_demon.latex.text import (
-    check_math, escape_code, escape_text, escape_url, html_in_math)
+    check_math, escape_code, escape_text, escape_url, normalize_math)
 from maxwells_demon.literature.citations import _KEY, KEY_GRAMMAR
 
 _K = KEY_GRAMMAR
@@ -150,7 +150,7 @@ class _Converter:
                             " after it (write \\$ for a dollar sign)")
             self.spans[i] = (j + 1, self.newlines(i, j + 1))
             return j + 1
-        body = html_in_math(t[i + 1:j])
+        body = normalize_math(t[i + 1:j])
         check_math(body, self.file, self.line_at(i + 1), self.problems)
         self.spans[i] = (j + 1, "$" + body + "$")
         return j + 1

@@ -65,7 +65,7 @@ def test_prose_that_looks_like_syntax(src, out):
     ("$x", "unclosed $"),
     ("$5 and $10", "unmatched $"),
     ("$\\alpha [C-0001]$", "claim tag inside maths"),
-    ("$α$", "non-ASCII"),
+    ("$§$", "non-ASCII"),
     ("[see @smith2020]", "citation"),
     ("[@a2020; @b2021, p. 3]", "locator"),
     ("as @smith2020 shows", "[@key]"),
@@ -280,3 +280,24 @@ def test_converted_latex_is_checked_without_compiling():
                    "E_{0}"):
         assert needle in tex, needle
     assert "---" not in tex.replace("--- ", "")
+
+
+@pytest.mark.parametrize("src, out", [
+    ("$x_i + α$", "$x_i + \\alpha $"),
+    ("$αx ≤ β$", "$\\alpha x \\leq  \\beta $"),
+    ("$a ± b × c − d$", "$a \\pm  b \\times  c - d$"),
+    ("$5° µ$", "$5^\\circ  \\mu $"),
+])
+def test_unicode_symbols_in_maths(src, out):
+    got, problems, _ = C(src)
+    assert problems == []
+    assert got == out
+
+
+def test_unicode_symbols_in_display_maths_and_unknown_still_errors():
+    from maxwells_demon.latex.document import convert
+    draft = convert({"main.md": "# T\n\nIn maths $x_i + α$ ok.\n\n$$a ≤ b$$\n"}, {}, False, False)
+    assert draft.problems == []
+    assert "\\leq" in "".join(draft.files.values())
+    _, problems, _ = C("$§$")
+    assert "non-ASCII" in problems[0].message

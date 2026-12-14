@@ -58,6 +58,26 @@ def html_in_math(math: str) -> str:
                             + m.group(2) + "}", math)
 
 
+def _math_symbols() -> dict[str, str]:
+    out = {}
+    for c, v in UNICODE.items():
+        if v.startswith("\\ensuremath{"):
+            out[c] = v[len("\\ensuremath{"):-1]
+        elif v.startswith("$\\") and v.endswith("$"):
+            out[c] = v[1:-1]
+    out.update({"µ": "\\mu", "°": "^\\circ", "−": "-", "·": "\\cdot", "\u00a0": " "})
+    # a command word needs a delimiter, or `$αx$` would read `\alphax`
+    return {c: v + " " if v[-1:].isalpha() else v for c, v in out.items()}
+
+
+MATH_SYMBOLS = _math_symbols()
+
+
+def normalize_math(math: str) -> str:
+    """Maths with `<sub>`/`<sup>` and the Unicode symbols of the text table as commands."""
+    return "".join(MATH_SYMBOLS.get(c, c) for c in html_in_math(math))
+
+
 def _add(problems: list[Problem], problem: Problem) -> None:
     if problem not in problems:
         problems.append(problem)
