@@ -65,11 +65,12 @@ def test_prose_that_looks_like_syntax(src, out):
     ("$x", "unclosed $"),
     ("$5 and $10", "unmatched $"),
     ("$\\alpha [C-0001]$", "claim tag inside maths"),
-    ("$α$", "non-ASCII"),
+    ("$§$", "non-ASCII"),
     ("[see @smith2020]", "citation"),
     ("[@a2020; @b2021, p. 3]", "locator"),
     ("as @smith2020 shows", "[@key]"),
-    ("x<sup>2</sup>", "HTML"),
+    ("x<span>2</span>", "HTML"),
+    ("x<sub>2", "unclosed <sub>"),
     ("note[^1]", "footnote"),
     ("t {#sec:x}", "label"),
     ("an ![a](b.png) image", "own line"),
@@ -231,3 +232,72 @@ def test_markdown_escapes_code_and_maths_keep_backslashes(src, out):
 def test_escaped_claim_tag_keeps_its_own_problem():
     _, problems, _ = C("a \\[C-0001] b")
     assert [p.message for p in problems] == ["a claim tag cannot be escaped"]
+
+
+# --- common Markdown that converts instead of reporting -------------------------------
+
+@pytest.mark.parametrize("src, out", [
+    ("H<sub>2</sub>O", "H\\textsubscript{2}O"),
+    ("x<sup>2</sup> and <SUP>*n*</SUP>", "x\\textsuperscript{2} and \\textsuperscript{\\emph{n}}"),
+    ("$x<sub>i</sub> + y<sup>2</sup>$", "$x_{i} + y^{2}$"),
+    ("a<br>b", "a\\\\{}b"),
+    ("a<br/>b<br />c", "a\\\\{}b\\\\{}c"),
+    ("α ≤ β ≥ γ ≠ δ ≈ ε", "$\\alpha$ \\ensuremath{\\leq} $\\beta$ \\ensuremath{\\geq} "
+     "$\\gamma$ \\ensuremath{\\neq} $\\delta$ \\ensuremath{\\approx} $\\varepsilon$"),
+    ("2 × 3 ± 1 − 4 → ∞", "2 \\ensuremath{\\times} 3 \\ensuremath{\\pm} 1 "
+     "\\ensuremath{-} 4 \\ensuremath{\\rightarrow} \\ensuremath{\\infty}"),
+    ("a·b 5° 3 µm", "a\\ensuremath{\\cdot}b 5\\textdegree{} 3 \\textmu{}m"),
+    ("1–2 and 1—2", "1--2 and 1---2"),
+    ("a\u00a0b", "a~b"),
+])
+def test_common_markup_converts(src, out):
+    got, problems, _ = C(src)
+    assert problems == []
+    assert got == out
+
+
+def test_br_in_table_cell_is_a_space():
+    problems: list[Problem] = []
+    assert convert_inline("a<br>b", "m.md", 1, problems, Refs(), cell=True) == "a b"
+    assert problems == []
+
+
+def test_other_inline_html_still_reports():
+    _, problems, _ = C("a <span>b</span>")
+    assert [p.message for p in problems] == ["inline HTML is not supported"]
+
+
+def test_converted_latex_is_checked_without_compiling():
+    """Compiles nothing: the produced LaTeX of a whole document holds the converted forms."""
+    from maxwells_demon.latex.document import convert
+    draft = convert({"main.md": "# T\n\nH<sub>2</sub>O at 5° ≠ 4 µm<br>next\n\n---\n\n"
+                                "| a<br>b | c |\n|---|---|\n| α | x<sup>2</sup> |\n\n"
+                                "$$E<sub>0</sub>$$\n"}, {}, False, False)
+    assert draft.problems == []
+    tex = draft.files["main.tex"] if "main.tex" in draft.files else "".join(draft.files.values())
+    for needle in ("H\\textsubscript{2}O", "5\\textdegree{}", "\\ensuremath{\\neq}",
+                   "\\textmu{}m\\\\{}next", "a b & c", "$\\alpha$ & x\\textsuperscript{2}",
+                   "E_{0}"):
+        assert needle in tex, needle
+    assert "---" not in tex.replace("--- ", "")
+
+
+@pytest.mark.parametrize("src, out", [
+    ("$x_i + α$", "$x_i + \\alpha $"),
+    ("$αx ≤ β$", "$\\alpha x \\leq  \\beta $"),
+    ("$a ± b × c − d$", "$a \\pm  b \\times  c - d$"),
+    ("$5° µ$", "$5^\\circ  \\mu $"),
+])
+def test_unicode_symbols_in_maths(src, out):
+    got, problems, _ = C(src)
+    assert problems == []
+    assert got == out
+
+
+def test_unicode_symbols_in_display_maths_and_unknown_still_errors():
+    from maxwells_demon.latex.document import convert
+    draft = convert({"main.md": "# T\n\nIn maths $x_i + α$ ok.\n\n$$a ≤ b$$\n"}, {}, False, False)
+    assert draft.problems == []
+    assert "\\leq" in "".join(draft.files.values())
+    _, problems, _ = C("$§$")
+    assert "non-ASCII" in problems[0].message

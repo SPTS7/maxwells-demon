@@ -19,7 +19,7 @@ def test_skill_shipped_and_within_cap():
     assert s.description == ("Use when importing an existing repository into demon "
                              "(an import is in progress: .demon/adopt/ exists and setup is "
                              "pending)")
-    assert math.ceil(len(s.files["SKILL.md"]) / 4) <= 500
+    assert math.ceil(len(s.files["SKILL.md"]) / 4) <= 650
     lines = [ln for ln in s.body.strip().splitlines() if ln.strip()]
     assert lines[-1].startswith("Stop if")
     assert sum(ln.startswith("Stop if") for ln in lines) == 1

@@ -58,7 +58,7 @@ class Part(_Strict):
     values: dict = Field(default_factory=dict)
     units: dict = Field(default_factory=dict)
     study: str | None = None
-    results_seen: StrictBool | None = None
+    results_seen: StrictBool | Literal["ask"] | None = None
     lock_commit: str | None = None
     slug: str | None = None
     date: datetime.date | None = None
@@ -101,12 +101,24 @@ def _compile(field: str, pattern: str) -> re.Pattern:
         raise ValueError(f"{field} is not a valid regex: {e}") from None
 
 
+Unit = Literal["heading", "table-row", "list-item"]
+
+
 class SectionRule(_Strict):
-    """Every heading matching `heading` starts one record of `kind`."""
+    """What starts one record of `kind`, by `unit`.
+
+    heading (default): every heading matching `heading`.
+    table-row / list-item: every data row of a Markdown table, or top-level bullet, under
+    each heading matching `heading`. A row's cells are named by `columns` (record field ->
+    header cell); a bullet's text is matched by the regex `item`, whose named groups fill the
+    record."""
     kind: Literal["claim", "decision", "log"]
     heading: str
     within: str | None = None  # regex on an ancestor heading
     alias_prefix: str = ""
+    unit: Unit = "heading"
+    columns: dict[str, str] = Field(default_factory=dict)
+    item: str | None = None
 
     @model_validator(mode="after")
     def _groups(self) -> "SectionRule":
@@ -114,14 +126,29 @@ class SectionRule(_Strict):
         if self.within is not None:
             _compile("within", self.within)
         required, optional = _RULE_GROUPS[self.kind]
-        missing = sorted(required - set(rx.groupindex))
+        known = ", ".join(sorted(required | optional))
+        if self.unit != "table-row" and self.columns:
+            raise ValueError("columns applies to unit: table-row only")
+        if self.unit != "list-item" and self.item is not None:
+            raise ValueError("item applies to unit: list-item only")
+        if self.unit == "heading":
+            groups, what = set(rx.groupindex), "heading"
+        elif self.unit == "list-item":
+            if self.item is None:
+                raise ValueError("unit: list-item needs item, a regex on the bullet text")
+            groups, what = set(_compile("item", self.item).groupindex), "item"
+        else:
+            groups, what = set(self.columns), "columns"
+        missing = sorted(required - groups)
         if missing:
-            groups = ", ".join(f"(?P<{g}>...)" for g in missing)
-            raise ValueError(f"{self.kind} heading must define {groups}")
-        unknown = sorted(set(rx.groupindex) - required - optional)
+            if what == "columns":
+                raise ValueError(f"{self.kind} columns must name {', '.join(missing)} "
+                                 f"(record field: header cell)")
+            names = ", ".join(f"(?P<{g}>...)" for g in missing)
+            raise ValueError(f"{self.kind} {what} must define {names}")
+        unknown = sorted(groups - required - optional)
         if unknown:
-            known = ", ".join(sorted(required | optional))
-            raise ValueError(f"{self.kind} heading defines unknown group(s) "
+            raise ValueError(f"{self.kind} {what} defines unknown group(s) "
                              f"{', '.join(unknown)}; allowed: {known}")
         return self
 
@@ -137,7 +164,7 @@ class Entry(_Strict):
     to: str | None = None
     parts: list[Part] = Field(default_factory=list)
     sections: list[SectionRule] = Field(default_factory=list)
-    results_seen: StrictBool | None = None
+    results_seen: StrictBool | Literal["ask"] | None = None
     lock_commit: str | None = None
 
     @field_validator("reason")
@@ -192,6 +219,12 @@ class StudyDecl(_Strict):
         return v
 
 
+class PendingDecl(_Strict):
+    """A question the agent could not put to the user, and the answer it assumed."""
+    question: str
+    assumed: str
+
+
 class Batch(_Strict):
     id: str = Field(pattern=r"^B[1-9]\d*$")
     title: str
@@ -213,6 +246,7 @@ class Mapping(_Strict):
     status_map: dict[str, ClaimStatus] = Field(default_factory=dict)
     questions: list[QuestionDecl] = Field(default_factory=list)
     studies: list[StudyDecl] = Field(default_factory=list)
+    pending: list[PendingDecl] = Field(default_factory=list)
     batches: list[Batch] = Field(default_factory=list)
 
     @field_validator("status_map")

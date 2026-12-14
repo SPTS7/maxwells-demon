@@ -15,6 +15,9 @@ class Finding:
     message: str
 
 
+FULL = False  # `demon check --full`: rules print every finding, not a capped summary
+
+
 Rule = tuple[str, bool, Callable[[Project], list[Finding]]]
 RULES: list[Rule] = []
 
@@ -31,7 +34,16 @@ def _load_rules() -> None:
         importlib.import_module(f"{__name__}.{m.name}")
 
 
-def run_checks(project: Project, fast: bool = False) -> list[Finding]:
+def run_checks(project: Project, fast: bool = False, full: bool = False) -> list[Finding]:
+    global FULL
+    FULL = full
+    try:
+        return _run(project, fast)
+    finally:
+        FULL = False
+
+
+def _run(project: Project, fast: bool) -> list[Finding]:
     _load_rules()
     findings: list[Finding] = []
     for name, is_fast, fn in RULES:

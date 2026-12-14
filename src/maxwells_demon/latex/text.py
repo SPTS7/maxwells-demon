@@ -1,6 +1,8 @@
 """Character-level escaping for pdflatex: the fixed ASCII escapes and the Unicode table.
 
 Pure. A character with no fixed mapping is a `file:line` problem, never guessed."""
+import re
+
 from maxwells_demon.checks.numbers import TAG
 from maxwells_demon.latex.common import Problem
 
@@ -22,6 +24,12 @@ _OTHER_GREEK = {
 
 UNICODE: dict[str, str] = {
     "±": "\\ensuremath{\\pm}",
+    "≠": "\\ensuremath{\\neq}",
+    "−": "\\ensuremath{-}",
+    "→": "\\ensuremath{\\rightarrow}",
+    "∞": "\\ensuremath{\\infty}",
+    "·": "\\ensuremath{\\cdot}",
+    "\u00a0": "~",
     "×": "\\ensuremath{\\times}",
     "µ": "\\textmu{}",
     "°": "\\textdegree{}",
@@ -39,6 +47,35 @@ UNICODE: dict[str, str] = {
     **{chr(0x03B1 + i): f"$\\{name}$" for i, name in enumerate(_LOWER_GREEK) if name},
     **{c: f"$\\{name}$" for c, name in _OTHER_GREEK.items()},
 }
+
+
+_MATH_SCRIPT = re.compile(r"<(sub|sup)>(.*?)</\1>", re.I | re.S)
+
+
+def html_in_math(math: str) -> str:
+    """`<sub>x</sub>` and `<sup>x</sup>` written inside maths become `_{x}` and `^{x}`."""
+    return _MATH_SCRIPT.sub(lambda m: ("_{" if m.group(1).lower() == "sub" else "^{")
+                            + m.group(2) + "}", math)
+
+
+def _math_symbols() -> dict[str, str]:
+    out = {}
+    for c, v in UNICODE.items():
+        if v.startswith("\\ensuremath{"):
+            out[c] = v[len("\\ensuremath{"):-1]
+        elif v.startswith("$\\") and v.endswith("$"):
+            out[c] = v[1:-1]
+    out.update({"µ": "\\mu", "°": "^\\circ", "−": "-", "·": "\\cdot", "\u00a0": " "})
+    # a command word needs a delimiter, or `$αx$` would read `\alphax`
+    return {c: v + " " if v[-1:].isalpha() else v for c, v in out.items()}
+
+
+MATH_SYMBOLS = _math_symbols()
+
+
+def normalize_math(math: str) -> str:
+    """Maths with `<sub>`/`<sup>` and the Unicode symbols of the text table as commands."""
+    return "".join(MATH_SYMBOLS.get(c, c) for c in html_in_math(math))
 
 
 def _add(problems: list[Problem], problem: Problem) -> None:

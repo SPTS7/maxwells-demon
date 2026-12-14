@@ -9,7 +9,8 @@ from dataclasses import dataclass, field
 
 from maxwells_demon.checks.paper_numbers import TAG_STRIP, strip_tags
 from maxwells_demon.latex.common import Problem
-from maxwells_demon.latex.text import check_math, escape_code, escape_text, escape_url
+from maxwells_demon.latex.text import (
+    check_math, escape_code, escape_text, escape_url, normalize_math)
 from maxwells_demon.literature.citations import _KEY, KEY_GRAMMAR
 
 _K = KEY_GRAMMAR
@@ -22,6 +23,9 @@ _BAD_XREF = re.compile(r"(?:(?<=^)|(?<=[\s(\[{\"']))@([a-z]+):([a-z0-9][a-z0-9_-
 _XREF_OUT = {"eq": "\\eqref{{{}}}", "fig": "Figure~\\ref{{{}}}", "tab": "Table~\\ref{{{}}}"}
 _AUTOLINK = re.compile(r"<([A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*)>")
 _HTML = re.compile(r"</?[A-Za-z][A-Za-z0-9-]*(\s[^<>]*)?/?>")
+_BR = re.compile(r"<br\s*/?>", re.I)
+_SCRIPT = re.compile(r"<(sub|sup)>", re.I)
+_SCRIPT_CMD = {"sub": "\\textsubscript{", "sup": "\\textsuperscript{"}
 _PUNCT = frozenset(string.punctuation)
 _COMMAND = re.compile(r"\\[A-Za-z]+")
 _MASK = "\ue000"
@@ -39,9 +43,12 @@ class Refs:
     unknown: list[tuple[str, str, str, int]] = field(default_factory=list)  # prefix, name, file, line
 
 
-def convert_inline(text: str, file: str, line: int, problems: list[Problem], refs: Refs) -> str:
-    """Convert inline Markdown to LaTeX. `line` is the line of `text`'s first character."""
+def convert_inline(text: str, file: str, line: int, problems: list[Problem], refs: Refs,
+                   cell: bool = False) -> str:
+    """Convert inline Markdown to LaTeX. `line` is the line of `text`'s first character;
+    in a table `cell` a `<br>` becomes a space (a `\\\\` would end the row)."""
     c = _Converter(text, file, line, problems, refs)
+    c.cell = cell
     out = _BREAK_BEFORE.sub(lambda _: "\\\\{}", c.convert(0, len(text)))
     return out.replace(_BREAK, "\\\\")
 
@@ -51,6 +58,7 @@ class _Converter:
         self.text, self.file, self.line = text, file, line
         self.problems, self.refs = problems, refs
         self.spans: dict[int, tuple[int, str]] = {}  # start -> (end, output)
+        self.cell = False
         self.tie = False  # inside a citation locator: blanks in plain text become ~
         self._find_code_and_maths()
         masked = list(text)
@@ -142,8 +150,9 @@ class _Converter:
                             " after it (write \\$ for a dollar sign)")
             self.spans[i] = (j + 1, self.newlines(i, j + 1))
             return j + 1
-        check_math(t[i + 1:j], self.file, self.line_at(i + 1), self.problems)
-        self.spans[i] = (j + 1, t[i:j + 1])
+        body = normalize_math(t[i + 1:j])
+        check_math(body, self.file, self.line_at(i + 1), self.problems)
+        self.spans[i] = (j + 1, "$" + body + "$")
         return j + 1
 
     # -- the rest ---------------------------------------------------------------------
@@ -223,6 +232,17 @@ class _Converter:
             if not self._url_ok(i, url):
                 return a.end(), ""
             return a.end(), "\\url{" + escape_url(url) + "}"
+        if _BR.match(self.masked, i, b):
+            end = _BR.match(self.masked, i, b).end()
+            return end, " " if (self.cell or self.tie) else _BREAK + "{}"
+        if sc := _SCRIPT.match(self.masked, i, b):
+            kind = sc.group(1).lower()
+            close = re.compile(f"</{kind}>", re.I).search(self.masked, sc.end(), b)
+            if close is None:
+                self.problem(i, f"unclosed <{kind}>")
+                return sc.end(), ""
+            inner = self.convert(sc.end(), close.start())
+            return close.end(), _SCRIPT_CMD[kind] + inner + "}"
         if h := _HTML.match(self.masked, i, b):
             self.problem(i, "inline HTML is not supported")
             return h.end(), self.newlines(i, h.end())

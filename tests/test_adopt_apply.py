@@ -68,7 +68,7 @@ def test_plan_blocks_until_everything_is_approved_and_mapped(messy):
     assert "claims/C-0001.md" in p.writes
     assert p.locks == ["S-001", "S-001/A-01"]
     text = p.summary()
-    assert "claims/C-0004.md" in text and "LEDGER.md -> archive/LEDGER.md" in text
+    assert "C-0004  claim  (ledger 4.4)" in text and "LEDGER.md -> archive/LEDGER.md" in text
 
 
 def test_apply_refuses_on_drift(messy):

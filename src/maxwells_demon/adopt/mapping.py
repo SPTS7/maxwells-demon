@@ -9,7 +9,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass, field
 
-from maxwells_demon.adopt import PLAN_BATCH, AdoptError
+from maxwells_demon.adopt import PLAN_BATCH, AdoptError, split
 from maxwells_demon.adopt.inventory import Item
 from maxwells_demon.gitutil import glob_match
 from maxwells_demon.model.adopt import Entry, Mapping
@@ -42,6 +42,8 @@ _AMENDMENT = re.compile(r"A-\d{2}-\d{4}-\d{2}-\d{2}\.md")
 _GLOB_CHARS = set("*?[")
 _SHOW_MAX = 60
 _PROBLEMS_MAX = 20
+ASK = "ask"
+NEEDS_ANSWER = "needs your answer (results_seen: ask)"
 
 
 def archive_path(old: str) -> str:
@@ -222,6 +224,9 @@ def problems(mapping: Mapping, res: Resolution, items: list[Item]) -> list[str]:
                                       f"archive or keep it whole")
         if e.action == "split" and not glob:
             for part in e.parts:
+                if part.kind == "amendment" and part.results_seen == ASK:
+                    add(bid, e.from_, f"amendment at lines {list(part.lines)} {NEEDS_ANSWER}: "
+                                      f"set results_seen to true or false")
                 if part.kind == "amendment" and part.study in dirs:
                     n = amend_count[part.study] = amend_count.get(part.study, 0) + 1
                     claim(_amend_key(dirs[part.study], f"A-{n:02d}"),
@@ -264,7 +269,7 @@ def _amend_key(sdir: str, aid: str) -> str:
     return f"studies/{sdir}/amendments/{aid}-*"
 
 
-def _record(add, claim, bid: str, frm: str, dest: str, results_seen: bool | None,
+def _record(add, claim, bid: str, frm: str, dest: str, results_seen: bool | str | None,
             dirs: dict[str, str], prereg_src: dict[str, list[tuple[str, str]]]) -> None:
     """A move or note into a study's prereg.md or amendments/ is a prereg or amendment
     source, and must look like one."""
@@ -286,7 +291,9 @@ def _record(add, claim, bid: str, frm: str, dest: str, results_seen: bool | None
         else:
             aid = segs[3][:4]
             claim(_amend_key(dirs[sid], aid), f"{bid}: {frm} -> {dest}", bid, frm)
-        if results_seen is None:
+        if results_seen == ASK:
+            add(bid, frm, f"amendment {dest} {NEEDS_ANSWER}: set results_seen to true or false")
+        elif results_seen is None:
             add(bid, frm, f"amendment {dest} needs results_seen: true or false")
 
 
@@ -297,7 +304,7 @@ def batch_ids(mapping: Mapping) -> list[str]:
 def _batch_data(mapping: Mapping, batch_id: str) -> dict:
     if batch_id == PLAN_BATCH:
         return mapping.model_dump(mode="json", by_alias=True,
-                                  include={"name", "status_map", "questions", "studies"})
+                                  include={"name", "status_map", "questions", "studies", "pending"})
     for b in mapping.batches:
         if b.id == batch_id:
             return b.model_dump(mode="json", by_alias=True)
@@ -312,6 +319,20 @@ def batch_hash(mapping: Mapping, batch_id: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def pending_lines(mapping: Mapping) -> list[str]:
+    """The answers the agent assumed, for the user to see."""
+    if not mapping.pending:
+        return []
+    return [f"assumed answers ({len(mapping.pending)}), not given by you:"] + [
+        f"  ? {p.question}  -> assumed: {p.assumed}" for p in mapping.pending]
+
+
+def label_counts(mapping: Mapping, hits: dict[str, int]) -> list[str]:
+    """One warning per claim label the split rules carry that status_map does not name."""
+    return [f'{n} parts carry label "{label}", not in status_map; they will import as open'
+            for label, n in sorted(hits.items()) if label not in mapping.status_map]
+
+
 def _entry_to(e: Entry) -> str:
     if e.action == "keep":
         return e.from_
@@ -320,8 +341,49 @@ def _entry_to(e: Entry) -> str:
     return e.to
 
 
-def show_batch(mapping: Mapping, res: Resolution, items: list[Item], batch_id: str) -> str:
-    """One batch for review, at most 60 lines."""
+def _clip(text: str, n: int = 50) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= n else text[:n - 1] + "…"
+
+
+def _rule_summary(text: str | None, rule, where: str) -> str:
+    if text is None:
+        return "(file unreadable)"
+    try:
+        found = split.rule_pieces(text, rule, where)
+    except split.SplitError as e:
+        return f"ERROR {e}"
+    heads = [_clip(p.head) for p in found]
+    out = f"{len(found)} records; first: " + " | ".join(heads[:3])
+    if len(heads) > 3:
+        out += f"; last: {heads[-1]}"
+    return out
+
+
+def label_hits(mapping: Mapping, reader, batch_id: str | None = None) -> dict[str, int]:
+    """How many claim parts carry each label (explicit parts and section rules), by
+    reading the split files with `reader(path) -> text | None`."""
+    hits: Counter = Counter()
+    for bid, e in _entries(mapping):
+        if e.action != "split" or (batch_id and bid != batch_id):
+            continue
+        text = reader(e.from_)
+        if text is None:
+            continue
+        try:
+            found = split.pieces(text, e)
+        except split.SplitError:
+            continue
+        for p in found:
+            if p.kind == "claim" and p.fields.get("label"):
+                hits[p.fields["label"]] += 1
+    return dict(hits)
+
+
+def show_batch(mapping: Mapping, res: Resolution, items: list[Item], batch_id: str,
+               reader=None) -> str:
+    """One batch for review, at most 60 lines. `reader(path) -> text | None` gives the old
+    text of a split file, so each rule can say what it matches."""
     _batch_data(mapping, batch_id)  # unknown id -> AdoptError
     size = {i.path: i.size for i in items}
     head: list[str] = []
@@ -339,6 +401,7 @@ def show_batch(mapping: Mapping, res: Resolution, items: list[Item], batch_id: s
                 f"{k} -> {v}" for k, v in mapping.status_map.items())])
         else:
             blocks.append(["status map: (empty; every old label -> open)"])
+        head += pending_lines(mapping)
     else:
         batch = next(b for b in mapping.batches if b.id == batch_id)
         head.append(f"{batch.id} {batch.title}")
@@ -357,9 +420,13 @@ def show_batch(mapping: Mapping, res: Resolution, items: list[Item], batch_id: s
             block = [f"{e.action}  {e.from_} -> {_entry_to(e)}  ({count[id(e)]} files)"
                      f"  — {e.reason}"]
             if e.action == "split":
+                text = reader(e.from_) if reader else None
                 for r in e.sections:
                     block.append(f"    rule {r.kind} '{r.heading}'"
-                                 + (f" within '{r.within}'" if r.within else ""))
+                                 + (f" within '{r.within}'" if r.within else "")
+                                 + (f" [{r.unit}]" if r.unit != "heading" else ""))
+                    if reader:
+                        block.append("      " + _rule_summary(text, r, e.from_))
                 if e.parts:
                     kinds = Counter(p.kind for p in e.parts)
                     block.append("    parts: " + ", ".join(f"{k} {n}" for k, n in
@@ -367,6 +434,11 @@ def show_batch(mapping: Mapping, res: Resolution, items: list[Item], batch_id: s
             blocks.append(block)
     probs = [p for p in problems(mapping, res, items) if p.startswith(f"{batch_id}: ")]
     tail: list[str] = []
+    if reader:
+        warn = label_counts(mapping, label_hits(mapping, reader,
+                                                None if batch_id == PLAN_BATCH else batch_id))
+        if warn:
+            tail += [f"warning: {w}" for w in warn]
     if probs:
         tail.append(f"problems ({len(probs)}):")
         tail += probs[:_PROBLEMS_MAX]

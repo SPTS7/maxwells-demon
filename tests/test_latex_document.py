@@ -205,7 +205,7 @@ def test_display_forms():
     assert "\n\\begin{align}\na &= b \\label{eq:g}\n\\end{align}\n" in out
     problems = _problems({"main.md": "# T\n\n$$\nx [C-0001]\n$$\n"})
     assert len(problems) == 1 and "claim tag inside maths" in problems[0].message
-    problems = _problems({"main.md": "# T\n\n$$\n\u03b1\n$$\n"})
+    problems = _problems({"main.md": "# T\n\n$$\n\u00a7\n$$\n"})
     assert len(problems) == 1 and "non-ASCII" in problems[0].message
 
 

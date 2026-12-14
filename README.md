@@ -213,9 +213,9 @@ runs for you.
 | `demon study analysed <study> --verdict <v>` | Record the verdict (`supported`, `refuted`, `inconclusive`) |
 | `demon study reviewed\|close <study>` | Move a study on after its review |
 | `demon approve <ID>` | Human sign-off (interactive only) |
-| `demon check [--fast]` | Run the deterministic rules; exit 1 on errors |
+| `demon check [--fast] [--full]` | Run the deterministic rules; exit 1 on errors. `--full` prints every finding instead of a capped summary |
 | `demon figure <paper> [<name>]` | Make a paper's figures from its declared runs, with provenance sidecars |
-| `demon export <paper> --out <dir> [--include <glob>]…` | Export an L2-reviewed paper as a standalone folder outside the project |
+| `demon export <paper> --out <dir> [--include <glob>]… [--dry-run]` | Export an L2-reviewed paper as a standalone folder outside the project; refusals are listed together, and `--dry-run` runs every gate and writes nothing |
 | `demon index` | Regenerate `claims/INDEX.md`, `library/REGISTRY.md` and `archive/INDEX.md` |
 | `demon status` | Active studies, pending approvals, open decisions, and up to three `Next:` steps |
 | `demon save` | Rewrite `STATE.md`, append to the monthly log |
@@ -237,9 +237,9 @@ runs for you.
 ## Importing an existing repository
 
 1. `demon adopt <path>` (a clean git repository) makes branch `demon-adopt`; your branch is never touched.
-2. Open the folder in your agent and ask it to follow `demon adopt guide`. It reads the repository and writes `.demon/adopt/mapping.yaml`: every file is moved, kept or archived; long notes are split into claims, logs and decisions.
-3. You review each batch (`demon adopt show B1`) and approve it yourself (`demon adopt approve B1`, typing `yes`).
-4. `demon adopt apply` does it all in one commit (`--dry-run` first), then prints the coverage report; `demon adopt report` repeats it.
+2. Open the folder in your agent and ask it to follow `demon adopt guide`. It reads the repository and writes `.demon/adopt/mapping.yaml`: every file is moved, kept or archived; long notes are split into claims, logs and decisions (by heading, table row or list item). Anything it had to assume is listed under `pending`, and an amendment whose `results_seen` it could not learn is marked `ask`; `demon adopt status` shows both.
+3. You review each batch (`demon adopt show B1` says how many records each split rule makes) and approve it yourself (`demon adopt approve B1`, typing `yes`); a batch with an `ask` is refused until it is answered, and approving B0 shows the assumed answers again.
+4. `demon adopt apply` does it all in one commit (`--dry-run` first lists every new record; `--full` lifts its cap), then prints the coverage report; `demon adopt report` repeats it.
 5. Review and merge the branch yourself. Nothing is deleted: originals of split files go to `archive/`, old IDs live on as claim aliases (`demon alias <old-id>`).
 
 Apply installs demon's git pre-commit hook on the branch; the hook does nothing on branches without `.demon/`. LaTeX files move as opaque files; only Markdown is parsed.
@@ -260,7 +260,22 @@ figures, the listed studies, runs, claims and library code, `CLAIMS.md` (number 
 LaTeX draft of the manuscript (`latexmk -pdf main.tex`) for you to finish by hand. A re-export refuses
 while any file in `latex/` differs from what demon wrote (LaTeX build products such as `.aux`, `.log` and `.pdf` are ignored, so compiling in place is safe). `demon check` reports Markdown the draft
 cannot convert (rule `latex`). The converter supports `$…$`, `$$…$$ {#eq:name}`, `@eq:`/`@fig:`/`@tab:`
-references, `[@key]`, figure and table labels, `latex` fenced blocks and `!include`.
+references, `[@key]`, figure and table labels, `latex` fenced blocks and `!include`, inline `<sub>`, `<sup>`
+and `<br>`, Greek letters and the common symbols (`≤ ≥ ≠ ≈ × ± − → ∞ · ° µ`, en and em dashes, non-breaking
+space), and drops horizontal rules (`---`, `***`, `___`). Other inline HTML is reported.
+
+`demon check` lists at most 8 untagged numbers per file with a per-section count; `demon check --full` lists
+them all. Section numbers in headings (`3.2.1 Setup`) and `[@key]` citations are not counted. A manuscript
+that already carries its own claim ids can name that form in `paper.yaml` while it migrates:
+
+```yaml
+legacy_tags:
+  pattern: '\[(L [\d.]+)\]'   # one group: the old id, which `demon alias` resolves to a claim
+```
+
+A number followed by such a tag is checked against the claim like a `[C-NNNN]` tag, an old id with no alias
+is an error, and `demon check` warns until every legacy tag is retagged as `[C-NNNN]`. Without
+`legacy_tags`, a manuscript with more than 20 other bracketed tags gets a warning pointing here.
 
 ## Literature
 

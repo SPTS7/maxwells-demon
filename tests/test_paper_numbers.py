@@ -121,7 +121,8 @@ def test_untagged_decimal_reported_once_per_file(project):
     assert main.level == "warning"
     assert main.message == (
         "3 untagged numbers: line 3 (0.5), line 3 (1e-3), line 5 (2.5) — tag them "
-        "[C-nnnn] or list parameters under untagged_ok in paper.yaml")
+        "[C-nnnn] or list parameters under untagged_ok in paper.yaml\n"
+        "  by section: T 3")
 
 
 def test_more_than_eight_are_summarised(project):
@@ -280,3 +281,66 @@ def test_f06_plus_or_minus_words_flagged(project):
 ])
 def test_f06_no_false_positives(text):
     assert _words(text) == []
+
+
+# --- section numbering and reference brackets (A-12) -------------------------------
+
+@pytest.mark.parametrize("text, expected", [
+    ("### 9.8 Results\n", []),
+    ("# 1. Intro\n", []),
+    ("## 3.2.1 Setup\n", []),
+    ("## A. Appendix\n", []),
+    ("## A.1 Extra\n", []),
+    ("## 3.2 Rates of 0.5 here\n", ["0.5"]),  # other numbers in a heading still count
+    ("## The 0.5 case\n", ["0.5"]),
+    ("text 9.8 here\n", ["9.8"]),  # not a heading
+])
+def test_heading_numbering_skipped(text, expected):
+    assert _nums(text) == expected
+
+
+def test_citation_bracket_contents_skipped():
+    assert _nums("as shown [@smith2020; @lee1.5] elsewhere 0.5\n") == ["0.5"]
+
+
+def test_legacy_bracket_contents_skipped_only_with_pattern():
+    text = "see [L 2.65] and 0.5\n"
+    assert _nums(text) == ["2.65", "0.5"]
+    assert [n for _, n in untagged(text, [], legacy=r"\[L ([\d.]+)\]")] == ["0.5"]
+
+
+# --- `demon check --full` and the per-section count (A-08) ---------------------------
+
+def _check_cli(project, monkeypatch, *args):
+    from typer.testing import CliRunner
+
+    from maxwells_demon.cli import app
+    monkeypatch.chdir(project.root)
+    return CliRunner().invoke(app, ["check", "--fast", *args]).output
+
+
+def _sectioned(project):
+    body = ("# Methods\n\n" + "".join(f"a{i} = 0.{i + 1}\n" for i in range(4))
+            + "\n## Results\n\n" + "".join(f"b{i} = 1.{i + 1}\n" for i in range(9)))
+    make_paper(project, files={"manuscript/main.md": body})
+
+
+def test_check_keeps_the_cap_and_counts_by_section(project, monkeypatch):
+    _sectioned(project)
+    out = _check_cli(project, monkeypatch)
+    assert "… and 5 more" in out
+    assert "by section: Results 9, Methods 4" in out
+    assert "(1.9)" not in out
+
+
+def test_check_full_lists_every_number(project, monkeypatch):
+    _sectioned(project)
+    out = _check_cli(project, monkeypatch, "--full")
+    assert "… and" not in out
+    assert "(1.9)" in out and "(0.4)" in out
+    assert "by section: Results 9, Methods 4" in out
+
+
+def test_numbers_before_any_heading_count_under_start(project, monkeypatch):
+    make_paper(project, files={"manuscript/main.md": "x = 0.5\n"})
+    assert "by section: (before first heading) 1" in _check_cli(project, monkeypatch)

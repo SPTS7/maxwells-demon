@@ -46,8 +46,18 @@ class ApplyPlan:
     locks: list[str] = field(default_factory=list)
     blocked: list[str] = field(default_factory=list)
     files: int = 0  # files tracked at the start commit
+    records: list[tuple[str, str, str, str]] = field(default_factory=list)  # id, kind, alias, text
 
-    def summary(self) -> str:
+    def _record_lines(self, full: bool) -> list[str]:
+        lines = [f"  {i}  {k}" + (f"  ({a})" if a else "") + f"  {t}"
+                 for i, k, a, t in self.records if k == "claim"]
+        others = [f"  {i}  {k}" + (f"  ({a})" if a else "") + f"  {t}"
+                  for i, k, a, t in self.records if k != "claim"]
+        if not full and len(others) > _SHOW_MOVES:
+            others = others[:_SHOW_MOVES] + [f"  … and {len(others) - _SHOW_MOVES} more"]
+        return lines + others
+
+    def summary(self, full: bool = False) -> str:
         out = [f"apply: {len(self.moves)} moves, {len(self.writes)} new records, "
                f"{len(self.locks)} imported locks, {len(self.blocked)} blockers"]
         if self.moves:
@@ -57,7 +67,14 @@ class ApplyPlan:
                 out.append(f"  … {len(self.moves) - _SHOW_MOVES} more")
         if self.writes:
             out.append("new records:")
-            out += [f"  {p}" for p in self.writes]
+            if self.records:
+                out += self._record_lines(full)
+                kept = {i for i, *_ in self.records}
+                rest = [p for p in self.writes if not any(k in p for k in kept)]
+                if rest:
+                    out.append(f"  and {len(rest)} other new files")
+            else:
+                out += [f"  {p}" for p in self.writes]
         if self.locks:
             out.append("locks: " + ", ".join(self.locks))
         if self.blocked:
@@ -83,6 +100,10 @@ class _Source:
 
 def _project(project) -> Project:
     return project if isinstance(project, Project) else Project.find(_root(project))
+
+
+def _clip(text: str, n: int = 80) -> str:
+    return " ".join(text.split())[:n]
 
 
 def _first(paths: list[str], n: int = _FIRST) -> str:
@@ -317,6 +338,7 @@ def _build(project: Project, mapping: Mapping, base: str, res, items) -> ApplyPl
         c_next += 1
         Claim(id=cid, **meta)  # validates values and units
         writes[f"claims/{cid}.md"] = _md({"id": cid, **meta}, "\n" + body)
+        out.records.append((cid, "claim", meta["aliases"][0], _clip(meta["statement"])))
     for meta, slug, body in decisions:
         did = f"D-{d_next:03d}"
         d_next += 1
@@ -324,12 +346,14 @@ def _build(project: Project, mapping: Mapping, base: str, res, items) -> ApplyPl
         Decision(**full)
         full["date"] = full["date"].isoformat()
         writes[f"decisions/{did}-{slug}.md"] = _md(full, "\n" + body)
+        out.records.append((did, "decision", "", _clip(body.lstrip("# \n").split("\n")[0])))
     by_month: dict[str, list[tuple[str, int, str]]] = {}
     for item in logs:
         by_month.setdefault(log_month[item[1]], []).append(item)
     for month in sorted(by_month):
         texts = [t for _, _, t in sorted(by_month[month])]
         writes[f"log/{month}.md"] = f"# Log {month}\n\n" + "\n".join(texts)
+        out.records.append((f"log/{month}", "log", "", f"{len(texts)} entries"))
     for to, text in notes.items():
         writes[to] = text
     for s in sources:

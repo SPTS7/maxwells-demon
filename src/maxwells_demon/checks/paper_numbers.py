@@ -16,9 +16,11 @@ import re
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 
-from maxwells_demon import papers
+from maxwells_demon import aliases, papers
+from maxwells_demon import checks
 from maxwells_demon.checks import Finding, register
-from maxwells_demon.checks.numbers import NUMBER_TAG
+from maxwells_demon.checks.numbers import NUMBER_TAG, judge, number_tag
+from maxwells_demon.checks.records import load_records
 from maxwells_demon.literature.citations import mask_code
 from maxwells_demon.papers import ManuscriptFile
 
@@ -38,6 +40,10 @@ _AFTER_PM = re.compile(rf"{_PM}\s*$")
 _XREF = re.compile(r"(?:§|\b(?:Sec(?:tion)?|Figs?|Figures?|Tab(?:le)?|Eqs?|Equations?"
                    r"|Appendix|Chapter|Ch)\.?)\s*\(?$", re.I)
 _SHOWN = 8
+# a heading's own section number (`1.`, `3.2.1`, `A.`, `A.1`) is numbering, not a result
+_HEADING_NUMBER = re.compile(
+    r"^(#{1,6}[ \t]+)(\d+(?:\.\d+)*\.?|[A-Z](?:\.\d+)+\.?|[A-Z]\.)(?=[ \t])", re.M)
+_CITATION = re.compile(r"\[@[^\]\n]*\]")
 
 _UNITS = (r"zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|"
           r"fourteen|fifteen|sixteen|seventeen|eighteen|nineteen")
@@ -59,6 +65,12 @@ class Quote:
     claim: str
 
 
+def legacy_pattern(rec) -> str | None:
+    """The paper's `legacy_tags` pattern, or None."""
+    lt = getattr(rec.model, "legacy_tags", None)
+    return lt.pattern if lt else None
+
+
 def _line(text: str, pos: int) -> int:
     return text.count("\n", 0, pos) + 1
 
@@ -67,9 +79,11 @@ def _blank(m: re.Match) -> str:
     return re.sub(r"[^\n]", " ", m.group(0))
 
 
-def strip_tags(text: str) -> str:
-    """Remove every claim tag and the blanks before it; no other character changes."""
-    return TAG_STRIP.sub("", text)
+def strip_tags(text: str, legacy: str | None = None) -> str:
+    """Remove every claim tag (and legacy tag) and the blanks before it; no other
+    character changes."""
+    text = TAG_STRIP.sub("", text)
+    return re.sub(rf"[ \t]*(?:{legacy})", "", text) if legacy else text
 
 
 def quotes(f: ManuscriptFile) -> list[Quote]:
@@ -100,10 +114,27 @@ def _ok_set(ok: list[float | str]) -> set[Decimal]:
     return {d for d in map(parse_ok, ok) if d is not None}
 
 
-def untagged(text: str, ok: list[float | str]) -> list[tuple[int, str]]:
-    """`(line, number)` for every number that needs a claim tag and has none."""
+def _skip_references(text: str, legacy: str | None) -> str:
+    """`text` with section numbers in headings, `[@key]` citations and legacy tags
+    blanked (same length)."""
+    text = _HEADING_NUMBER.sub(lambda m: m.group(1) + _blank_str(m.group(2)), text)
+    text = _CITATION.sub(_blank, text)
+    return re.sub(legacy, _blank, text) if legacy else text
+
+
+def _blank_str(s: str) -> str:
+    return " " * len(s)
+
+
+def untagged(text: str, ok: list[float | str],
+             legacy: str | None = None) -> list[tuple[int, str]]:
+    """`(line, number)` for every number that needs a claim tag and has none. `legacy`
+    is the paper's extra tag pattern: its tags count as tags and their text is skipped."""
     text = mask(text)
     tagged = [(m.start(), m.end()) for m in NUMBER_TAG.finditer(text)]
+    if legacy:
+        tagged += [(m.start(), m.end()) for m in number_tag(legacy).finditer(text)]
+    text = _skip_references(text, legacy)
     allowed = _ok_set(ok)
     out = []
     for m in _VALUE.finditer(text):
@@ -137,6 +168,24 @@ def spelled_numbers(text: str) -> list[tuple[int, str]]:
     return out
 
 
+_SECTION = re.compile(r"^#{1,2}[ \t]+(.*?)[ \t#]*$", re.M)
+
+
+def by_section(text: str, hits: list[tuple[int, str]]) -> str:
+    """`Results 412, Methods 120`: findings per nearest preceding `#`/`##` heading,
+    most first (ties in document order)."""
+    heads = [(_line(text, m.start()), m.group(1)) for m in _SECTION.finditer(mask(text))]
+    counts: dict[str, int] = {}
+    for ln, _ in hits:
+        name = "(before first heading)"
+        for h_ln, h in heads:
+            if h_ln > ln:
+                break
+            name = h
+        counts[name] = counts.get(name, 0) + 1
+    return ", ".join(f"{k} {v}" for k, v in sorted(counts.items(), key=lambda kv: -kv[1]))
+
+
 @register("untagged-number")
 def untagged_number(project) -> list[Finding]:
     out = []
@@ -149,14 +198,68 @@ def untagged_number(project) -> list[Finding]:
                     "warning", "untagged-number", f.rel,
                     f'line {ln}: "{phrase}" is a number in words; write it as digits and '
                     "tag it [C-nnnn], or rephrase without a value"))
-            hits = untagged(f.text, rec.model.untagged_ok)
+            hits = untagged(f.text, rec.model.untagged_ok, legacy_pattern(rec))
             if not hits:
                 continue
-            shown = ", ".join(f"line {ln} ({n})" for ln, n in hits[:_SHOWN])
-            if len(hits) > _SHOWN:
-                shown += f", … and {len(hits) - _SHOWN} more"
+            cap = len(hits) if checks.FULL else _SHOWN
+            shown = ", ".join(f"line {ln} ({n})" for ln, n in hits[:cap])
+            if len(hits) > cap:
+                shown += f", … and {len(hits) - cap} more"
             out.append(Finding(
                 "warning", "untagged-number", f.rel,
                 f"{len(hits)} untagged numbers: {shown} — tag them [C-nnnn] or list "
-                "parameters under untagged_ok in paper.yaml"))
+                "parameters under untagged_ok in paper.yaml\n"
+                f"  by section: {by_section(f.text, hits)}"))
+    return out
+
+
+_FOREIGN_LIMIT = 20
+# `[...]` that is not a link, image, task box or reference definition, and holds a digit
+_BRACKET = re.compile(r"\[(?!@|C-\d{4,}\])[^\[\]\n]{0,40}\d[^\[\]\n]{0,40}\](?![(\[:])")
+
+
+def legacy_tags(rec, text: str) -> list[tuple[int, str, str | None]]:
+    """`(line, old id, number quoted with it or None)` per legacy tag in `text`."""
+    pattern = legacy_pattern(rec)
+    if not pattern:
+        return []
+    text = mask(text)
+    quoted_at = {m.start("tag"): m.group(1)
+                 for m in number_tag(f"(?P<tag>{pattern})").finditer(text)}
+    return [(_line(text, t.start()), t.group(1), quoted_at.get(t.start()))
+            for t in re.finditer(pattern, text)]
+
+
+@register("legacy-tags")
+def legacy_tag_rule(project) -> list[Finding]:
+    out = []
+    claims = {r.expected_id: r for r in load_records(project) if r.kind == "claim"}
+    for rec in papers.load_papers(project):
+        if rec.error or rec.model.status == "dropped":
+            continue
+        total = foreign = 0
+        for f in papers.manuscript_files(rec):
+            if not legacy_pattern(rec):
+                foreign += len(_BRACKET.findall(mask_code(f.text)))
+                continue
+            for ln, old, quoted in legacy_tags(rec, f.text):
+                total += 1
+                cid = aliases.resolve(project, old)
+                if cid is None or cid not in claims:
+                    out.append(Finding("error", "legacy-tags", f.rel,
+                                       f"line {ln}: unknown legacy tag {old}"))
+                    continue
+                if quoted is None:
+                    continue  # a tag with no number before it has nothing to check
+                bad = judge(claims, cid, quoted, shown=old)
+                if bad:
+                    out.append(Finding(bad[0], bad[1], f.rel, f"line {ln}: {bad[2]}"))
+        if total:
+            out.append(Finding("warning", "legacy-tags", rec.rel,
+                               f"{total} legacy tags; retag them as [C-NNNN]"))
+        if foreign > _FOREIGN_LIMIT:
+            out.append(Finding(
+                "warning", "legacy-tags", rec.rel,
+                f"{foreign} bracketed tags not of the form [C-NNNN]; set legacy_tags in "
+                "paper.yaml if they are claim ids"))
     return out

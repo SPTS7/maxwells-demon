@@ -20,7 +20,7 @@ def test_clean_paper_has_no_findings(project):
 
 
 def test_unsupported_markdown_reported_with_line(project):
-    make_paper(project, files=_main("# T\n\nx<sup>2</sup>\n"))
+    make_paper(project, files=_main("# T\n\nx<span>2</span>\n"))
     (f,) = _latex(project)
     assert f.level == "error" and f.path == f"{P}/manuscript/main.md"
     assert f.message.startswith("line 3:") and "HTML" in f.message

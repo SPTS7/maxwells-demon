@@ -35,7 +35,7 @@ from maxwells_demon import __version__, gitutil
 from maxwells_demon.cache import file_sha256, object_path
 from maxwells_demon.checks import run_checks
 from maxwells_demon.checks.numbers import NUMBER_TAG, TAG
-from maxwells_demon.checks.paper_numbers import quotes, strip_tags
+from maxwells_demon.checks.paper_numbers import legacy_pattern, quotes, strip_tags
 from maxwells_demon.checks.paper_review import qualifying_review, review_problem
 from maxwells_demon.checks.records import load_records, load_runs, study_dirs
 from maxwells_demon.figures import FigureError, resolve_runs
@@ -79,7 +79,18 @@ _LATEX_BUILD = (".aux", ".log", ".out", ".fls", ".fdb_latexmk", ".pdf", ".toc", 
 
 
 class ExportError(RuntimeError):
-    """The paper cannot be exported as asked; nothing was written."""
+    """The paper cannot be exported as asked; nothing was written. `blockers` holds every
+    reason found by the gates in one run; the message of several is a numbered list."""
+
+    def __init__(self, message: str | list[str]):
+        self.blockers = [message] if isinstance(message, str) else list(message)
+        if len(self.blockers) == 1:
+            text = self.blockers[0]
+        else:
+            items = ["\n     ".join(b.split("\n")) for b in self.blockers]
+            text = (f"export blocked by {len(items)} problems:\n"
+                    + "\n".join(f"  {k}. {b}" for k, b in enumerate(items, 1)))
+        super().__init__(text)
 
 
 @dataclass
@@ -400,26 +411,29 @@ def build_export(project: Project, slug: str, out: Path, include: list[str] = ()
     out = Path(out).absolute()
     if _inside(out.resolve(), root.resolve()):
         raise ExportError(f"{out} is inside the project; export outside {root}")
+    blockers: list[str] = []
     previous = _previous(out, slug)
     edits = _latex_edits(out, previous)
     if edits:
         rest = len(edits) - _SHOWN_ERRORS
         more = f" … and {rest} more" if rest > 0 else ""
-        raise ExportError(f"{out}: latex/ differs from what demon wrote: "
-                          f"{', '.join(edits[:_SHOWN_ERRORS])}{more}; "
-                          f"move or delete {out / 'latex'} first")
+        blockers.append(f"{out}: latex/ differs from what demon wrote: "
+                        f"{', '.join(edits[:_SHOWN_ERRORS])}{more}; "
+                        f"move or delete {out / 'latex'} first")
     if not gitutil.is_clean(root):
-        raise ExportError("working tree is not clean; commit or remove changes first")
+        blockers.append("working tree is not clean; commit or remove changes first")
     errors = [f for f in run_checks(project) if f.level == "error"]
     if errors:
         shown = "\n".join(f"  {f.rule} {f.path}: {f.message}"
                           for f in errors[:_SHOWN_ERRORS])
         rest = len(errors) - _SHOWN_ERRORS
         more = f"\n  … and {rest} more" if rest > 0 else ""
-        raise ExportError(f"demon check has {len(errors)} errors:\n{shown}{more}")
+        blockers.append(f"demon check has {len(errors)} errors:\n{shown}{more}")
     problem = review_problem(project, slug)
     if problem:
-        raise ExportError(problem)
+        blockers.append(problem)
+    if blockers:
+        raise ExportError(blockers)
     review = qualifying_review(project, slug)
     source_commit = gitutil.head(root)
 
@@ -458,13 +472,14 @@ def build_export(project: Project, slug: str, out: Path, include: list[str] = ()
             except UnicodeDecodeError as e:
                 raise ExportError(f"{p} is not UTF-8; re-save it as UTF-8") from e
             md_files.append(ManuscriptFile(src, dest, text))
-            plan.texts[dest] = strip_tags(text)
+            plan.texts[dest] = strip_tags(text, legacy_pattern(rec))
         else:
             copy(dest, p)
 
     # the LaTeX draft of the Markdown manuscript
     tracked_set = set(tracked)
-    sources = {f.rel[len("manuscript/"):]: f.text for f in md_files}
+    sources = {f.rel[len("manuscript/"):]: strip_tags(f.text, legacy_pattern(rec))
+               for f in md_files}
     if sources:
         macros = "manuscript/macros.tex" in plan.copies  # tracked, and safe to copy
         draft = convert(sources, figure_outputs(rec),
