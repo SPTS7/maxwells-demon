@@ -189,7 +189,7 @@ def test_generic_emits_roles_as_skills_and_notes():
     assert "name: role-reviewer\n" in role
     assert "Use when acting as the reviewer role: Reviews: a study." in role
     assert role.rstrip("\n").endswith("Commit with the trailer `Demon-Role: reviewer`.")
-    assert r.notes == ["arxiv: npx -y arx; env KEY; capabilities literature-search"]
+    assert r.notes == ["arxiv: configure by hand: npx -y arx; env KEY; capabilities literature-search"]
 
 
 def test_mcp_json_untouched_when_nothing_demon_and_no_servers_key():

@@ -43,7 +43,7 @@ def _sync(proj: Project) -> None:
         for path, reason in plan.skipped:
             typer.echo(f"skipped {path}: {reason}")
         for note in plan.notes:
-            typer.echo(f"note: configure by hand: {note}")
+            typer.echo(f"note: {note}")
         h = sync.apply(proj, plan, also=(sync.MCP_YAML,))
     except (sync.SyncError, VersionError, GitError) as e:
         typer.echo(f"error: {e}", err=True)

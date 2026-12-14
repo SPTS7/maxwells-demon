@@ -389,7 +389,7 @@ def test_generic_harness_writes_agents_dir_and_prints_notes(proj, monkeypatch):
     assert (proj.root / ".agents/skills/role-reviewer/SKILL.md").is_file()
     assert (proj.root / ".agents/skills/claim/SKILL.md").is_file()
     assert not (proj.root / ".claude/agents/reviewer.md").exists()
-    assert "arxiv: npx -y arx; env KEY; capabilities literature-search" in r.output
+    assert "note: arxiv: configure by hand: npx -y arx; env KEY; capabilities literature-search" in r.output
     assert ".agents/skills/<name>/SKILL.md" in read(proj, "AGENTS.md")
     assert not (proj.root / ".mcp.json").exists()
     assert git(proj, "status", "--porcelain") == ""

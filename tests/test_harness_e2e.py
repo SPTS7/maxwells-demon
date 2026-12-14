@@ -179,3 +179,14 @@ def test_opencode_and_pi_through_the_cli(fresh):
     assert "already in sync" in demon("sync")
     assert "0 errors" in demon("check")
     assert gitutil.git(fresh, "status", "--porcelain").split() == ["M", ".demon/config.yaml"]
+
+
+def test_notes_say_what_to_do_without_a_blanket_prefix():
+    from maxwells_demon.adapters import generic, pi
+    from maxwells_demon.model.mcp import McpConfig, McpServer
+    mcp = McpConfig(servers=[McpServer(name="arxiv", command=["uvx", "arxiv-mcp-server"],
+                                       capabilities={"literature": []})])
+    g = generic.render(None, {}, {}, mcp).notes
+    assert g and all("configure by hand" in n for n in g)
+    p = pi.render(None, {}, {}, McpConfig()).notes
+    assert p == [pi.TRUST_NOTE] and "by hand" not in p[0]

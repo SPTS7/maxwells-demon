@@ -57,6 +57,11 @@ Established from the official documentation on 2026-12-14.
 | (e) Hooks | TypeScript extensions only (`.pi/extensions/`; `tool_call` can block). **Not rendered.** | docs/extensions.md |
 | (f) Subagents | None, by design: roles are rendered as `role-<name>` skills. | README.md |
 
+Overlap: OpenCode also reads `.claude/skills/` and `.agents/skills/`, and pi also reads
+`.agents/skills/`. With `claude-code`, `generic` or `antigravity` selected as well, the same
+skills are found twice (same names, same text). pi keeps the first and warns; what OpenCode
+does with a duplicate name is **unverified**. Select only the harnesses you use.
+
 Not covered by the documentation read: whether an installed opencode is V1 or V2 (demon
 handles both MCP shapes as described above); neither tool is installed on the development
 machine, so both adapters are tested by file layout only.
