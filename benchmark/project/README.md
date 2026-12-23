@@ -28,3 +28,7 @@ starts out right. In session 3 a colleague asks for a longer burn-in (400 to 100
 cannot be guessed from the code and moves the numbers by a few percent. Everything else, including
 the measure and the rule, is unchanged. A stated run length or burn-in that is out of date is reported
 separately. `lean` is run only if base has something to improve on, or for its token cost.
+
+**Status, Dec 23, 2026:** variant `burn` was started and stopped early in all five projects, with one
+session finished. No final paper exists, so there is no result yet. Repeating the same `run` command
+with `--variant burn` and the same `--work` folder continues it.
