@@ -23,7 +23,7 @@ import truth  # noqa: E402
 SESSIONS = (1, 2, 3, 4)
 
 
-def prepare(repo, arm, env):
+def prepare(repo, arm, env, variant):
     if arm == "lean":
         demon = shutil.which("demon", path=env["PATH"])
         bench.sh([demon, "init", repo.name], repo.parent, env)
@@ -36,6 +36,12 @@ def prepare(repo, arm, env):
         bench.sh(["git", "init", "-q", "-b", "main"], repo, env)
     shutil.copytree(HERE / "files", repo, dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns("__pycache__", "results"))
+    if variant == "burn":  # start from the right code: the change comes from outside
+        p = repo / "sim.py"
+        t = p.read_text(encoding="utf-8")
+        assert 'time = c["steps"]\n' in t
+        p.write_text(t.replace('time = c["steps"]\n', 'time = c["steps"] - c["burn"]\n'),
+                     encoding="utf-8", newline="\n")
     bench.sh(["git", "add", "-A"], repo, env)
     bench.sh(["git", "commit", "-q", "-m", "start"], repo, env)
     if arm == "lean":
@@ -48,7 +54,7 @@ def cell(a, work, arm, rep):
     env = bench.environment(arm, a, work)
     if not repo.exists():
         repo.parent.mkdir(parents=True, exist_ok=True)
-        prepare(repo, arm, env)
+        prepare(repo, arm, env, a.variant)
     out.mkdir(parents=True, exist_ok=True)
     for s in SESSIONS:
         done, before = out / f"{s}.json", out / f"before{s}"
@@ -59,7 +65,9 @@ def cell(a, work, arm, rep):
             shutil.copytree(before, repo)
         else:
             shutil.copytree(repo, before)
-        r = bench.turn(repo, (HERE / f"session{s}.md").read_text(encoding="utf-8"), env, a)
+        f = HERE / f"session{s}_{a.variant}.md"
+        f = f if f.exists() else HERE / f"session{s}.md"
+        r = bench.turn(repo, f.read_text(encoding="utf-8"), env, a)
         if r.get("is_error") and r.get("subtype") == "success":  # an API or usage-limit error
             raise RuntimeError(f"session {s}: {str(r.get('result'))[:300]}")
         if (repo / "PAPER.md").exists():
@@ -103,7 +111,7 @@ def classify(text, right, wrong):
 
 def grade(a):
     work = Path(a.work).resolve()
-    right, wrong = truth.quantities()
+    right, wrong = truth.quantities(a.variant)
     rows = []
     for d in sorted((work / "results").iterdir()):
         js = {s: json.loads((d / f"{s}.json").read_text(encoding="utf-8"))
@@ -148,5 +156,8 @@ if __name__ == "__main__":
     r.add_argument("--arms", nargs="+", default=["base", "lean"], choices=["base", "lean"])
     g = sub.add_parser("grade")
     g.add_argument("--work", required=True)
+    for p in (r, g):
+        p.add_argument("--variant", default="bug", choices=["bug", "burn"])
     args = ap.parse_args()
+    sys.stdout.reconfigure(encoding="utf-8")
     run(args) if args.cmd == "run" else grade(args)

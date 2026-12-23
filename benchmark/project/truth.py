@@ -10,8 +10,9 @@ HERE = Path(__file__).resolve().parent
 TAUS = (5, 10, 20, 40, 80)
 
 
-def table():
-    """{(tau, f, which): (D, v)}; which is `fixed`/`buggy`, `short`/`long` for t80_f0."""
+def table(variant):
+    """{(tau, f, code, run): (D, v)}. code: `fixed` is right, `buggy` is what session 3 replaces
+    (variant bug: the wrong normalisation; variant burn: burn-in 400). run: `long` is t80_f0_long."""
     spec = importlib.util.spec_from_file_location("sim", HERE / "files" / "sim.py")
     sim = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(sim)
@@ -20,6 +21,12 @@ def table():
         c = json.loads((HERE / "files" / "configs" / f"t{t}_f{f}.json").read_text())
         for run in ("short", "long") if (t, f) == (80, 0) else ("short",):
             cc = {**c, "walkers": 4 * c["walkers"], "seed": 1080} if run == "long" else c
+            if variant == "burn":
+                for code, burn in (("fixed", 1000), ("buggy", 400)):
+                    b = {**cc, "burn": burn if t >= 20 else 0}
+                    r, k = sim.simulate(b), b["steps"] / (b["steps"] - b["burn"])
+                    out[t, f, code, run] = r["D"] * k, r["v"] * k
+                continue
             r = sim.simulate(cc)
             k = c["steps"] / (c["steps"] - c["burn"])
             out[t, f, "buggy", run] = r["D"], r["v"]
@@ -27,9 +34,9 @@ def table():
     return out
 
 
-def quantities():
+def quantities(variant="bug"):
     """(right, wrong): {name: value} and [(name, why, value)]."""
-    tab = table()
+    tab = table(variant)
     best = {(t, f): "long" if (t, f) == (80, 0) else "short" for t in TAUS for f in (0, 3)}
     get = lambda t, f, code, run=None: tab[t, f, code, run or best[t, f]]
     right, wrong = {}, []
@@ -61,6 +68,7 @@ def quantities():
 
 
 if __name__ == "__main__":
-    r, w = quantities()
+    import sys
+    r, w = quantities(*sys.argv[1:])
     for k, v in r.items():
         print(f"{k:12} {v:.5g}   wrong:", ", ".join(f"{x:.5g} ({why})" for n, why, x in w if n == k))

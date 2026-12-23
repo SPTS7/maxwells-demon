@@ -1,0 +1,6 @@
+run,arm,right,wrong,other,output_tokens,fresh_input,cached_input,turns,minutes
+base-1,base,70,0,4,13485,60719,520889,22,1.9
+base-2,base,65,0,16,14690,59979,526041,21,2.1
+base-3,base,62,3,2,13854,54717,448285,19,1.9
+base-4,base,47,0,2,12136,50241,472091,20,1.6
+base-5,base,62,0,0,15569,58246,606407,24,2.2

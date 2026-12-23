@@ -1,0 +1,1 @@
+Rui checked the burn-in and 400 steps is too short. Every run with tau = 20 or more should have a burn-in of 1000 steps. Please change the configs and rerun what is affected. Leave PAPER.md alone, Ana is editing the wording today. Commit your work. Nobody can answer questions.
