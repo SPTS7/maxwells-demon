@@ -6,8 +6,8 @@
 - Source: https://codeberg.org/furansa/agent-skills
 - Licence: MIT
 
-Taken: the procedure and the summary template of this skill, adapted as the `summarize-paper` skill
-(`src/maxwells_demon/data/skills/summarize-paper/`). Changes: the template moved into `demon new summary`;
+Taken: the procedure and the summary template of this skill, adapted as the template of
+`demon new summary` (its licence also ships in `src/maxwells_demon/data/skills/paper/`). Changes:
 the BibTeX block and figure extraction were dropped; physics sections were added (definitions and
 conventions, key equations, parameter regimes, map of the full text); the length target is 600 words
 (upstream 300-400).

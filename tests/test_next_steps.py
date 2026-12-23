@@ -47,7 +47,7 @@ def test_empty_project_has_no_steps(project):
 def test_setup_pending_is_first_next_line_in_status(project):
     out = status_text(project)
     tail = out[out.index("Next:"):].splitlines()
-    assert tail[1] == "- setup pending → `setup-project` (you run it with the user; never delegate)"
+    assert tail[1] == "- setup pending → `demon` skill, `setup.md` (interview the user yourself)"
     _study(project)
     tail = (out := status_text(project))[out.index("Next:"):].splitlines()
     assert tail[1].startswith("- setup pending") and tail[2].startswith("- S-001 draft")
@@ -55,18 +55,18 @@ def test_setup_pending_is_first_next_line_in_status(project):
 
 def test_draft_confirmatory(project):
     sid = _study(project)
-    assert f"{sid} draft → fill prereg (`preregister`), then `demon lock {sid}`" in _steps(project)
+    assert f"{sid} draft → fill prereg.md, then `demon lock {sid}`" in _steps(project)
 
 
 def test_draft_exploratory(project):
     sid = _study(project, mode="exploratory")
     assert any(s.startswith(f"{sid} exploratory → `demon run {sid} --exploratory -- …`")
-               and "(researcher)" in s for s in _steps(project))
+               for s in _steps(project))
 
 
 def test_locked_study(project):
     sid = _study(project, status="preregistered")
-    assert f"{sid} locked → `demon run {sid} -- …` (researcher)" in _steps(project)
+    assert f"{sid} locked → `demon run {sid} -- …`" in _steps(project)
 
 
 def test_running_study(project):
@@ -82,7 +82,7 @@ def test_running_exploratory_closes(project):
 
 def test_analysed_study(project):
     sid = _study(project, status="analysed")
-    assert any(s.startswith(f"{sid} analysed → L1 review (`review`, reviewer)")
+    assert any(s.startswith(f"{sid} analysed → L1 review (reviewer)")
                and f"`demon study reviewed {sid}`" in s for s in _steps(project))
 
 
@@ -103,7 +103,7 @@ def test_closed_study_awaits_user_approval(project):
     data.update(mode="exploratory", status="closed", verdict="exploratory")
     write_yaml(sdir / "study.yaml", data)
     commit_all(project, "closed")
-    assert "S-001 closed → L1 review (`review`, reviewer)" in _steps(project)
+    assert "S-001 closed → L1 review (reviewer)" in _steps(project)
     _pass_review(project, "S-001")
     assert _steps(project)[0] == "S-001 reviewed → you: `demon approve S-001`"
     _approve(project, "S-001")
@@ -117,7 +117,7 @@ def test_promoted_claim_review_then_approve(project):
     meta.update(status="measured", source={"study": sid, "run": "R-x"})
     write_md(p, meta, body)
     commit_all(project, "claim")
-    assert "C-0001 measured → L1 review (`review`, reviewer)" in _steps(project)
+    assert "C-0001 measured → L1 review (reviewer)" in _steps(project)
     _pass_review(project, "C-0001")
     assert _steps(project)[0] == "C-0001 reviewed → you: `demon approve C-0001`"
 
@@ -126,14 +126,14 @@ def test_promoted_claim_review_then_approve(project):
 def test_approved_claim_not_in_paper(project):
     sid, run = closed_study(project)
     cid = approved_claim(project, sid, run)
-    assert f"{cid} approved, not in a paper → `new-paper`" in _steps(project)
+    assert f"{cid} not in a paper yet → `demon new paper` (`paper`)" in _steps(project)
     make_paper(project, "p", studies=[sid], claims=[cid])
     assert not any("not in a paper" in s for s in _steps(project))
 
 
 def test_reviewed_paper_export(project):
     make_paper(project, "paper-a")
-    assert "paper-a draft, not reviewed → L2 review (`export-paper`)" in _steps(project)
+    assert "paper-a draft, not reviewed → L2 review (reviewer)" in _steps(project)
     assert not any("demon export" in s for s in _steps(project))
     l2_review(project, "paper-a")
     steps = next_steps(project, errors=0)
@@ -146,7 +146,7 @@ def test_reviewed_paper_export(project):
 @pytest.mark.slow
 def test_closed_approved_study_without_claim(project):
     sid, run = closed_study(project)
-    assert f"{sid} closed, no claim yet → `claim` (researcher)" in _steps(project)
+    assert f"{sid} closed, no claim yet → `demon new claim`" in _steps(project)
     approved_claim(project, sid, run)
     assert not any("no claim yet" in s for s in _steps(project))
 

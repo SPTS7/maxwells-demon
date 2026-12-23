@@ -6,4 +6,4 @@
 
 ## This project
 
-Not set up yet — run the setup-project skill.
+Not set up yet: follow setup.md of the demon skill.

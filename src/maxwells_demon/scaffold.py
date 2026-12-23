@@ -10,7 +10,7 @@ from maxwells_demon import __version__, gitutil, migrations, state, sync
 from maxwells_demon.managed import render_block
 from maxwells_demon.resources import data_dir
 from maxwells_demon.frontmatter import write_yaml
-from maxwells_demon.model.config import DemonConfig
+from maxwells_demon.model.config import DemonConfig, ReviewPolicy
 from maxwells_demon.project import Project
 from maxwells_demon.versioning import VersionError
 
@@ -19,7 +19,7 @@ DIRS = ["decisions", "claims", "studies", "papers", "library", "tests",
         ".demon/agents", ".demon/skills", ".demon/cache"]
 
 # Run outputs are evidence: their bytes must be exactly what the run produced.
-GITATTRIBUTES = "* text=auto eol=lf\nstudies/*/runs/** -text\n"
+GITATTRIBUTES = "* text=auto eol=lf\nstudies/*/runs/** -text\nexplore/** -text\n"
 
 HOOK_MARKER = "# maxwells-demon pre-commit hook"
 HOOK = f"""#!/bin/sh
@@ -186,7 +186,8 @@ def template_files(name: str) -> dict[str, str]:
 
 def new_config() -> DemonConfig:
     """The config a new project gets."""
-    return DemonConfig(toolkit_version=__version__, layout=migrations.latest())
+    return DemonConfig(toolkit_version=__version__, layout=migrations.latest(),
+                       review=ReviewPolicy(policy="paper"))
 
 
 def _scaffold(root: Path, name: str, identity: tuple[str, str] | None = None) -> Project:

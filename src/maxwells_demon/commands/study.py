@@ -34,7 +34,11 @@ def register(app: typer.Typer) -> None:
         _advance(study_id, "reviewed")
 
     @sub.command("close")
-    def close(study_id: str = typer.Argument(..., metavar="SID")) -> None:
-        """Close a reviewed study (an exploratory study closes directly)."""
-        _advance(study_id, "closed")
-        typer.echo(f"ask the user to run: demon approve {study_id}")
+    def close(study_id: str = typer.Argument(..., metavar="SID"),
+              verdict: str = typer.Option(None, "--verdict",
+                                          help="supported, refuted or inconclusive")) -> None:
+        """Close a study with its verdict (needs verdict.md and a confirmatory run). With
+        `review.policy: each`, close a reviewed study."""
+        _advance(study_id, "closed", verdict)
+        if Project.find(Path.cwd()).config.review.policy == "each":
+            typer.echo(f"ask the user to run: demon approve {study_id}")

@@ -14,9 +14,10 @@ from maxwells_demon.adopt import load_adopt_state, load_mapping
 from maxwells_demon.adopt import start as start_mod
 from maxwells_demon.adopt.mapping import (NEEDS_ANSWER, label_counts, label_hits, pending_lines,
                                           problems, resolve, show_batch)
+from maxwells_demon.frontmatter import read_md
 from maxwells_demon.gitutil import GitError
 from maxwells_demon.project import Project
-from maxwells_demon.resources import load_skills
+from maxwells_demon.resources import data_dir
 from maxwells_demon.sync import SyncError
 from maxwells_demon.versioning import VersionError
 
@@ -71,11 +72,13 @@ def register(app: typer.Typer) -> None:
     @adopt.command("guide")
     @_guarded
     def guide() -> None:
-        """Print the import procedure for the agent (the adopt-project skill)."""
-        skill = load_skills(_proj()).get("adopt-project")
-        if skill is None:
-            raise AdoptError("adopt-project skill not found")
-        typer.echo(skill.body.rstrip("\n"))
+        """Print the import procedure for the agent."""
+        own = _proj().root / ".demon" / "skills" / "adopt-project" / "SKILL.md"
+        if own.is_file():  # a project may override the guide
+            typer.echo(read_md(own)[1].strip("\n"))
+            return
+        text = (data_dir() / "guides" / "adopt.md").read_text(encoding="utf-8")
+        typer.echo(text.rstrip("\n"))
 
     @adopt.command("inventory")
     @_guarded

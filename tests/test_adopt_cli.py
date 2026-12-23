@@ -141,12 +141,13 @@ def test_commands_outside_an_import(project, monkeypatch):
         assert "no import in progress" in r.output
 
 
-def test_guide_prints_the_skill_body(messy, monkeypatch):
-    from maxwells_demon.resources import load_skills
+def test_guide_prints_the_shipped_guide(messy, monkeypatch):
+    from maxwells_demon.resources import data_dir
     st.start(messy.root)
     r = run(messy.root, monkeypatch, "guide")
     assert r.exit_code == 0, r.output
-    assert r.output.strip() == load_skills()["adopt-project"].body.strip()
+    assert r.output.strip() == (data_dir() / "guides" / "adopt.md").read_text(
+        encoding="utf-8").strip()
 
 
 def test_guide_uses_project_override(messy, monkeypatch):

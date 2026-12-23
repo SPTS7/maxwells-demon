@@ -9,7 +9,7 @@ from maxwells_demon.model.skill import SkillDef
 HOOK_COMMANDS = {"SessionStart": "demon hook session-start",
                  "PreToolUse": "demon hook pre-tool-use",
                  "Stop": "demon hook stop"}
-PRETOOL_MATCHER = "Edit|Write|MultiEdit|Bash"
+PRETOOL_MATCHER = "Edit|Write|MultiEdit|Bash|PowerShell"
 BUILTIN_TOOLS = {"read": ["Read", "Grep", "Glob"], "edit": ["Edit", "Write"],
                  "shell": ["Bash"], "web": ["WebSearch", "WebFetch"]}
 _DEMON_PREFIX = "demon hook "

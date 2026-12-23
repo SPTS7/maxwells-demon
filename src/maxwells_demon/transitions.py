@@ -67,6 +67,23 @@ def _plan(project: Project, sid: str, sdir, meta: StudyMeta, to: str,
             raise TransitionError(f"{sid} is {status}; an exploratory study closes from "
                                   "draft, running or analysed")
         return {"status": "closed", "verdict": "exploratory"}
+    if to == "closed" and project.config.review.policy == "paper":
+        # One step: the paper's review covers the study.
+        if status not in ("running", "analysed", "reviewed"):
+            raise TransitionError(f"{sid} is {status}; close follows a successful "
+                                  f"confirmatory run: demon run {sid} -- <command>")
+        verdict = verdict or meta.verdict
+        if verdict not in CONFIRMING:
+            raise TransitionError(f"{sid} needs a verdict: demon study close {sid} --verdict "
+                                  "supported|refuted|inconclusive")
+        if meta.verdict not in (None, verdict):
+            raise TransitionError(f"{sid} already has the verdict {meta.verdict!r}")
+        problem = _verdict_md_problem(project, sid, sdir)
+        problems = [problem] if problem else verdict_problems(
+            project, meta.model_copy(update={"status": "closed", "verdict": verdict}))
+        if problems:
+            raise TransitionError("; ".join(problems))
+        return {"status": "closed", "verdict": verdict}
     if to == "analysed":
         if status != "running":
             raise TransitionError(

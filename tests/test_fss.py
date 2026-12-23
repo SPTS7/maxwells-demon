@@ -9,7 +9,7 @@ import pytest
 
 from maxwells_demon.resources import data_dir
 
-PATH = data_dir() / "skills" / "convergence" / "scripts" / "fss.py"
+PATH = data_dir() / "skills" / "statistics" / "scripts" / "fss.py"
 _spec = importlib.util.spec_from_file_location("_demon_fss", PATH)
 fss = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(fss)

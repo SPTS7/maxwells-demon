@@ -36,7 +36,8 @@ from maxwells_demon.cache import file_sha256, object_path
 from maxwells_demon.checks import run_checks
 from maxwells_demon.checks.numbers import NUMBER_TAG, TAG
 from maxwells_demon.checks.paper_numbers import legacy_pattern, quotes, strip_tags
-from maxwells_demon.checks.paper_review import qualifying_review, review_problem
+from maxwells_demon.checks.paper_review import (approval_problem, qualifying_review,
+                                                review_problem)
 from maxwells_demon.checks.records import load_records, load_runs, study_dirs
 from maxwells_demon.figures import FigureError, resolve_runs
 from maxwells_demon.latex import convert
@@ -432,6 +433,8 @@ def build_export(project: Project, slug: str, out: Path, include: list[str] = ()
     problem = review_problem(project, slug)
     if problem:
         blockers.append(problem)
+    elif unapproved := approval_problem(project, slug):
+        blockers.append(unapproved)
     if blockers:
         raise ExportError(blockers)
     review = qualifying_review(project, slug)

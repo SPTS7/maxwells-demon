@@ -9,7 +9,7 @@ import pytest
 
 from maxwells_demon.resources import data_dir
 
-PATH = data_dir() / "skills" / "uncertainty" / "scripts" / "blocking.py"
+PATH = data_dir() / "skills" / "statistics" / "scripts" / "blocking.py"
 _spec = importlib.util.spec_from_file_location("_demon_blocking", PATH)
 blocking = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(blocking)

@@ -262,7 +262,7 @@ def test_cited_without_summary_warns_once_per_key(project):
     out = _msgs(_lit(project), "citations")
     assert len(out) == 1
     assert out[0][0] == "warning"
-    assert out[0][2] == f"{key} is cited but has no summary (summarize-paper)"
+    assert out[0][2] == f"{key} is cited but has no summary (demon new summary)"
 
 
 def test_rules_are_fast(project):

@@ -12,7 +12,9 @@ from pathlib import Path
 from maxwells_demon import gitutil
 from maxwells_demon.checks import Finding, register
 from maxwells_demon.checks.claims import (_LEVEL, _after, _in_history, _substantive,
-                                          committed_review_records)
+                                          approval_commits, committed_review_records,
+                                          per_paper)
+from maxwells_demon.checks.records import study_dirs
 from maxwells_demon.papers import PaperError, PaperRecord, get_paper, load_papers
 
 LEAVING = ("submitted", "published")
@@ -24,6 +26,11 @@ def paper_paths(project, rec: PaperRecord) -> list[Path]:
     out = [rec.dir / "paper.yaml", rec.dir / "manuscript", rec.dir / "figures"]
     claims = rec.model.claims if rec.model is not None else []
     out += [p for p in (project.claims_dir / f"{cid}.md" for cid in claims) if p.is_file()]
+    if per_paper(project) and rec.model is not None:  # the review covers the studies too
+        dirs = study_dirs(project)
+        out += [p for sid in rec.model.studies if sid in dirs
+                for p in (dirs[sid] / "study.yaml", dirs[sid] / "prereg.md",
+                          dirs[sid] / "amendments", dirs[sid] / "verdict.md") if p.exists()]
     return out
 
 
@@ -89,6 +96,8 @@ def _qualifying(project, rec: PaperRecord, last: str | None) -> str | None:
         # only the paper's own reviews/ folder counts
         if r.path.parent != home or rv.result != "passed" or _LEVEL[rv.level] < need:
             continue
+        if per_paper(project) and rv.findings.major:
+            continue  # the only review there is: a major finding stays blocking
         try:
             ok = (_after(project.root, last, rv.reviewed_commit)
                   and _in_history(project.root, rv.reviewed_commit)
@@ -109,6 +118,39 @@ def qualifying_review(project, slug: str) -> str | None:
         return _qualifying(project, rec, paper_last_change(project, rec))
     except (PaperError, gitutil.GitError):
         return None
+
+
+def paper_approved(project, rec: PaperRecord) -> bool:
+    """A person approved the paper (`demon approve <slug>`) after its qualifying review
+    and its last change."""
+    try:
+        last = paper_last_change(project, rec)
+        if _qualifying(project, rec, last) is None:
+            return False
+        return any(_after(project.root, last, c) and _still_current(project, rec, c)
+                   for c in approval_commits(project, rec.slug))
+    except gitutil.GitError:
+        return False
+
+
+def approved_through_paper(project, target_id: str) -> bool:
+    """An approved paper lists `target_id` (a claim or a study)."""
+    return any(target_id in (*rec.model.claims, *rec.model.studies)
+               and paper_approved(project, rec)
+               for rec in load_papers(project) if not rec.error)
+
+
+def approval_problem(project, slug: str) -> str | None:
+    """With one approval per paper: why the paper is not approved, else None."""
+    if not per_paper(project):
+        return None
+    try:
+        rec = get_paper(project, slug)
+    except PaperError as e:
+        return str(e)
+    if paper_approved(project, rec):
+        return None
+    return f"{slug} is not approved after its review (the user runs: demon approve {slug})"
 
 
 def _problem(project, rec: PaperRecord) -> str | None:
@@ -142,7 +184,7 @@ def paper_review(project) -> list[Finding]:
     for rec in load_papers(project):
         if rec.error or rec.model.status not in LEAVING:
             continue
-        msg = _problem(project, rec)
+        msg = _problem(project, rec) or approval_problem(project, rec.slug)
         if msg:
             out.append(Finding("error", "paper-review", rec.rel, msg))
     return out

@@ -162,7 +162,7 @@ def test_status_counts_papers_to_summarise(project):
     refs = store.load_refs(project)
     refs[key] = refs[key].model_copy(update={"status": "have"})
     store.save_refs(project, refs)
-    assert refresh.status_line(project) == "literature: 1 to summarise (summarize-paper)"
+    assert refresh.status_line(project) == "literature: 1 to summarise (demon new summary)"
 
 
 def test_status_silent_without_literature(project):

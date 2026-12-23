@@ -414,4 +414,4 @@ def test_pi_skill_names_and_descriptions_meet_limits():
         assert re.match(_PI_NAME, name) and len(name) <= 64, name
         assert 0 < len(desc.strip()) <= 1024, (name, len(desc))
         names.add(name)
-    assert any(n.startswith("role-") for n in names) and len(names) > 20
+    assert any(n.startswith("role-") for n in names) and len(names) >= 4

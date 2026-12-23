@@ -13,6 +13,12 @@ class Budgets(BaseModel):
 
 
 class ReviewPolicy(BaseModel):
+    # "paper": one independent review and one human approval per paper, covering the
+    # studies and claims it lists. "each": every study and claim is reviewed and approved
+    # on its own (demon <= 0.5; what a config without the key means).
+    policy: Literal["paper", "each"] = "each"
+    # Whether `demon lock` refuses a preregistration without a passed review.
+    prereg: Literal["optional", "required"] = "optional"
     promotion_level: Literal["L1", "L2"] = "L1"
     external_level: Literal["L1", "L2"] = "L2"
 
@@ -28,7 +34,7 @@ class DemonConfig(BaseModel):
     store: str = ".demon/store"
     cache_exclude: list[str] = Field(default_factory=lambda: [
         "studies/*/runs/**", "studies/*/reviews/**", "log/**",
-        "archive/**", "literature/**", "**/*.md", "studies/*/study.yaml", "papers/**"])
+        "archive/**", "literature/**", "explore/**", "**/*.md", "studies/*/study.yaml", "papers/**"])
     large_file_bytes: int = 1_000_000
     harnesses: list[Literal["claude-code", "generic", "gemini-cli", "antigravity",
                             "opencode", "pi"]] = Field(default_factory=lambda: ["claude-code"])

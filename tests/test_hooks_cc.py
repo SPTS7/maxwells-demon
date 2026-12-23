@@ -66,7 +66,7 @@ def test_session_start_setup_pending_line_first(project):
     code, out, _ = hooks.session_start({"cwd": str(project.root)})
     assert code == 0
     assert out.splitlines()[0] == (
-        "Setup pending: before any other work, run the setup-project skill yourself in "
+        "Setup pending: before any other work, follow setup.md of the demon skill in "
         "this conversation (it interviews the user; do not delegate it).")
 
 

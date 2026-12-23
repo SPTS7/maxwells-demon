@@ -329,6 +329,55 @@ def approval_summary(project: Project, target_id: str) -> str:
     return _cap(lines, _rel(project, sdir))
 
 
+def _approve_paper(project: Project, slug: str, input_fn) -> str:
+    """One sign-off for a paper and the studies and claims it lists."""
+    from maxwells_demon.checks.paper_review import qualifying_review, review_problem
+    from maxwells_demon.papers import get_paper
+    if problem := review_problem(project, slug):
+        raise ApproveError(problem)
+    rec = get_paper(project, slug)
+    lines = [f"Paper {slug}: {rec.model.title}",
+             f"Review: {qualifying_review(project, slug)}"]
+    problems: list[str] = []
+    for r in committed_review_records(project, slug):
+        rv = r.model
+        lines.append(f"  {rv.id} {rv.level} {rv.result} by {rv.by} ({rv.reviewer}): "
+                     f"fatal={rv.findings.fatal}, major={rv.findings.major}, "
+                     f"minor={rv.findings.minor} {_rel(project, r.path)}")
+    for sid in rec.model.studies:
+        sdir = _study_dir(project, sid)
+        if sdir is None:
+            problems.append(f"no study {sid}")
+            continue
+        s = StudyMeta(**read_yaml(sdir / "study.yaml"))
+        problems += verdict_problems(project, s)
+        problems += _study_problems(project, sdir, s, True)
+        lines += ["", f"Study {sid} ({s.status}): {s.verdict}",
+                  *_prereg_lines(project, sdir, sid), *_amendment_lines(project, sdir, s)]
+    lines.append("")
+    for cid in rec.model.claims:
+        path = project.claims_dir / f"{cid}.md"
+        if not path.is_file():
+            problems.append(f"no claim {cid}")
+            continue
+        c = Claim(**read_md(path)[0])
+        lines.append(f"Claim {cid} ({c.status}): {c.statement}  {dict(c.values)}")
+    if problems:
+        raise ApproveError("cannot approve: " + "; ".join(problems))
+    print("\n".join(lines))
+    return _sign(project, slug, input_fn)
+
+
+def _sign(project: Project, target_id: str, input_fn) -> str:
+    if input_fn(f"Type 'yes' to approve {target_id}: ").strip() != "yes":
+        raise ApproveError("aborted: approval not given")
+    return gitutil.commit(
+        project.root, [], f"approve: {target_id}",
+        {"Demon-Approved": target_id, "Demon-Approver": gitutil.user_name(project.root)},
+        allow_empty=True, sign=project.config.require_signed_approvals,
+        verify=False)  # an empty bookkeeping commit: nothing for the hook to check
+
+
 def latest_approval(project: Project, target_id: str) -> str | None:
     commits = approval_commits(project, target_id)
     return commits[0] if commits else None
@@ -339,6 +388,8 @@ def approve(project: Project, target_id: str, *, stdin=sys.stdin, input_fn=input
         raise ApproveError("demon approve must be run by a person in an interactive terminal")
     if (not target_id.startswith(("C-", "S-")) and _SLUG.match(target_id)
             and (project.root / "papers" / target_id).is_dir()):
+        if project.config.review.policy == "paper":
+            return _approve_paper(project, target_id, input_fn)
         level = project.config.review.external_level
         raise ApproveError(f"papers are not approved; {target_id} needs an {level} review, "
                            "then demon export")
@@ -387,10 +438,4 @@ def approve(project: Project, target_id: str, *, stdin=sys.stdin, input_fn=input
         if problems:
             raise ApproveError("cannot approve: " + "; ".join(problems))
     print(summary)
-    if input_fn(f"Type 'yes' to approve {target_id}: ").strip() != "yes":
-        raise ApproveError("aborted: approval not given")
-    return gitutil.commit(
-        project.root, [], f"approve: {target_id}",
-        {"Demon-Approved": target_id, "Demon-Approver": gitutil.user_name(project.root)},
-        allow_empty=True, sign=project.config.require_signed_approvals,
-        verify=False)  # an empty bookkeeping commit: nothing for the hook to check
+    return _sign(project, target_id, input_fn)

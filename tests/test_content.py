@@ -33,7 +33,7 @@ def test_agent_size(name):
 
 @pytest.mark.parametrize("name", sorted(SKILLS))
 def test_skill_size(name):
-    assert _tokens(SKILLS[name].files["SKILL.md"]) <= 800, name
+    assert _tokens(SKILLS[name].files["SKILL.md"]) <= 1000, name
 
 
 def test_descriptions_one_line():
@@ -57,19 +57,25 @@ def test_no_return_contract_in_shipped_text():
         assert RETURN_CONTRACT not in text, where
 
 
-
-def _nested_parens(text: str) -> bool:
-    depth = 0
-    for c in text:
-        if c == "(":
-            depth += 1
-            if depth > 1:
-                return True
-        elif c == ")":
-            depth = max(depth - 1, 0)
-    return False
+def test_standing_prompts_stay_small():
+    """Every session pays for the managed block and the descriptions; a skill is paid for
+    when loaded. The caps are what keeps this package from growing back."""
+    from maxwells_demon.resources import data_dir
+    block = (data_dir() / "agents_block.md").read_text(encoding="utf-8")
+    standing = block + "".join(s.description for s in SKILLS.values()) + "".join(
+        a.description for a in AGENTS.values())
+    assert _tokens(standing) <= 600
+    assert sum(_tokens(s.files["SKILL.md"]) for s in SKILLS.values()) <= 2600
 
 
-def test_claim_skill_has_no_nested_parentheses():
-    text = SKILLS["claim"].files["SKILL.md"]
-    assert not any(_nested_parens(line) for line in text.splitlines())
+def test_skills_name_only_scripts_that_ship():
+    import re
+    for name, s in SKILLS.items():
+        named = set(re.findall(r"`(?:scripts/)?([a-z_]+\.(?:py|mplstyle))`", s.body))
+        shipped = {p.split("/")[-1] for p in s.files if p.startswith("scripts/")}
+        assert named == shipped, name
+
+
+def test_the_borrowed_summary_template_keeps_its_licence():
+    text = SKILLS["paper"].files["LICENSE-academic-article-summarizer.txt"]
+    assert "Permission is hereby granted" in text and "furansa" in text

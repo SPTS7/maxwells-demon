@@ -44,16 +44,15 @@ def test_fresh_project_is_in_sync_and_clean(fresh):
     assert "already in sync" in demon("sync")
     agents_md = (fresh / "AGENTS.md").read_text(encoding="utf-8")
     assert math.ceil(len(agents_md) / 4) <= 2500
-    assert len([p for p in (fresh / ".claude" / "agents").iterdir() if p.is_file()]) == 6
+    assert len([p for p in (fresh / ".claude" / "agents").iterdir() if p.is_file()]) == 1
     skills = {p.name for p in (fresh / ".claude" / "skills").iterdir() if p.is_dir()}
-    assert len(skills) == 31
-    assert {"new-paper", "paper-writing", "figure-style", "export-paper"} <= skills
+    assert skills == {"demon", "paper", "statistics"}
     assert gitutil.is_clean(fresh)
 
 
 def test_session_start_on_fresh_project_mentions_setup(fresh):
     out = demon("hook", "session-start", input=json.dumps({"cwd": str(fresh)}))
-    assert "setup-project" in out and "Setup pending" in out
+    assert "setup.md" in out and "Setup pending" in out
 
 
 def _hook_commands(root):
@@ -97,9 +96,6 @@ def test_mcp_add_updates_mcp_json_and_tools(fresh):
     assert "synced" in out
     servers = json.loads((fresh / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]
     assert servers["lit"]["command"] == "uvx"
-    researcher = (fresh / ".claude" / "agents" / "researcher.md").read_text(encoding="utf-8")
-    tools_line = next(ln for ln in researcher.splitlines() if ln.startswith("tools:"))
-    assert "mcp__lit__search" in tools_line
     body = gitutil.git(fresh, "log", "-1", "--format=%B")
     assert "Demon-Sync:" in body
     changed = gitutil.git(fresh, "show", "--name-only", "--format=", "HEAD").split()
@@ -123,7 +119,7 @@ def test_upgrade_path(fresh, monkeypatch):
 
 
 def test_setup_skill_order_with_two_harnesses(fresh, monkeypatch):
-    """The setup-project skill's steps after the user's yes, in its exact order, with a
+    """The steps of setup.md after the user's yes, in its exact order, with a
     harness change in the drafts: sync --no-commit, one setup commit (through the real
     pre-commit hook), mcp add per preset, setup done."""
     import os
@@ -138,7 +134,7 @@ def test_setup_skill_order_with_two_harnesses(fresh, monkeypatch):
     assert shutil.which("demon"), "the pre-commit hook needs demon on PATH to actually run"
     agents = fresh / "AGENTS.md"
     agents.write_text(agents.read_text(encoding="utf-8").replace(
-        "Not set up yet — run the setup-project skill.", "Muon g-2 analysis."),
+        "Not set up yet: follow setup.md of the demon skill.", "Muon g-2 analysis."),
         encoding="utf-8")
     with (fresh / "PLAN.md").open("a", encoding="utf-8") as f:
         f.write("| Q-01 | What is a_mu? | active | |\n")
@@ -173,7 +169,7 @@ def test_opencode_and_pi_through_the_cli(fresh):
     assert "trust this project" in out
     demon("mcp", "add", "arxiv")
     assert (fresh / ".opencode" / "skills" / "role-reviewer" / "SKILL.md").is_file()
-    assert (fresh / ".pi" / "skills" / "claim" / "SKILL.md").is_file()
+    assert (fresh / ".pi" / "skills" / "demon" / "SKILL.md").is_file()
     assert "arxiv" in json.loads((fresh / "opencode.json").read_text(encoding="utf-8"))["mcp"]["servers"]
     assert "arxiv" in json.loads((fresh / ".pi" / "mcp.json").read_text(encoding="utf-8"))["mcpServers"]
     assert "already in sync" in demon("sync")

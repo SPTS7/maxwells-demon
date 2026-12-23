@@ -22,7 +22,7 @@ def register(app: typer.Typer) -> None:
         if proj.hook_warning:
             typer.echo(f"warning: pre-commit hook not installed ({proj.hook_warning})", err=True)
         typer.echo(f"Next: cd {name} && claude   (the session opens the setup conversation)")
-        typer.echo("Other harnesses: ask the agent to run the setup-project skill "
+        typer.echo("Other harnesses: ask the agent to follow setup.md of the demon skill "
                    "(see AGENTS.md).")
         if warn := pdftotext_warning():
             typer.echo(f"warning: {warn}", err=True)

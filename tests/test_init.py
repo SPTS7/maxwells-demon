@@ -120,7 +120,7 @@ def test_init_writes_agents_md_with_block_and_project_section(tmp_path):
     block = render_block(list(load_skills()), None)  # claude-code lists skills itself
     assert f"{START}\n{block}\n{END}" in text
     assert text.index(END) < text.index("## This project")
-    assert text.rstrip().endswith("Not set up yet — run the setup-project skill.")
+    assert text.rstrip().endswith("Not set up yet: follow setup.md of the demon skill.")
 
 
 def test_claude_md_imports_agents(tmp_path):
@@ -152,7 +152,7 @@ def test_init_prints_setup_hint(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     r = CliRunner().invoke(app, ["init", "demo"])
     assert "Next: cd demo && claude   (the session opens the setup conversation)" in r.output
-    assert ("Other harnesses: ask the agent to run the setup-project skill (see AGENTS.md)."
+    assert ("Other harnesses: ask the agent to follow setup.md of the demon skill (see AGENTS.md)."
             in r.output)
 
 
@@ -179,7 +179,7 @@ def _setup_done(project):
 def test_setup_done_refused_with_placeholder(project):
     r = _setup_done(project)  # fixture adds Q-01 but AGENTS.md is still the placeholder
     assert r.exit_code == 1
-    assert "setup-project" in r.output
+    assert "setup.md" in r.output
     assert "setup: pending" in (project.root / ".demon/config.yaml").read_text()
 
 
@@ -187,7 +187,7 @@ def test_setup_done_refused_without_question(tmp_path, monkeypatch):
     p = init_project(tmp_path / "p", "p")
     agents = p.root / "AGENTS.md"
     agents.write_text(agents.read_text().replace(
-        "Not set up yet — run the setup-project skill.", "Muon g-2 analysis."))
+        "Not set up yet: follow setup.md of the demon skill.", "Muon g-2 analysis."))
     monkeypatch.chdir(p.root)
     r = CliRunner().invoke(app, ["setup", "done"])
     assert r.exit_code == 1 and "Q-" in r.output
@@ -196,7 +196,7 @@ def test_setup_done_refused_without_question(tmp_path, monkeypatch):
 def test_setup_done_commits_trailer(project, monkeypatch):
     agents = project.root / "AGENTS.md"
     agents.write_text(agents.read_text().replace(
-        "Not set up yet — run the setup-project skill.", "Muon g-2 analysis."))
+        "Not set up yet: follow setup.md of the demon skill.", "Muon g-2 analysis."))
     r = _setup_done(project)
     assert r.exit_code == 0, r.output
     assert "setup: done" in (project.root / ".demon/config.yaml").read_text()
@@ -249,7 +249,7 @@ def test_new_project_checks_clean(tmp_path):
 def _fill_agents(project):
     agents = project.root / "AGENTS.md"
     agents.write_text(agents.read_text(encoding="utf-8").replace(
-        "Not set up yet — run the setup-project skill.", "Muon g-2 analysis."), encoding="utf-8")
+        "Not set up yet: follow setup.md of the demon skill.", "Muon g-2 analysis."), encoding="utf-8")
 
 
 def test_setup_done_skips_hook_after_preflight(project):
@@ -314,7 +314,7 @@ def test_setup_done_needs_a_question_table_row(tmp_path, monkeypatch):
     p = init_project(tmp_path / "p", "p")
     agents = p.root / "AGENTS.md"
     agents.write_text(agents.read_text().replace(
-        "Not set up yet — run the setup-project skill.", "Muon g-2 analysis."))
+        "Not set up yet: follow setup.md of the demon skill.", "Muon g-2 analysis."))
     with (p.root / "PLAN.md").open("a", encoding="utf-8") as f:
         f.write("\nWe will add Q-01 later.\n")
     monkeypatch.chdir(p.root)

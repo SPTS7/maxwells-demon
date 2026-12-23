@@ -30,8 +30,10 @@ pass when they are broken:
   re-run it with `demon run --verify <run_id>` and get the same bytes.
 - **Every number in the paper is checked.** A result is written `1.23 [C-0001]`, and `demon check`
   compares it with the claim and the run behind it. Untagged result numbers are reported.
-- **A person signs off.** A separate reviewer role audits studies, claims and papers; a human
-  types `demon approve`, and a paper is exported only after a passed review of its final text.
+- **A person signs off.** One independent reviewer audits each paper with the studies and claims
+  behind it; a human types `demon approve` once, and only then is the paper exported.
+- **The model does the work.** One role, three short skills and a 200-word standing prompt. `demon`
+  records and checks; it does not teach a capable model statistics or split it into a team.
 - **Markdown in, LaTeX out.** You write in Markdown; `demon export` builds a standalone companion
   folder with a LaTeX draft.
 
@@ -137,7 +139,7 @@ uv tool install .
 
 ```bash
 demon init my-project --author "Your Name <you@example.com>"   # 1. project, git repo, hooks, harness files
-cd my-project && claude          # 2. the setup agent interviews you and writes PLAN.md (Q-01)
+cd my-project && claude          # 2. the agent interviews you and writes PLAN.md (Q-01)
 demon new study first --question Q-01    # 3. creates studies/S-001-first/
 $EDITOR studies/S-001-first/prereg.md    # 4. hypothesis, predictions, falsification criterion
 git add -A && git commit -m "prereg"     # 5. a locked study needs a clean tree
@@ -146,7 +148,7 @@ demon lock S-001                         # 6. commits the lock; the prereg hash 
 
 `--author` is optional; without it the first commit uses your global git identity. Step 2 is an
 agent session: the agent runs `demon setup done` itself when the interview is over. With another
-harness, open the folder in your tool and ask the agent to run the `setup-project` skill; see
+harness, open the folder in your tool and ask the agent to follow `setup.md` of the `demon` skill; see
 [Using it with your agent](#using-it-with-your-agent). `demon lock` refuses a prediction or
 falsification criterion that contains no number.
 
@@ -164,7 +166,7 @@ its own commit (the demo README lists the two run IDs).
 
 Set `harnesses` in `.demon/config.yaml` (a list; `demon init` starts with `claude-code`), run
 `demon sync`, and open the project folder in your tool. `demon sync` writes the files in the
-[table below](#harnesses). In every harness the agent maps what you say to a skill (see
+[table below](#harnesses). In every harness you speak plainly (see
 [Just say what you want](#just-say-what-you-want)). Facts about each tool are in
 [docs/harnesses.md](docs/harnesses.md).
 
@@ -180,7 +182,7 @@ setup conversation. This is the only harness with hooks.
 Gemini CLI reads `GEMINI.md`, not `AGENTS.md`, so `demon sync` adds `AGENTS.md` to `context.fileName`
 in `.gemini/settings.json`. It also writes skills in `.gemini/skills/`, roles as `role-<name>`
 skills, and MCP servers under `mcpServers` in `.gemini/settings.json`. No hooks. Run `gemini` in the
-project and ask it to run the `setup-project` skill.
+project and ask it to follow `setup.md` of the `demon` skill.
 
 Its documentation says Gemini CLI was succeeded by the Antigravity CLI (`agy`) on 2026-06-18; the
 adapter stays for projects still on it.
@@ -189,8 +191,7 @@ adapter stays for projects still on it.
 
 Antigravity reads `AGENTS.md` unprompted. `demon sync` writes skills in `.agents/skills/`, roles as
 `role-<name>` skills, and MCP servers in `.agents/mcp_config.json` (servers that need env vars are
-printed as notes instead). No hooks. Run `agy` in the project and ask it to run the `setup-project`
-skill.
+printed as notes instead). No hooks. Run `agy` in the project and ask it to follow `setup.md` of the `demon` skill.
 
 ### OpenCode (`opencode`)
 
@@ -198,27 +199,27 @@ OpenCode reads `AGENTS.md` unprompted. `demon sync` writes skills in `.opencode/
 `role-<name>` skills, and MCP servers under `mcp.servers` in `opencode.json`. If your
 `opencode.json` uses the flat V1 `mcp` shape, or you only have an `opencode.jsonc`, demon does not
 edit it and prints the servers as notes. No hooks. Run `opencode` in the project and ask it to run
-the `setup-project` skill.
+`setup.md` of the `demon` skill.
 
 ### pi (`pi`)
 
 pi reads `AGENTS.md` without any setup. `demon sync` writes skills in `.pi/skills/`, roles as
 `role-<name>` skills (pi has no subagents), and MCP servers in `.pi/mcp.json`. pi loads `.pi/skills`
 and `.pi/mcp.json` only after you trust the project, so answer the prompt when you run `pi` (or run
-`/trust`). No hooks. Then ask it to run the `setup-project` skill.
+`/trust`). No hooks. Then ask it to follow `setup.md` of the `demon` skill.
 
 ### Any tool that reads `AGENTS.md` (`generic`)
 
 `demon sync` writes the `AGENTS.md` block, skills in `.agents/skills/` and roles as `role-<name>`
 skills. MCP servers are printed as notes for you to configure by hand. No hooks. Open the project
-in your tool and ask it to run the `setup-project` skill.
+in your tool and ask it to follow `setup.md` of the `demon` skill.
 
 ## Just say what you want
 
-In an agent session you never need to type `demon` commands: the agent maps your request to the
-right skill and runs the commands itself (only `demon approve` stays yours; it prints that line
+In an agent session you never need to type `demon` commands: the agent
+runs them itself (only `demon approve` stays yours; it prints that line
 ready to paste). Say "test whether the avalanche exponent depends on lattice size" and it opens
-a study, drafts the preregistration, has it reviewed and locks it; say "I dropped two PDFs in
+a study, writes the preregistration and locks it; say "I dropped two PDFs in
 literature/refs" and it runs `demon refs` and summarises them. Each reply that changes the
 project ends with `Next:` and the step `demon status` suggests. The commands below are what it
 runs for you.
@@ -226,7 +227,7 @@ runs for you.
 ## Life cycle
 
 1. `demon init <name> [--author "Name <email>"]` creates a project (git repo, pre-commit hook running `demon check --fast`,
-   harness files). Open an agent session in it: the setup agent interviews you, writes the
+   harness files). Open an agent session in it: the agent interviews you, writes the
    `## This project` block of `AGENTS.md` and the first `PLAN.md` questions (`Q-01`), then
    `demon setup done`. Without `--author`, the first commit uses your global git identity
    (printed after init); `--author` writes it into the new repository's local config first.
@@ -239,17 +240,29 @@ runs for you.
    locked amendments noted). Use `--exploratory` to look around; it never confirms anything.
    The script reads its parameters from the JSON file named by `DEMON_PARAMS` and must write its
    outputs into the directory `DEMON_RUN_DIR`; files written anywhere else are not recorded.
-5. Write `verdict.md`, commit it, and `demon study analysed S-001 --verdict supported`.
-6. `demon new review S-001 --level L1`; a reviewer fills in findings, marks it passed, and
-   commits it. Then `demon study reviewed S-001` and `demon study close S-001`.
-7. `demon new claim "<statement>"`; set its status, values and source (study and run), run
-   `demon index`, commit it, and have it reviewed the same way (`demon new review C-0001`).
-8. `demon approve S-001` / `demon approve C-0001` (a person, in a terminal) records sign-off. It
-   is refused unless a passed review postdates the last change, so any later edit needs a fresh
-   review.
-9. Quote numbers in papers as `1.23 [C-0001]` (see [Papers](#papers)); `demon index` refreshes
-   `claims/INDEX.md`.
+5. Write `verdict.md`, commit it, and `demon study close S-001 --verdict supported` (or `refuted`,
+   `inconclusive`).
+6. `demon new claim "<statement>"`; set its status, values and source (study and run), run
+   `demon index` and commit it.
+7. Quote numbers in papers as `1.23 [C-0001]` (see [Papers](#papers)). A draft may quote a claim
+   before it is approved; `demon check` warns.
+8. `demon new review <paper>`: an independent reviewer reads the paper, its claims and its studies.
+   After fixes, the next review lists only what changed and the earlier findings.
+9. `demon approve <paper>` (a person, in a terminal) signs off the paper and every claim and study
+   it lists. Any later edit to them needs a fresh review and approval.
 10. `demon check` verifies it all. Editing a locked prediction is reported as `prereg-integrity`.
+
+To look around before any of this, `demon run --explore -- <cmd>` records a run in `explore/` with
+its commit, uncommitted diff and outputs. It needs no study, and no check lets it back a claim.
+
+Two settings under `review` in `.demon/config.yaml` make this stricter:
+
+| Setting | Values |
+|---|---|
+| `policy` | `paper` (new projects): one review and one approval per paper. `each`: every study and claim is reviewed and approved on its own, through `demon study analysed`, `reviewed` and `close`. Projects made before 0.6 have no such key and stay on `each`. |
+| `prereg` | `optional` (default), or `required`: `demon lock` refuses a preregistration that has no passed review of its present text. |
+
+Each review records whether a person or a model wrote it (`by`, `reviewer`).
 
 ## Commands
 
@@ -260,10 +273,11 @@ runs for you.
 | `demon new study\|claim\|decision\|review\|summary\|paper` | Create a record (`summary <key> --type <t> [--abstract-only]`, `paper <slug> [--study S-001]…`) |
 | `demon lock <study> [--amendment F]` | Lock a preregistration or amendment |
 | `demon run <study> [--exploratory] [--no-cache] -- <cmd>` | Run with provenance |
+| `demon run --explore -- <cmd>` | Record a run outside any study; it never backs a claim |
 | `demon run --verify <run_id>` | Re-run a recorded run at its own commit (temporary git worktree; any checkout with the full history) and compare output hashes; records nothing, leaves your working tree alone |
-| `demon study analysed <study> --verdict <v>` | Record the verdict (`supported`, `refuted`, `inconclusive`) |
-| `demon study reviewed\|close <study>` | Move a study on after its review |
-| `demon approve <ID>` | Human sign-off (interactive only) |
+| `demon study close <study> --verdict <v>` | Close a study (`supported`, `refuted`, `inconclusive`) |
+| `demon study analysed\|reviewed <study>` | The two extra steps of `policy: each` |
+| `demon approve <paper>` | Human sign-off (interactive only); also takes a study or claim |
 | `demon check [--fast] [--full]` | Run the deterministic rules; exit 1 on errors. `--full` prints every finding instead of a capped summary |
 | `demon figure <paper> [<name>]` | Make a paper's figures from its declared runs, with provenance sidecars |
 | `demon export <paper> --out <dir> [--include <glob>]… [--dry-run]` | Export an L2-reviewed paper as a standalone folder outside the project; refusals are listed together, and `--dry-run` runs every gate and writes nothing |
@@ -294,7 +308,7 @@ runs for you.
 5. Review and merge the branch yourself. Nothing is deleted: originals of split files go to `archive/`, old IDs live on as claim aliases (`demon alias <old-id>`).
 
 Apply installs demon's git pre-commit hook on the branch; the hook does nothing on branches without `.demon/`. LaTeX files move as opaque files; only Markdown is parsed.
-Until apply has run, the repository has no agent hooks: the guards are `demon adopt approve`'s terminal check (an interactive terminal and a typed `yes`) and the `adopt-project` skill.
+Until apply has run, the repository has no agent hooks: the guards are `demon adopt approve`'s terminal check (an interactive terminal and a typed `yes`) and `demon adopt guide`.
 
 ## Papers
 
@@ -338,7 +352,7 @@ they cite as `[@<key>]` in Markdown, and `demon check` flags unknown keys.
 `literature/references.bib` is generated for the LaTeX draft and reference managers. PDFs are git-ignored. Matching by
 content needs `pdftotext` (poppler-utils); without it files are matched by name only. Set
 `auto_fetch_open_access: true` in `.demon/config.yaml` to let `demon refs fetch` download arXiv
-papers. The `summarize-paper` skill is adapted from academic-article-summarizer (MIT); see
+papers. The template of `demon new summary` is adapted from academic-article-summarizer (MIT); see
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Harnesses
@@ -377,7 +391,7 @@ as `gpg.ssh.allowedSignersFile`) so that the signatures verify.
 Enforced by code: a locked prediction cannot change unnoticed (`prereg-integrity`); a confirmatory
 run needs a clean tree and a locked study; a measured claim needs a confirmatory run behind it;
 tagged numbers in a paper must match their claim; `lock` refuses predictions with no number;
-`approve` needs a passed review that postdates the last change; export needs a passed L2 review.
+`approve` needs a passed review that postdates the last change; export needs a passed review and a person's approval.
 `demon check` runs these as deterministic rules, and the pre-commit hook and CI run it.
 
 Left to reviewers: whether a prediction is a good one, whether the analysis answers the question,

@@ -16,6 +16,8 @@ def _fold(items: list[str]) -> str:
 
 @register("role-trailer", fast=False)
 def role_trailer(project) -> list[Finding]:
+    if project.config.review.policy == "paper":
+        return []  # one agent does the work; each review says who wrote it
     try:
         out = git(project.root, "log", f"-n{WINDOW}", "--no-merges",
                   "--format=%x1e%h%x1f%(trailers:only,unfold)", "--", *RECORD_PATHS)

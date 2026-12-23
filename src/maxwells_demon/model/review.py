@@ -15,6 +15,8 @@ class Review(BaseModel):
     target: str
     level: Literal["L1", "L2"]
     reviewer: str
+    by: Literal["person", "model", "unspecified"] = "unspecified"  # records before 0.6
+    follows: str | None = None  # the review this one continues (only the changes since)
     reviewed_commit: str
     findings: Findings = Findings()
     result: Literal["passed", "blocked"]

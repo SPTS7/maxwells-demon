@@ -229,6 +229,48 @@ def run_study(project: Project, study_id: str, command: list[str],
     return meta
 
 
+def explore(project: Project, command: list[str]) -> RunMetadata:
+    """Run `command` outside any study and record it in `explore/<run_id>/`: commit,
+    uncommitted diff, untracked files, outputs. Nothing needs to be clean or locked, and
+    no check lets such a run back a claim."""
+    if not command:
+        raise RunError("no command given")
+    root = project.root
+    rid_base = project.root / "explore"
+    diff = gitutil.git(root, "diff", "HEAD", "--", ".", ":(exclude)explore")
+    status = [p for p in gitutil.porcelain_paths(root) if not p.startswith("explore/")]
+    started, env_digest = _now(), cache.env_hash(project)
+    t = datetime.now(timezone.utc)
+    while (rid_base / (run_id := f"E-{t.strftime('%Y%m%d-%H%M%S')}")).exists():
+        t += timedelta(seconds=1)
+    rdir = rid_base / run_id
+    out = rdir / "outputs"
+    out.mkdir(parents=True)
+    env = dict(os.environ, DEMON_RUN_DIR=str(out.resolve()))
+    try:
+        code = subprocess.run(command, cwd=root, env=env).returncode
+    except OSError as e:
+        shutil.rmtree(rdir, ignore_errors=True)
+        raise RunError(f"cannot execute {command[0]!r}: {e.strerror or e}") from e
+    outputs = _hash_outputs(out)
+    big = sorted(r for r in outputs if (out / r).stat().st_size > project.config.large_file_bytes)
+    for r in big:  # too large for git: kept in the store, named in the record
+        cache.put_object(project, out / r, outputs[r])
+    if diff:
+        (rdir / "uncommitted.diff").write_text(diff + "\n", encoding="utf-8", newline="\n")
+    meta = RunMetadata(run_id=run_id, study="", mode="exploratory", command=list(command),
+                       commit=gitutil.head(root), dirty=bool(status), env_hash=env_digest,
+                       cache_key="", started=started, finished=_now(), exit_code=code,
+                       outputs=outputs, stored_only=big)
+    data = {**meta.model_dump(mode="json"), "uncommitted_files": status}
+    (rdir / "metadata.json").write_text(json.dumps(data, indent=2) + "\n",
+                                        encoding="utf-8", newline="\n")
+    gitutil.commit(root, [rdir], f"explore: {run_id}", {TRAILER: run_id}, verify=False)
+    if code != 0:
+        raise RunError(f"command exited with status {code} (recorded in explore/{run_id})")
+    return meta
+
+
 @dataclass
 class VerifyResult:
     run_id: str

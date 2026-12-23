@@ -206,7 +206,20 @@ def approval_commits(project, target_id: str) -> list[str]:
             and (not signed or gitutil.signature_ok(project.root, c))]
 
 
+def per_paper(project) -> bool:
+    """One review and one approval per paper cover the studies and claims it lists."""
+    return project.config.review.policy == "paper"
+
+
 def _approved(project, target_id: str, path: Path | None, reviews=None) -> bool:
+    if per_paper(project):
+        from maxwells_demon.checks.paper_review import approved_through_paper  # late: cycle
+        if approved_through_paper(project, target_id):
+            return True
+    return _approved_itself(project, target_id, path, reviews)
+
+
+def _approved_itself(project, target_id: str, path: Path | None, reviews=None) -> bool:
     """Qualifying review, and an approval after the literal last change of the target
     and of a study's verdict.md (so a status-only step such as `closed` still needs a
     fresh approval)."""
@@ -388,6 +401,8 @@ def backing(project) -> list[Finding]:
 @register("promotion", fast=False)
 def promotion(project) -> list[Finding]:
     out = []
+    if per_paper(project):
+        return out  # nothing is due until a paper quotes it; export is the gate
     records = load_records(project)
     reviews = committed_reviews(project)
     for r in records:
@@ -412,6 +427,17 @@ def pending_use(project) -> list[Finding]:
     out = []
     pending = pending_claims(project)
     if not pending:
+        return out
+    if per_paper(project):
+        for p in markdown_files(project):
+            try:
+                tags = dict.fromkeys(CLAIM_TAG.findall(p.read_text(encoding="utf-8")))
+            except (OSError, UnicodeDecodeError):
+                continue
+            if quoted := [c for c in tags if c in pending]:
+                out.append(Finding("warning", "pending-use", rel(project, p),
+                                   f"quotes {', '.join(quoted)}, not yet approved through "
+                                   "a paper"))
         return out
     closed = {r.model.id for r in load_records(project)
               if r.kind == "study" and not r.error and r.model.status == "closed"}

@@ -302,7 +302,7 @@ def test_missing_agents_md_recreated(proj):
     commit_all(proj)
     run_sync(proj)
     text = read(proj, "AGENTS.md")
-    assert text.startswith("# p\n") and START in text and "You are the PI" in text
+    assert text.startswith("# p\n") and START in text and "Do the work yourself" in text
 
 
 def test_older_demon_refuses_sync(proj, monkeypatch):
@@ -478,7 +478,7 @@ def test_failed_commit_is_completed_by_rerun(proj, monkeypatch):
 def _make_wip(p):
     agents = p.root / "AGENTS.md"
     agents.write_text(agents.read_text(encoding="utf-8").replace(
-        "Not set up yet — run the setup-project skill.", "WIP: muon g-2."), encoding="utf-8")
+        "Not set up yet: follow setup.md of the demon skill.", "WIP: muon g-2."), encoding="utf-8")
     cfg = p.root / ".demon/config.yaml"
     cfg.write_text(cfg.read_text(encoding="utf-8") + "# wip note\n", encoding="utf-8")
 

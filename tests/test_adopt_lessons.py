@@ -273,8 +273,8 @@ def test_outline_full_keeps_long_headings(messy, monkeypatch):
 # --- guide text (A-05 and rules)
 
 def test_guide_states_the_rules():
-    from maxwells_demon.resources import load_skills
-    body = load_skills()["adopt-project"].body
-    for w in ("commit", "Demon-Role: setup", "status_map", "preregistration", "confirmatory",
+    from maxwells_demon.resources import data_dir
+    body = (data_dir() / "guides" / "adopt.md").read_text(encoding="utf-8")
+    for w in ("commit", "status_map", "preregistration", "confirmatory",
               "one claim per", "pending", "results_seen: ask", "unit"):
         assert w.lower() in body.lower(), w

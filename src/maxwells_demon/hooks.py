@@ -18,11 +18,10 @@ from maxwells_demon.adopt import STATE_FILE as ADOPT_STATE
 from maxwells_demon.project import Project
 from maxwells_demon.state import check_counts, checks_line, status_text
 
-SETUP_PENDING = ("Setup pending: before any other work, run the setup-project skill yourself "
+SETUP_PENDING = ("Setup pending: before any other work, follow setup.md of the demon skill "
                  "in this conversation (it interviews the user; do not delegate it).")
-ADOPT_PENDING = ("Import in progress: before any other work, follow the adopt-project skill "
-                 "yourself in this conversation (`demon adopt guide` prints it; do not "
-                 "delegate it).")
+ADOPT_PENDING = ("Import in progress: before any other work, follow `demon adopt guide` "
+                 "yourself in this conversation (do not delegate it).")
 CONTEXT_LIMIT = 6000
 TRUNCATED = "… truncated; read STATE.md"
 NEXT_CHARS = 100
@@ -122,7 +121,7 @@ def pre_tool_use(payload: dict, project: Project | None = None) -> tuple[int, st
     tin = payload.get("tool_input")
     if not isinstance(tin, dict):
         return 0, "", ""
-    if tool == "Bash":
+    if tool in ("Bash", "PowerShell"):
         cmd = tin.get("command")
         if isinstance(cmd, str) and APPROVE_RE.search(cmd):
             return 2, "", APPROVE_MSG + "\n"

@@ -13,10 +13,10 @@ def test_report_ok_after_canonical_apply(applied):
     r = report.build(proj)
     assert r.ok, report.render(r)
     assert r.errors == {}
-    assert r.warnings["promotion"] == 3
+    assert "promotion" not in r.warnings  # nothing is due until a paper quotes a claim
     assert not r.unmapped and not r.missing and not r.alias_problems
     assert any("papers/paper-x" in t for t in r.todo)
-    assert "AGENTS.md: write the `## This project` block (adopt-project step 7)" in r.todo
+    assert "AGENTS.md: write the `## This project` block (demon adopt guide, step 7)" in r.todo
     assert not any("setup-project" in t for t in r.todo)
     assert any("S-001" in t and "on-hold" in t for t in r.todo)
     assert any("pending approval" in t and "measured" in t for t in r.todo)

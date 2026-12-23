@@ -28,9 +28,13 @@ def register(app: typer.Typer) -> None:
         _out(proj, lambda: creators.new_study(proj, slug, question))
 
     @sub.command("claim")
-    def claim(statement: str) -> None:
+    def claim(statement: str,
+              run: str = typer.Option(None, "--run", help="Run the values come from; makes "
+                                                          "the claim `measured`."),
+              value: list[str] = typer.Option([], "--value", metavar="NAME=X+-ERR[:UNIT]",
+                                              help="A value with its error; repeat.")) -> None:
         proj = Project.find(Path.cwd())
-        _out(proj, lambda: creators.new_claim(proj, statement))
+        _out(proj, lambda: creators.new_claim(proj, statement, run, value))
 
     @sub.command("decision")
     def decision(slug: str) -> None:
@@ -38,9 +42,17 @@ def register(app: typer.Typer) -> None:
         _out(proj, lambda: creators.new_decision(proj, slug))
 
     @sub.command("review")
-    def review(target: str, level: str = typer.Option(..., "--level")) -> None:
+    def review(target: str, level: str = typer.Option("", "--level", help="L1 or L2 "
+                                                       "(default: L2 for a paper, else L1)."),
+               by: str = typer.Option(None, "--by", help="person or model; detected if "
+                                                         "not given."),
+               reviewer: str = typer.Option(None, "--reviewer",
+                                            help="Name, or the model ID.")) -> None:
         proj = Project.find(Path.cwd())
-        _out(proj, lambda: creators.new_review(proj, target, level))
+        policy = proj.config.review
+        lvl = level or (policy.promotion_level if target.startswith(("C-", "S-"))
+                        else policy.external_level)
+        _out(proj, lambda: creators.new_review(proj, target, lvl, by, reviewer))
 
     @sub.command("summary")
     def summary(key: str, type: str = typer.Option(..., "--type"),

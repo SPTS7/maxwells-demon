@@ -1,6 +1,8 @@
 import datetime
+import os
 import re
 import shutil
+import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
@@ -56,7 +58,8 @@ def new_study(project: Project, slug: str, question: str) -> Path:
                                 encoding="utf-8", newline="\n")
     body = "\n".join(f"## {h}\n\n" for h in PREREG_HEADINGS)
     (d / "prereg.md").write_text(body, encoding="utf-8", newline="\n")
-    write_yaml(d / "params.yaml", {"seed": 0})
+    # JSON is YAML too, so a run script reads it with the standard library alone.
+    (d / "params.yaml").write_text('{"seed": 0}\n', encoding="utf-8", newline="\n")
     for sub in ("amendments", "runs", "analysis", "reviews", "notes"):
         (d / sub).mkdir()
         (d / sub / ".gitkeep").write_text("", encoding="utf-8")
@@ -115,11 +118,45 @@ def new_paper(project: Project, slug: str, title: str = "",
     return d
 
 
-def new_claim(project: Project, statement: str) -> Path:
+_VALUE = re.compile(r"([A-Za-z_]\w*)=(\S+?)(?:(?:\+-|\+/-|±)(\S+?))?(?::(\S+))?")
+
+
+def _claim_values(items: Sequence[str]) -> tuple[dict, dict]:
+    """`name=1.23+-0.04:unit` (error and unit optional) as (values, units)."""
+    values: dict[str, float] = {}
+    units: dict[str, str] = {}
+    for item in items:
+        m = _VALUE.fullmatch(item.strip())
+        try:
+            if m is None:
+                raise ValueError
+            values[m[1]] = float(m[2])
+            if m[3]:
+                values[f"{m[1]}_err"] = float(m[3])
+        except ValueError:
+            raise NewError(f"--value {item!r}: write name=1.23+-0.04 or "
+                           "name=1.23+-0.04:unit") from None
+        if m[4]:
+            units[m[1]] = m[4]
+    return values, units
+
+
+def new_claim(project: Project, statement: str, run: str | None = None,
+              values: Sequence[str] = ()) -> Path:
+    """With `run`, a `measured` claim sourced from it; else an open one to fill in."""
+    vals, units = _claim_values(values)
+    source: dict[str, str] = {}
+    if run is not None:
+        from maxwells_demon.checks.records import load_runs  # late: import cycle
+        study = next((r.study_id for r in load_runs(project) if r.run_dir.name == run), None)
+        if study is None:
+            raise NewError(f"no run {run} in any study")
+        source = {"study": study, "run": run}
     cid = next_id(project, "claim")
     project.claims_dir.mkdir(parents=True, exist_ok=True)
     path = project.claims_dir / f"{cid}.md"
-    write_md(path, Claim(id=cid, statement=statement, status="open").model_dump(mode="json"),
+    write_md(path, Claim(id=cid, statement=statement, status="measured" if source else "open",
+                         values=vals, units=units, source=source).model_dump(mode="json"),
              f"\n{statement}\n")
     write_claims_index(project)  # a new claim must not leave the index stale
     return path
@@ -180,7 +217,49 @@ def _paper_review_dir(project: Project, slug: str) -> Path:
     return rec.dir / "reviews"
 
 
-def new_review(project: Project, target: str, level: str) -> Path:
+def _author(project: Project, by: str | None, reviewer: str | None) -> tuple[str, str]:
+    """(person|model, name). The git identity names the person at the keyboard, so it is
+    never used for a review an agent writes."""
+    if by is None:
+        by = "model" if os.environ.get("CLAUDECODE") or not sys.stdin.isatty() else "person"
+    if by not in ("person", "model"):
+        raise NewError(f"--by must be person or model, not {by!r}")
+    if not reviewer:
+        reviewer = gitutil.user_name(project.root) if by == "person" else "unnamed model"
+    return by, reviewer
+
+
+def _follow_up(project: Project, slug: str) -> tuple[str | None, str]:
+    """(previous review ID, review body): what changed since the paper's last committed
+    review and what that review found, so a follow-up need not start over."""
+    from maxwells_demon.checks.claims import committed_review_records
+    from maxwells_demon.checks.paper_review import paper_paths
+
+    prev = committed_review_records(project, slug)
+    if not prev:
+        return None, "\n## Findings\n"
+    last = max(prev, key=lambda r: int(r.model.id.split("-")[1]))
+    base = last.model.reviewed_commit
+    rels = [p.relative_to(project.root).as_posix()
+            for p in paper_paths(project, get_paper(project, slug))]
+    try:
+        changed = gitutil.git(project.root, "diff", "--name-only", base, "HEAD", "--",
+                              *rels).splitlines()
+    except gitutil.GitError:  # e.g. a shallow clone: review it all again
+        return None, "\n## Findings\n"
+    _, body = read_md(last.path)
+    return last.model.id, (
+        f"\n## Changed since {last.model.id}\n\n"
+        + "".join(f"- {p}\n" for p in changed or ["nothing"])
+        + f"\nSee `git diff {base[:12]} HEAD -- <path>`. A claim whose values, status or "
+          "source changed is reviewed in full again.\n"
+        + f"\n## Findings of {last.model.id} (mark each fixed, accepted or open)\n\n"
+        + body.replace("## Findings", "").strip() + "\n\n## Findings\n")
+
+
+def new_review(project: Project, target: str, level: str, by: str | None = None,
+               reviewer: str | None = None) -> Path:
+    follows, body = None, "\n## Findings\n"
     if _is_record_target(target):
         sdir = _owning_study_dir(project, target)
         tfile = (project.claims_dir / f"{target}.md" if target.startswith("C-")
@@ -192,11 +271,13 @@ def new_review(project: Project, target: str, level: str) -> Path:
         rdir = sdir / "reviews"
     else:
         rdir = _paper_review_dir(project, target)
+        follows, body = _follow_up(project, target)
     rid = next_id(project, "review")
-    reviewer = gitutil.user_name(project.root)
+    by, reviewer = _author(project, by, reviewer)
     review = _build(Review, id=rid, target=target, level=level, reviewer=reviewer,
+                    by=by, follows=follows,
                     reviewed_commit=gitutil.head(project.root), result="blocked")
     rdir.mkdir(exist_ok=True)
     path = rdir / f"{rid}-{target}.md"
-    write_md(path, review.model_dump(mode="json"), "\n## Findings\n")
+    write_md(path, review.model_dump(mode="json"), body)
     return path

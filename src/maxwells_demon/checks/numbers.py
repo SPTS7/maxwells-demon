@@ -13,7 +13,7 @@ from maxwells_demon.checks.records import load_records, markdown_files, rel
 # Between the number and its tag we allow an uncertainty (`± 0.002`, `+/- 0.002`; the
 # central value is the one checked), closing markup (`**5.0**`, `$1.5$`, `_5.0_`), a
 # percent sign, or up to three unit tokens from an allowlist of unit symbols with
-# optional SI prefixes (`GeV`, `m/s^2`, `GeV/c^2`, `cm^-1`). Anything else (prose such as
+# optional SI prefixes (`GeV`, `m/s^2`, `GeV/c^2`, `cm^-1`), then a level `(95% CI)`. Anything else (prose such as
 # `Table 2 shows [C-0001]`) is not a quoted number and the tag is reported unchecked.
 _MARKUP = r"(?:\*{1,2}|_{1,2}|\$|`)"
 _PREFIX = r"(?:da|[YZEPTGMkhdcmµμunpfazy])"
@@ -27,7 +27,8 @@ _NUM = r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:[eE][-+]?\d+)?"
 _START = r"(?:(?<![\w.,/:-])|(?<=(?<!\w)_)|(?<=(?<!\w)__))"
 _NUMBER_HEAD = (rf"{_START}(-?{_NUM})"
                 rf"(?:\s*(?:±|\+/-|\+-)\s*{_NUM})?"
-                rf"{_MARKUP}?(?:\s?%|(?:\s+{_UNIT_TOKEN}){{1,3}})?{_MARKUP}?\s*")
+                rf"{_MARKUP}?(?:\s?%|(?:\s+{_UNIT_TOKEN}){{1,3}})?{_MARKUP}?\s*"
+                rf"(?:\(\d{{2}}(?:\.\d+)?\s?%(?:\s?CI)?\)\s*)?")
 NUMBER_TAG = re.compile(_NUMBER_HEAD + r"\[(C-\d{4,})\]")
 
 

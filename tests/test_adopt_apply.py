@@ -284,8 +284,7 @@ def test_paper_and_harness(applied):
     assert (root / "CLAUDE.md").read_text(encoding="utf-8") == "@AGENTS.md\n"
     assert (root / "archive/.claude/agents/verifier.md").is_file()
     roles = sorted(p.name for p in (root / ".claude" / "agents").iterdir())
-    assert roles == ["clerk.md", "librarian.md", "researcher.md", "reviewer.md",
-                     "setup.md", "writer.md"]
+    assert roles == ["reviewer.md"]
     assert (root / "AGENTS.md").is_file() and (root / "STATE.md").is_file()
     assert (root / "claims" / "INDEX.md").is_file()
 

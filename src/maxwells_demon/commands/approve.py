@@ -11,7 +11,7 @@ from maxwells_demon.project import Project
 def register(app: typer.Typer) -> None:
     @app.command("approve")
     def approve(target_id: str = typer.Argument(..., metavar="ID")) -> None:
-        """Record human sign-off for a study verdict or claim (interactive only)."""
+        """Record human sign-off for a paper (or one study or claim) (interactive only)."""
         proj = Project.find(Path.cwd())
         try:
             sha = core.approve(proj, target_id, stdin=sys.stdin, input_fn=input)

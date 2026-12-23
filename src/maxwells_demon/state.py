@@ -5,7 +5,7 @@ from pathlib import Path
 from maxwells_demon import gitutil
 from maxwells_demon.checks import run_checks
 from maxwells_demon.checks.claims import (PROMOTED, claim_approved, committed_reviews,
-                                          review_qualifies, study_approved)
+                                          per_paper, review_qualifies, study_approved)
 from maxwells_demon.checks.records import load_records
 from maxwells_demon.frontmatter import read_yaml
 
@@ -14,9 +14,9 @@ MANUAL = ("Half-done work", "Next steps")
 INACTIVE = ("closed", "dropped", "on-hold")
 LIST_LIMIT = 6
 PATH_LIMIT = 10
-SETUP_STEP = "setup pending → `setup-project` (you run it with the user; never delegate)"
-ADOPT_STEP = "write the `## This project` block (adopt-project step 7)"
-ADOPT_MAPPING_STEP = "import in progress → follow `adopt-project` (`demon adopt guide`)"
+SETUP_STEP = "setup pending → `demon` skill, `setup.md` (interview the user yourself)"
+ADOPT_STEP = "write the `## This project` block (`demon adopt guide`, step 7)"
+ADOPT_MAPPING_STEP = "import in progress → follow `demon adopt guide`"
 
 
 def _setup_step(project) -> str:
@@ -53,6 +53,12 @@ def _facts(project) -> dict:
                if c.status in PROMOTED and not claim_approved(project, c, reviews)]
     pending += [f"{s.id} (closed) study {awaits(s.id)}" for s in studies
                 if s.status == "closed" and not study_approved(project, s, reviews)]
+    if per_paper(project):
+        from maxwells_demon.checks.paper_review import paper_approved, qualifying_review
+        from maxwells_demon.papers import load_papers
+        pending = [f"{r.slug} paper awaits approval" for r in load_papers(project)
+                   if not r.error and r.model.status == "draft"
+                   and qualifying_review(project, r.slug) and not paper_approved(project, r)]
     return {
         "active": [f"{s.id} {s.slug}: {s.status}" for s in studies if s.status not in INACTIVE],
         "pending": pending,

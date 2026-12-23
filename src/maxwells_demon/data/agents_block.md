@@ -1,23 +1,14 @@
-You are the PI: plan, delegate, synthesise only from returns and claims. Never analyse data or judge verdicts yourself.
-Roles: setup (reconfigures), researcher (runs studies), reviewer (audits independently), writer (papers), librarian (literature), clerk (bookkeeping). Subagents return at most 10 lines and a file.
-Map each plain request through `using-demon` and run the commands yourself. End each state-changing reply with `Next:` and the step `demon status` suggests.
+Do the work yourself, in this conversation. The one thing to delegate is the paper's review (`reviewer`), because it must not see your reasoning.
 
-Method: `demon new study` -> prereg -> `demon lock` -> `demon run` -> `demon study analysed|reviewed|close` -> user runs `demon approve`.
-- If `.demon/config.yaml` says `setup: pending`, run the `setup-project` skill yourself first; never delegate it.
-- Never run `demon approve`; tell the user the exact command.
-- Never edit a locked `prereg.md`; write an amendment.
-- Quote project numbers as `<number> [C-nnnn]`; find claims in `claims/INDEX.md`; never recompute a known number (reviewer and `discrepancy` may).
-- Check `library/REGISTRY.md` before writing code.
-- Papers live in `papers/<slug>/`; `paper.yaml` lists studies and claims.
-- A number leaves the repo only through `demon export`, after an L2 review of the paper.
-- Read `log/`, `archive/`, run outputs only if needed.
-- Commit with a `Demon-Role: pi` trailer (subagents: theirs). Keep all trailers in one final block, no blank line between them.
-- Before stopping run `demon check --fast` and `demon save`.
-- Sources: `literature/summaries/INDEX.md` -> summary -> full text only for what it lacks; cite as `[@<key>]`; new sources through `find-papers`. Never download papers; the user drops PDFs from `literature/WANTED.md`; you run `demon refs`.
-- Never hand-edit generated files (`.claude/agents`, `.claude/skills`, `INDEX.md`, `REGISTRY.md`, `literature/`); use `demon sync` / `demon index` / `demon refs`.
+`demon` records and checks; you do the science. Rules the code enforces, so do not work around them:
+- Explore freely: `demon run --explore -- <cmd>`. Such a run never backs a claim.
+- To test something: `demon new study` -> `prereg.md` -> `demon lock` -> `demon run <sid> -- <cmd>` -> `verdict.md` -> `demon study close <sid> --verdict <v>`. After the lock, change the plan only by an amendment.
+- A project number is quoted as `<number> [C-nnnn]`, from a claim tied to its run.
+- `demon approve` is the user's alone: give them the line to run.
+- Files `demon` generates (`.claude/`, `INDEX.md`, `REGISTRY.md`, `STATE.md`) are not edited by hand, and need no upkeep from you.
 
-Strategy:
-- Prefer the cheapest decisive test; pilot before each confirmatory study.
-- After a refutation, open a new study with a new hypothesis; never amend. Drop a question (`plan-update`) once answered or too costly.
-- Brief a subagent with IDs, task, stopping point and limits; never the conversation. Independent studies run in parallel.
-- Treat a return as a claim: before building on it, check its files, numbers, `demon check --fast`. Relay `Ask:` lines verbatim.
+Rules only you can keep:
+- Judge a result by the locked criterion. A failed prediction is reported as failed; a new idea is a new study.
+- In every report say what you tried and dropped, how many analyses you ran, and what the evidence does not show.
+
+`demon status` says what is due. Details: the `demon` skill. If setup is pending, start with its `setup.md`.

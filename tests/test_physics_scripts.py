@@ -24,10 +24,10 @@ def _load(skill: str, script: str):
     return mod
 
 
-units = _load("sanity-check", "units")
-richardson = _load("convergence", "richardson")
-bootstrap = _load("uncertainty", "bootstrap")
-powerlaw = _load("fitting", "powerlaw")
+units = _load("statistics", "units")
+richardson = _load("statistics", "richardson")
+bootstrap = _load("statistics", "bootstrap")
+powerlaw = _load("statistics", "powerlaw")
 
 
 def test_dimension_ok():
@@ -170,12 +170,12 @@ def test_compare_exponential_favours_exponential_on_exponential_data():
 @pytest.mark.parametrize(
     "skill, script, payload, key",
     [
-        ("sanity-check", "units",
+        ("statistics", "units",
          {"check": "dimension", "expr": "m*a", "units": {"m": "kg", "a": "m/s**2"}, "expected": "N"},
          "ok"),
-        ("convergence", "richardson", {"f": [9.0, 3.0, 1.5], "r": 2}, "order"),
-        ("uncertainty", "bootstrap", {"values": [1, 2, 3, 4], "units": [0, 1, 2, 3]}, "estimate"),
-        ("fitting", "powerlaw", {"x": [1.0, 1.5, 2.0, 4.0, 9.0], "xmin": 1.0, "n_sim": 10}, "alpha"),
+        ("statistics", "richardson", {"f": [9.0, 3.0, 1.5], "r": 2}, "order"),
+        ("statistics", "bootstrap", {"values": [1, 2, 3, 4], "units": [0, 1, 2, 3]}, "estimate"),
+        ("statistics", "powerlaw", {"x": [1.0, 1.5, 2.0, 4.0, 9.0], "xmin": 1.0, "n_sim": 10}, "alpha"),
     ],
 )
 def test_main_reads_json_stdin(skill, script, payload, key):
@@ -269,14 +269,14 @@ def _run(skill, script, payload):
 
 
 def test_main_unit_error_keeps_json_contract():
-    code, out = _run("sanity-check", "units",
+    code, out = _run("statistics", "units",
                      {"check": "dimension", "expr": "m", "units": {"m": "notaunit"}, "expected": "kg"})
     assert code == 1 and "error" in out
 
 
 def test_powerlaw_main_warns_on_integer_data():
     x = np.random.default_rng(8).zipf(2.5, 2000)
-    code, out = _run("fitting", "powerlaw", {"x": x.tolist(), "xmin": 1, "n_sim": 5})
+    code, out = _run("statistics", "powerlaw", {"x": x.tolist(), "xmin": 1, "n_sim": 5})
     assert code == 0 and "warning" in out and "z" in out and "R" not in out
     # The continuous MLE is badly biased on integers at xmin = 1; the approximation is closer
     # (it is accurate only for xmin >= ~6).
@@ -285,6 +285,6 @@ def test_powerlaw_main_warns_on_integer_data():
 
 
 def test_powerlaw_main_no_warning_on_continuous_data():
-    code, out = _run("fitting", "powerlaw",
+    code, out = _run("statistics", "powerlaw",
                      {"x": _pareto(500, 2.5, 1.0, 9).tolist(), "xmin": 1.0, "n_sim": 5})
     assert code == 0 and "warning" not in out

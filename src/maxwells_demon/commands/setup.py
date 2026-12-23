@@ -8,7 +8,7 @@ from maxwells_demon.frontmatter import read_yaml, write_yaml
 from maxwells_demon.project import Project
 from maxwells_demon.transitions import _check_errors
 
-PLACEHOLDER = "Not set up yet — run the setup-project skill."
+PLACEHOLDER = "Not set up yet"  # the rest of the line changed in 0.6
 HEADING = "## This project"
 QUESTION_ROW = re.compile(r"^\|\s*Q-\d{2}\s*\|", re.M)
 
@@ -48,11 +48,11 @@ def register(app: typer.Typer) -> None:
             problems.append("PLAN.md has no Q-nn question row")
         if problems:
             _fail("setup is not finished: " + "; ".join(problems)
-                  + " (run the setup-project skill)")
+                  + " (follow setup.md of the demon skill)")
         cfg = proj.root / ".demon" / "config.yaml"
         if gitutil.git(proj.root, "status", "--porcelain", "--", str(cfg)):
             _fail(".demon/config.yaml has uncommitted changes; commit them first "
-                  "(the setup-project skill commits its drafts before this step)")
+                  "(setup.md commits its drafts before this step)")
         original = cfg.read_bytes()
         data = read_yaml(cfg)
         data["setup"] = "done"

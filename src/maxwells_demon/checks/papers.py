@@ -5,7 +5,8 @@ All skip unreadable and `dropped` papers. `paper-claims` repeats what `numbers` 
 Cite keys are checked by Plan 2's `citations` rule, not here."""
 from maxwells_demon import papers
 from maxwells_demon.checks import Finding, register
-from maxwells_demon.checks.claims import claim_approved, committed_reviews, study_approved
+from maxwells_demon.checks.claims import (claim_approved, committed_reviews, per_paper,
+                                          study_approved)
 from maxwells_demon.checks.records import load_records, scan_ids
 
 
@@ -100,7 +101,7 @@ def paper_claims(project) -> list[Finding]:
             elif c.status == "open":
                 msg = f"{cid} is open; a paper quotes only approved claims"
             elif c.status in ("measured", "exact"):
-                if not claim_approved(project, c, reviews):
+                if not per_paper(project) and not claim_approved(project, c, reviews):
                     msg = f"{cid} is pending approval (the user runs: demon approve {cid})"
             elif c.status == "literature" and c.checks.get("citation") != "verified":
                 msg = f"{cid} is a literature claim whose citation is not verified"
@@ -108,7 +109,8 @@ def paper_claims(project) -> list[Finding]:
                 out.append(Finding("error", "paper-claims", r.rel, msg))
         for sid in r.model.studies:
             s = studies.get(sid)
-            if s is not None and s.status == "closed" and not study_approved(project, s, reviews):
+            if (not per_paper(project) and s is not None and s.status == "closed"
+                    and not study_approved(project, s, reviews)):
                 out.append(Finding("error", "paper-claims", r.rel,
                                    f"{sid} is closed but not approved"))
     return out

@@ -152,5 +152,5 @@ def citations(project) -> list[Finding]:
     for key, path in sorted(used.items()):
         if key not in sums:
             out.append(Finding("warning", "citations", path,
-                               f"{key} is cited but has no summary (summarize-paper)"))
+                               f"{key} is cited but has no summary (demon new summary)"))
     return out

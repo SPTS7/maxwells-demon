@@ -104,6 +104,19 @@ def _commit_or_restore(project: Project, paths: list[Path], yaml_path: Path,
         raise LockError(f"lock commit failed, nothing was locked: {e}") from e
 
 
+def prereg_reviewed(project: Project, study_id: str) -> bool:
+    """A committed, passed review of the study saw prereg.md exactly as it is now."""
+    from maxwells_demon.checks.claims import committed_reviews  # late: it imports this module
+    rel = (_study_dir(project, study_id) / "prereg.md").relative_to(project.root).as_posix()
+    now = prereg_hash(project.root / rel)
+    for rv in committed_reviews(project, study_id):
+        seen = gitutil.show_bytes(project.root, rv.reviewed_commit, rel)
+        if (rv.result == "passed" and not rv.findings.major
+                and seen is not None and content_hash(seen) == now):
+            return True
+    return False
+
+
 def lock_study(project: Project, study_id: str) -> str:
     sdir = _study_dir(project, study_id)
     meta = _load(sdir)
@@ -115,6 +128,10 @@ def lock_study(project: Project, study_id: str) -> str:
         raise LockError("prereg.md incomplete: " + ", ".join(problems))
     if weak := prereg_weaknesses(text):
         raise LockError("prereg.md too vague to lock: " + "; ".join(weak))
+    if project.config.review.prereg == "required" and not prereg_reviewed(project, study_id):
+        raise LockError(f"{study_id} needs a committed, passed review of this prereg.md "
+                        "(no open fatal or major finding) before the lock: "
+                        f"demon new review {study_id}")
     _require_clean_outside(project, sdir)
     yaml_path = sdir / "study.yaml"
     original = yaml_path.read_bytes()

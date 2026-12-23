@@ -8,3 +8,4 @@ dist/
 docs/superpowers/
 .claude/worktrees/
 .hypothesis/
+benchmark/work/

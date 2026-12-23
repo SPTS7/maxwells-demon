@@ -3,6 +3,7 @@ import urllib.request
 
 import pytest
 
+from maxwells_demon.frontmatter import read_yaml, write_yaml
 from maxwells_demon.project import Project
 from maxwells_demon.scaffold import init_project
 from messy_repo import Messy, build_messy_repo
@@ -36,6 +37,12 @@ def project(tmp_path, monkeypatch) -> Project:
     proj = init_project(tmp_path / "proj", "proj")
     # Tests commit deliberate violations; the hook is exercised in test_hook.py.
     (proj.root / ".git" / "hooks" / "pre-commit").unlink(missing_ok=True)
+    # Most tests cover the per-record rules older projects keep; test_lean.py has the default.
+    cfg = proj.root / ".demon" / "config.yaml"
+    data = read_yaml(cfg)
+    data["review"]["policy"] = "each"
+    write_yaml(cfg, data)
+    proj.config.review.policy = "each"
     plan = proj.root / "PLAN.md"
     with plan.open("a", encoding="utf-8", newline="\n") as f:
         f.write("| Q-01 | test question | active | |\n")

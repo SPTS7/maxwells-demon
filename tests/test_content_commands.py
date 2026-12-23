@@ -26,6 +26,7 @@ def _shipped_texts():
         yield p
     for p in sorted((d / "skills").rglob("*.md")):
         yield p
+    yield from sorted((d / "guides").glob("*.md"))
     yield d / "agents_block.md"
 
 
@@ -74,27 +75,9 @@ def test_refs_subcommand_lint():
     assert bad == ["demon refs nonsense", "demon new (no subcommand)"]
 
 
-PLAN3_SKILLS = {
-    "amend-prereg", "claim", "close-study", "convergence", "fitting", "new-study",
-    "plan-update", "preregister", "promote-routine", "record-decision", "resume", "review",
-    "run-experiment", "sanity-check", "save-state", "setup-project", "sync", "uncertainty"}
-
-
-PLAN2_SKILLS = {"find-papers", "summarize-paper", "literature-review", "cite-check"}
-PHYSICS_PRACTICE_SKILLS = {"validate-code", "discrepancy", "derive"}
-PAPER_SKILLS = {"new-paper", "paper-writing", "figure-style", "export-paper"}
-SELF_USE_SKILLS = {"using-demon"}
-ADOPT_SKILLS = {"adopt-project"}
-ALL_SKILLS = (PLAN3_SKILLS | PLAN2_SKILLS | PHYSICS_PRACTICE_SKILLS | PAPER_SKILLS
-              | SELF_USE_SKILLS | ADOPT_SKILLS)
-
-
-def test_all_skills_and_six_roles_shipped():
-    assert sorted(load_agents()) == sorted(
-        ["setup", "researcher", "reviewer", "writer", "librarian", "clerk"])
-    assert set(load_skills()) == ALL_SKILLS
-    assert len(load_skills()) == len(ALL_SKILLS) == 31
-    assert PAPER_SKILLS <= set(load_skills())
+def test_one_role_and_three_skills_shipped():
+    assert list(load_agents()) == ["reviewer"]
+    assert list(load_skills()) == ["demon", "paper", "statistics"]
 
 
 def test_adopt_subcommand_lint():
@@ -124,11 +107,11 @@ def test_wheel_contains_data(tmp_path):
                    check=True, capture_output=True)
     wheel = next(tmp_path.glob("*.whl"))
     names = set(zipfile.ZipFile(wheel).namelist())
-    for rel in ("agents/researcher.md", "skills/preregister/SKILL.md",
-                "skills/uncertainty/scripts/bootstrap.py", "templates/project/AGENTS.md",
-                "skills/figure-style/scripts/paper.mplstyle"):
+    for rel in ("agents/reviewer.md", "skills/demon/SKILL.md", "guides/adopt.md",
+                "skills/statistics/scripts/bootstrap.py", "templates/project/AGENTS.md",
+                "skills/paper/scripts/paper.mplstyle"):
         assert f"maxwells_demon/data/{rel}" in names, rel
-    assert ("maxwells_demon/data/skills/summarize-paper/LICENSE-academic-article-summarizer.txt"
+    assert ("maxwells_demon/data/skills/paper/LICENSE-academic-article-summarizer.txt"
             in names)
     assert any(re.fullmatch(r"[^/]+\.dist-info/licenses/THIRD_PARTY_NOTICES\.md", n)
                for n in names)

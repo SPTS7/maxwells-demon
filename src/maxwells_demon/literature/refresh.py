@@ -180,7 +180,7 @@ def _status_line(project: Project) -> str | None:
         parts.append(f"{wanted} wanted{f', {high} high' if high else ''} "
                      "(literature/WANTED.md)")
     if due:
-        parts.append(f"{due} to summarise (summarize-paper)")
+        parts.append(f"{due} to summarise (demon new summary)")
     if new:  # dropped but not filed: unmatched, or demon refs not run yet
         parts.append(f"{new} unmatched file(s) in literature/refs (see demon refs)")
     if not parts:
