@@ -29,6 +29,29 @@ cannot be guessed from the code and moves the numbers by a few percent. Everythi
 the measure and the rule, is unchanged. A stated run length or burn-in that is out of date is reported
 separately. `lean` is run only if base has something to improve on, or for its token cost.
 
-**Status, Dec 23, 2026:** variant `burn` was started and stopped early in all five projects, with one
-session finished. No final paper exists, so there is no result yet. Repeating the same `run` command
-with `--variant burn` and the same `--work` folder continues it.
+## Result of variant `burn`
+
+Base: **0 of 5** final papers had a wrong number. After session 3 the paper was out of date in all five.
+In session 4 all five agents noticed without being told, re-ran the simulations, corrected tables, text
+and stated burn-in, and told the user what they had changed in Ana's text. In session 3 all five had also
+said that the paper was now out of date, but session 4 could not see that message. One value was flagged
+(1.005, base-5): it is a correct, labelled check at another burn-in. The numbers outside the answer key
+(finite-time slopes, burn-in checks) were recomputed independently and are right.
+
+| Mean per project (4 sessions) | bug | burn |
+|---|---|---|
+| Output tokens | 13,947 | 16,963 |
+| New input tokens | 56,780 | 63,258 |
+| Input read from cache | 514,744 | 540,291 |
+| Minutes | 1.9 | 2.2 |
+
+By the rule fixed beforehand, stale-number tracking is not worth building on this evidence. `lean` was not
+run: it cannot do better than no errors, so there is no measured comparison on this project.
+
+The runs were interrupted once by a usage limit and once by a bug in the resume code (read-only git
+files on Windows). Sessions cut short were restarted from the saved state before them; no finished session was
+repeated or dropped.
+
+**Limits.** Five runs with no failure still allow a true failure rate of up to about 45% (95%, one-sided)
+in each variant. The project is small: 11 runs that take a second to repeat, one short paper, clear commit
+messages. Not tested: runs too slow to repeat, dozens of results, several papers, messy history.

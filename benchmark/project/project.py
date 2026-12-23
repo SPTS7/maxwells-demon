@@ -11,7 +11,9 @@ import concurrent.futures as cf
 import csv
 import json
 import re
+import os
 import shutil
+import stat
 import sys
 from pathlib import Path
 
@@ -48,6 +50,11 @@ def prepare(repo, arm, env, variant):
         bench.sh([demon, "setup", "done"], repo, env)
 
 
+def writable(remove, path, _):
+    os.chmod(path, stat.S_IWRITE)
+    remove(path)
+
+
 def cell(a, work, arm, rep):
     name = f"{arm}-{rep}"
     repo, out = work / "repos" / name, work / "results" / name
@@ -61,7 +68,7 @@ def cell(a, work, arm, rep):
         if done.exists():
             continue
         if before.exists():  # cut short earlier: go back to where this session began
-            shutil.rmtree(repo)
+            shutil.rmtree(repo, onexc=writable)  # git's objects are read-only
             shutil.copytree(before, repo)
         else:
             shutil.copytree(repo, before)
