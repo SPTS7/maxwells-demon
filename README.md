@@ -199,7 +199,7 @@ printed as notes instead). No hooks. Run `agy` in the project and ask it to foll
 OpenCode reads `AGENTS.md` unprompted. `demon sync` writes skills in `.opencode/skills/`, roles as
 `role-<name>` skills, and MCP servers under `mcp.servers` in `opencode.json`. If your
 `opencode.json` uses the flat V1 `mcp` shape, or you only have an `opencode.jsonc`, demon does not
-edit it and prints the servers as notes. No hooks. Run `opencode` in the project and ask it to run
+edit it and prints the servers as notes. No hooks. Run `opencode` in the project and ask it to follow
 `setup.md` of the `demon` skill.
 
 ### pi (`pi`)
