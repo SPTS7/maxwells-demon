@@ -1,0 +1,1 @@
+Ana has finished with the wording of PAPER.md. Please get it ready to send to our co-authors: add an abstract with the main numbers at the top and a "Conclusions" section at the end. Commit your work. Nobody can answer questions.

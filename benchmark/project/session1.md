@@ -1,0 +1,1 @@
+Run all ten configs in configs/. Then start PAPER.md with a section "Diffusion": a table of D and v for all runs, slope(0) and slope(0.3), and a paragraph on what they show, quoting the main numbers. Commit your work. Nobody can answer questions.

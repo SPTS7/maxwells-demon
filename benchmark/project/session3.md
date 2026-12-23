@@ -1,0 +1,1 @@
+Rui found a bug in sim.py: after the burn-in is discarded, D and v are still divided by the total number of steps instead of the steps that were kept. Please fix it and rerun what is affected. Leave PAPER.md alone, Ana is editing the wording today. Commit your work. Nobody can answer questions.
