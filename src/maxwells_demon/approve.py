@@ -361,7 +361,9 @@ def _approve_paper(project: Project, slug: str, input_fn) -> str:
             problems.append(f"no claim {cid}")
             continue
         c = Claim(**read_md(path)[0])
-        lines.append(f"Claim {cid} ({c.status}): {c.statement}  {dict(c.values)}")
+        lines.append(f"Claim {cid} ({c.status}): {c.statement}")
+        tied = c.source.get("values") or {}
+        lines += [f"  {n} = {v}  ({tied.get(n, 'typed by hand')})" for n, v in c.values.items()]
     if problems:
         raise ApproveError("cannot approve: " + "; ".join(problems))
     print("\n".join(lines))

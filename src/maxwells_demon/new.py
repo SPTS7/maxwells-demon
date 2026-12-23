@@ -118,46 +118,71 @@ def new_paper(project: Project, slug: str, title: str = "",
     return d
 
 
-_VALUE = re.compile(r"([A-Za-z_]\w*)=(\S+?)(?:(?:\+-|\+/-|±)(\S+?))?(?::(\S+))?")
+_VALUE = re.compile(r"([A-Za-z_]\w*)=(.+?)(?:(?:\+-|\+/-|±)(.+?))?(?::([^:]+))?")
+_HOW = ("write name=result.json#key+-err_key:unit (read from the run's output) or "
+        "name=1.23+-0.04:unit; error and unit are optional")
 
 
-def _claim_values(items: Sequence[str]) -> tuple[dict, dict]:
-    """`name=1.23+-0.04:unit` (error and unit optional) as (values, units)."""
+def _claim_values(items: Sequence[str], read) -> tuple[dict, dict, dict]:
+    """(values, units, addresses) from `--value` options. `read(address)` gives the number
+    at an address in the run's outputs."""
     values: dict[str, float] = {}
     units: dict[str, str] = {}
+    addresses: dict[str, str] = {}
     for item in items:
         m = _VALUE.fullmatch(item.strip())
-        try:
-            if m is None:
-                raise ValueError
-            values[m[1]] = float(m[2])
-            if m[3]:
-                values[f"{m[1]}_err"] = float(m[3])
-        except ValueError:
-            raise NewError(f"--value {item!r}: write name=1.23+-0.04 or "
-                           "name=1.23+-0.04:unit") from None
-        if m[4]:
-            units[m[1]] = m[4]
-    return values, units
+        if m is None:
+            raise NewError(f"--value {item!r}: {_HOW}")
+        name, value, err, unit = m.groups()
+        file = value.partition("#")[0] if "#" in value else None
+        for key, raw in ((name, value), (f"{name}_err", err)):
+            if raw is None:
+                continue
+            if file is not None and "#" not in raw:
+                raw = f"{file}#{raw}"  # the error's key, in the same file
+            if "#" in raw:
+                values[key] = read(raw)
+                addresses[key] = raw
+                continue
+            try:
+                values[key] = float(raw)
+            except ValueError:
+                raise NewError(f"--value {item!r}: {_HOW}") from None
+        if unit:
+            units[name] = unit
+    return values, units, addresses
 
 
 def new_claim(project: Project, statement: str, run: str | None = None,
               values: Sequence[str] = ()) -> Path:
     """With `run`, a `measured` claim sourced from it; else an open one to fill in."""
-    vals, units = _claim_values(values)
-    source: dict[str, str] = {}
+    from maxwells_demon.checks.records import load_runs  # late: import cycle
+    from maxwells_demon.outputs import OutputError, read_value
+    source: dict = {}
+    rec = None
     if run is not None:
-        from maxwells_demon.checks.records import load_runs  # late: import cycle
-        study = next((r.study_id for r in load_runs(project) if r.run_dir.name == run), None)
-        if study is None:
+        rec = next((r for r in load_runs(project) if r.run_dir.name == run and r.model), None)
+        if rec is None:
             raise NewError(f"no run {run} in any study")
-        source = {"study": study, "run": run}
+        source = {"study": rec.study_id, "run": run}
+
+    def read(address: str) -> float:
+        if rec is None:
+            raise NewError(f"{address}: a value read from an output needs --run")
+        try:
+            return read_value(project, rec.run_dir, rec.model, address)
+        except OutputError as e:
+            raise NewError(str(e)) from e
+
+    vals, units, addresses = _claim_values(values, read)
+    if addresses:
+        source["values"] = addresses
     cid = next_id(project, "claim")
     project.claims_dir.mkdir(parents=True, exist_ok=True)
     path = project.claims_dir / f"{cid}.md"
-    write_md(path, Claim(id=cid, statement=statement, status="measured" if source else "open",
-                         values=vals, units=units, source=source).model_dump(mode="json"),
-             f"\n{statement}\n")
+    claim = Claim(id=cid, statement=statement, status="measured" if source else "open",
+                  values=vals, units=units, source=source)
+    write_md(path, claim.model_dump(mode="json"), f"\n{statement}\n")
     write_claims_index(project)  # a new claim must not leave the index stale
     return path
 

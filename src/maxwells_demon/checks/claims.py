@@ -398,6 +398,48 @@ def backing(project) -> list[Finding]:
     return out
 
 
+@register("claim-values")
+def claim_values(project) -> list[Finding]:
+    """A claim's values are the ones its run produced: each address in `source.values`
+    must hold the claim's number, to the digits the claim gives. A measured value with no
+    address is reported, since nothing ties it to the run."""
+    from maxwells_demon.checks.numbers import quoted_matches  # late: it is a check module too
+    from maxwells_demon.outputs import OutputError, read_value
+    out = []
+    runs = {(r.study_id, r.model.run_id): r for r in load_runs(project) if not r.error}
+    for r in load_records(project):
+        if r.kind != "claim" or r.error or r.model.status not in BACKED:
+            continue
+        c, src = r.model, r.model.source
+        run = runs.get((src.get("study"), src.get("run")))
+        if run is None:
+            continue  # `backing` says so when it matters
+        addresses = src.get("values")
+        addresses = addresses if isinstance(addresses, dict) else {}
+        for name, address in addresses.items():
+            if name not in c.values:
+                out.append(Finding("error", "claim-values", r.rel,
+                                   f"source.values names {name}, which {c.id} does not have"))
+                continue
+            try:
+                got = read_value(project, run.run_dir, run.model, str(address))
+            except OutputError as e:
+                out.append(Finding("error", "claim-values", r.rel, f"{name}: {e}"))
+                continue
+            said = c.values[name]
+            if isinstance(said, list) or not quoted_matches(repr(said), [got]):
+                out.append(Finding("error", "claim-values", r.rel,
+                                   f"{c.id} says {name} = {said}, but {address} of "
+                                   f"{run.model.run_id} is {got!r}"))
+        loose = [n for n in c.values if n not in addresses]
+        if loose and c.status == "measured" and per_paper(project):
+            out.append(Finding("warning", "claim-values", r.rel,
+                               f"{c.id}: nothing ties {', '.join(loose)} to an output of "
+                               f"{run.model.run_id}; add source.values "
+                               "(name: <file>.json#<key>)"))
+    return out
+
+
 @register("promotion", fast=False)
 def promotion(project) -> list[Finding]:
     out = []

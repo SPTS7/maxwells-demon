@@ -21,7 +21,7 @@ from maxwells_demon.state import status_text
 PREREG = "".join(f"## {h}\n\nValue 1.0 within 0.1.\n\n" for h in new.PREREG_HEADINGS)
 SCRIPT = ("import json, os, pathlib\n"
           "pathlib.Path(os.environ['DEMON_RUN_DIR'], 'o.json').write_text("
-          "json.dumps({'x': 1.02}))\n")
+          "json.dumps({'fit': {'x': 1.0203, 'err': 0.03}, 'all': [1.5, 'a']}))\n")
 
 
 class Tty:
@@ -64,12 +64,7 @@ def closed(proj):
 
 def paper(proj):
     run = closed(proj)
-    path = new.new_claim(proj, "x is one")
-    meta, body = read_md(path)
-    meta.update(status="measured", values={"x": 1.02, "x_err": 0.03},
-                source={"study": "S-001", "run": run.run_id})
-    write_md(path, dict(meta), body)
-    new.write_claims_index(proj)
+    new.new_claim(proj, "x is one", run.run_id, ["x=o.json#fit.x+-fit.err"])
     commit(proj)
     d = new.new_paper(proj, "p", "P", ["S-001"])
     data = read_yaml(d / "paper.yaml")
@@ -249,3 +244,46 @@ def test_a_quoted_number_may_state_its_confidence_level(text, found):
     from maxwells_demon.checks.numbers import NUMBER_TAG
     m = NUMBER_TAG.search(text)
     assert (m and m.group(1)) == found
+
+
+def replace(proj, rel, old, new_):
+    p = proj.root / rel
+    text = p.read_text(encoding="utf-8")
+    assert old in text
+    p.write_text(text.replace(old, new_), encoding="utf-8", newline="\n")
+
+
+MAIN = "papers/p/manuscript/main.md"
+CLAIM = "claims/C-0001.md"
+
+
+@pytest.mark.parametrize("edits, rule", [
+    ([(MAIN, "1.02 ", "1.03 ")], "numbers"),
+    ([(CLAIM, "1.0203", "7.77"), (MAIN, "1.02 ", "7.77 ")], "claim-values"),
+    ([(CLAIM, "o.json#fit.x", "o.json#all.0")], "claim-values"),
+    ([(CLAIM, "o.json#fit.x", "o.json#gone")], "claim-values"),
+    ([("studies/S-001-s/prereg.md", "within 0.1", "within 0.9")], "prereg-integrity"),
+])
+def test_planted_errors_are_caught(lean, edits, rule):
+    """Each of these passes a reader who sees only the paper."""
+    paper(lean)
+    assert errors(lean) == []
+    for edit in edits:
+        replace(lean, *edit)
+    commit(lean)
+    assert any(e.startswith(rule) for e in errors(lean)), errors(lean)
+
+
+def test_a_value_typed_by_hand_is_reported(lean):
+    run = closed(lean)
+    new.new_claim(lean, "x is one", run.run_id, ["x=1.02"])
+    found = [f for f in run_checks(lean) if f.rule == "claim-values"]
+    assert [f.level for f in found] == ["warning"] and "nothing ties x" in found[0].message
+
+
+@pytest.mark.parametrize("value", ["x=o.json#gone", "x=no.json#fit.x", "x=o.json#all.1", "x=y"])
+def test_a_claim_refuses_an_address_with_no_number(lean, value):
+    run = closed(lean)
+    with pytest.raises(new.NewError):
+        new.new_claim(lean, "x is one", run.run_id, [value])
+    assert not (lean.claims_dir / "C-0001.md").exists()

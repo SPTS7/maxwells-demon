@@ -31,8 +31,9 @@ def register(app: typer.Typer) -> None:
     def claim(statement: str,
               run: str = typer.Option(None, "--run", help="Run the values come from; makes "
                                                           "the claim `measured`."),
-              value: list[str] = typer.Option([], "--value", metavar="NAME=X+-ERR[:UNIT]",
-                                              help="A value with its error; repeat.")) -> None:
+              value: list[str] = typer.Option([], "--value", metavar="NAME=FILE#KEY+-ERR_KEY[:UNIT]",
+                                              help="A value read from the run's JSON output "
+                                                   "(or typed: name=1.2+-0.1); repeat.")) -> None:
         proj = Project.find(Path.cwd())
         _out(proj, lambda: creators.new_claim(proj, statement, run, value))
 

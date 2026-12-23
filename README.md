@@ -28,8 +28,9 @@ pass when they are broken:
   it later is reported, and confirmatory runs need a locked study and a clean tree.
 - **Every run is recorded.** Code commit, parameters, environment and output hashes; anyone can
   re-run it with `demon run --verify <run_id>` and get the same bytes.
-- **Every number in the paper is checked.** A result is written `1.23 [C-0001]`, and `demon check`
-  compares it with the claim and the run behind it. Untagged result numbers are reported.
+- **Every number in the paper is checked.** A result is written `1.23 [C-0001]`; `demon check`
+  compares it with the claim, and the claim with the exact place in the run's output it was read
+  from (`result.json#fit.alpha`). Untagged result numbers are reported.
 - **A person signs off.** One independent reviewer audits each paper with the studies and claims
   behind it; a human types `demon approve` once, and only then is the paper exported.
 - **The model does the work.** One role, three short skills and a 200-word standing prompt. `demon`
@@ -242,8 +243,8 @@ runs for you.
    outputs into the directory `DEMON_RUN_DIR`; files written anywhere else are not recorded.
 5. Write `verdict.md`, commit it, and `demon study close S-001 --verdict supported` (or `refuted`,
    `inconclusive`).
-6. `demon new claim "<statement>"`; set its status, values and source (study and run), run
-   `demon index` and commit it.
+6. `demon new claim "<statement>" --run <run_id> --value "x=result.json#fit.x+-fit.x_err"` reads the
+   values from the run's JSON output and records where each came from; commit it.
 7. Quote numbers in papers as `1.23 [C-0001]` (see [Papers](#papers)). A draft may quote a claim
    before it is approved; `demon check` warns.
 8. `demon new review <paper>`: an independent reviewer reads the paper, its claims and its studies.
