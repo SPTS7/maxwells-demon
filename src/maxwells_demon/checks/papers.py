@@ -8,6 +8,7 @@ from maxwells_demon.checks import Finding, register
 from maxwells_demon.checks.claims import (claim_approved, committed_reviews, per_paper,
                                           study_approved)
 from maxwells_demon.checks.records import load_records, scan_ids
+from maxwells_demon.story import gaps
 
 
 def _live(project):
@@ -113,4 +114,22 @@ def paper_claims(project) -> list[Finding]:
                     and not study_approved(project, s, reviews)):
                 out.append(Finding("error", "paper-claims", r.rel,
                                    f"{sid} is closed but not approved"))
+    return out
+
+
+@register("paper-story", fast=True)
+def paper_story(project) -> list[Finding]:
+    """A manuscript being written before its one-page story is complete. Papers from before
+    `story.md` existed have none and are left alone."""
+    out = []
+    for r, files in _live(project):
+        page = r.dir / "story.md"
+        if not page.is_file():
+            continue
+        words = sum(len(f.text.split()) for f in files)
+        if words < 150:
+            continue  # nothing drafted yet
+        rel = page.relative_to(project.root).as_posix()
+        out += [Finding("warning", "paper-story", rel, g)
+                for g in gaps(page.read_text(encoding="utf-8"), r.model.claims)]
     return out

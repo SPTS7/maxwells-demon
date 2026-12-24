@@ -13,7 +13,7 @@ pytestmark = pytest.mark.slow
 
 runner = CliRunner()
 
-PAPER_SKILLS = ("new-paper", "paper-writing", "figure-style", "export-paper")
+PAPER_SKILLS = ("paper", "statistics")
 
 # Writes the bytes of every declared output into the figure (no plotting library needed).
 SCRIPT = (
@@ -81,7 +81,7 @@ def test_paper_cycle(project, tmp_path, monkeypatch):
     out = demon("check")
     assert "0 errors" in out and not _paper_rules(out), out
     assert "demon export" not in _next(demon("status"))
-    assert "paper-a draft, not reviewed → L2 review (`export-paper`)" in _next(demon("status"))
+    assert "paper-a draft, not reviewed → L2 review (reviewer)" in _next(demon("status"))
 
     # export refuses without the L2 review
     dest = tmp_path / "companion"
@@ -155,6 +155,6 @@ def test_fresh_project_syncs_paper_skills(fresh):
     skills = fresh / ".claude" / "skills"
     for name in PAPER_SKILLS:
         assert (skills / name / "SKILL.md").is_file(), name
-    assert (skills / "figure-style" / "scripts" / "paper.mplstyle").is_file()
+    assert (skills / "paper" / "scripts" / "paper.mplstyle").is_file()
     out = demon("check")
     assert not _rules(out) & {"sync-current", "budgets"}, out

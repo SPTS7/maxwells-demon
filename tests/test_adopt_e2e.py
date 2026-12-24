@@ -9,7 +9,7 @@ from maxwells_demon.adopt import MAPPING_FILE, approval
 from maxwells_demon.cli import app
 from maxwells_demon.migrations import Migration, Write
 from maxwells_demon.project import Project
-from maxwells_demon.resources import load_skills
+from maxwells_demon.resources import data_dir
 from messy_repo import mapping_yaml
 
 pytestmark = pytest.mark.slow
@@ -64,7 +64,7 @@ def adopted(messy, monkeypatch):
     r = demon("adopt", "guide")
     assert r.exit_code == 0, r.output
     assert "1. `demon adopt inventory`" in r.output
-    assert r.output.strip() == load_skills()["adopt-project"].body.strip()
+    assert r.output.strip() == (data_dir() / "guides" / "adopt.md").read_text(encoding="utf-8").strip()
     (messy.root / MAPPING_FILE).write_text(mapping_yaml(messy), encoding="utf-8",
                                            newline="\n")
     r = demon("adopt", "status")
@@ -96,7 +96,7 @@ def test_import_end_to_end(adopted):
     r = demon("status")
     assert r.exit_code == 0, r.output
     nxt = r.output.split("Next:\n", 1)[1].splitlines()
-    assert nxt[0] == "- write the `## This project` block (adopt-project step 7)", r.output
+    assert nxt[0] == "- write the `## This project` block (`demon adopt guide`, step 7)", r.output
     assert "setup-project" not in r.output
     assert _git(root, "log", "--grep=Demon-Lock", "--format=%H").split() == [head]
     assert _git(root, "branch", "--show-current").strip() == "demon-adopt"

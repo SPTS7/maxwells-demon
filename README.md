@@ -247,6 +247,11 @@ runs for you.
    values from the run's JSON output and records where each came from; commit it.
 7. Quote numbers in papers as `1.23 [C-0001]` (see [Papers](#papers)). A draft may quote a claim
    before it is approved; `demon check` warns.
+   Before drafting, fill `papers/<slug>/story.md`: the question, the answer in one sentence, why it
+   matters, the limits, and where each claim goes (main article, supplement, left out). `demon check`
+   warns about a draft that is ahead of this page. Four readers help, each starting fresh and seeing
+   only what its job needs: `referee` (the page, before drafting), then `outsider` (the article alone),
+   `source-checker` (citations) and `reviewer` (the evidence). Only the last is required.
 8. `demon new review <paper>`: an independent reviewer reads the paper, its claims and its studies.
    After fixes, the next review lists only what changed and the earlier findings.
 9. `demon approve <paper>` (a person, in a terminal) signs off the paper and every claim and study

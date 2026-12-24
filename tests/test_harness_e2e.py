@@ -44,7 +44,7 @@ def test_fresh_project_is_in_sync_and_clean(fresh):
     assert "already in sync" in demon("sync")
     agents_md = (fresh / "AGENTS.md").read_text(encoding="utf-8")
     assert math.ceil(len(agents_md) / 4) <= 2500
-    assert len([p for p in (fresh / ".claude" / "agents").iterdir() if p.is_file()]) == 1
+    assert len([p for p in (fresh / ".claude" / "agents").iterdir() if p.is_file()]) == 4
     skills = {p.name for p in (fresh / ".claude" / "skills").iterdir() if p.is_dir()}
     assert skills == {"demon", "paper", "statistics"}
     assert gitutil.is_clean(fresh)

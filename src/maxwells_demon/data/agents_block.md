@@ -1,4 +1,4 @@
-Do the work yourself, in this conversation. The one thing to delegate is the paper's review (`reviewer`), because it must not see your reasoning.
+Do the work yourself, in this conversation. Delegate only a paper's readers, because they must not see your reasoning: `referee` (its one-page story), then `outsider`, `source-checker` and `reviewer` (its draft).
 
 `demon` records and checks; you do the science. Rules the code enforces, so do not work around them:
 - Explore freely: `demon run --explore -- <cmd>`. Such a run never backs a claim.

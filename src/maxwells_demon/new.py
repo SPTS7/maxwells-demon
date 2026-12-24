@@ -8,7 +8,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from maxwells_demon import gitutil
+from maxwells_demon import gitutil, story
 from maxwells_demon.frontmatter import read_md, read_yaml, write_md, write_yaml
 from maxwells_demon.ids import next_id
 from maxwells_demon.index import write_claims_index
@@ -102,6 +102,8 @@ def new_paper(project: Project, slug: str, title: str = "",
         write_yaml(d / "paper.yaml", meta.model_dump(mode="json"))
         (d / "manuscript" / "main.md").write_text(f"# {title or slug}\n",
                                                   encoding="utf-8", newline="\n")
+        (d / "story.md").write_text(story.template(title or slug), encoding="utf-8",
+                                    newline="\n")
         for sub in ("figures", "reviews"):
             (d / sub).mkdir()
             (d / sub / ".gitkeep").write_text("", encoding="utf-8")

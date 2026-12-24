@@ -75,8 +75,8 @@ def test_refs_subcommand_lint():
     assert bad == ["demon refs nonsense", "demon new (no subcommand)"]
 
 
-def test_one_role_and_three_skills_shipped():
-    assert list(load_agents()) == ["reviewer"]
+def test_four_readers_and_three_skills_shipped():
+    assert list(load_agents()) == ["outsider", "referee", "reviewer", "source-checker"]
     assert list(load_skills()) == ["demon", "paper", "statistics"]
 
 

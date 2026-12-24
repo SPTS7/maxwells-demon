@@ -287,3 +287,27 @@ def test_a_claim_refuses_an_address_with_no_number(lean, value):
     with pytest.raises(new.NewError):
         new.new_claim(lean, "x is one", run.run_id, [value])
     assert not (lean.claims_dir / "C-0001.md").exists()
+
+
+def test_a_draft_ahead_of_its_story_is_reported(lean):
+    d = paper(lean)
+    assert (d / "story.md").is_file()
+
+    def found():
+        return [f.message for f in run_checks(lean) if f.rule == "paper-story"]
+    assert found() == []  # a line of text is not a draft
+    main = d / "manuscript" / "main.md"
+    main.write_text(main.read_text(encoding="utf-8") + "\n" + "word " * 200,
+                    encoding="utf-8", newline="\n")
+    assert "'Question' is empty" in found() and any("C-0001 is in none" in m for m in found())
+    from maxwells_demon.story import HEADINGS
+    body = {h: "Text." for h in HEADINGS} | {"Main article": "C-0001, the result."}
+    (d / "story.md").write_text("".join(f"## {h}\n\n{b}\n\n" for h, b in body.items()),
+                                encoding="utf-8", newline="\n")
+    assert found() == []
+    body["Supplement"] = "C-0001"
+    (d / "story.md").write_text("".join(f"## {h}\n\n{b}\n\n" for h, b in body.items()),
+                                encoding="utf-8", newline="\n")
+    assert found() == ["C-0001 is in more than one of Main article, Supplement, Left out"]
+    (d / "story.md").unlink()
+    assert found() == []  # papers older than the page
