@@ -33,8 +33,7 @@ def _study_step(s, level: str, per_paper: bool = False) -> str | None:
     return {
         "draft": f"{sid} draft → fill prereg.md, then `demon lock {sid}`",
         "preregistered": f"{sid} locked → `demon run {sid} -- …`",
-        "running": (f"{sid} running → commit verdict.md, then "
-                    f"`demon study analysed {sid} --verdict …`"),
+        "running": f"{sid} running → verdict.md, then `demon study analysed {sid} --verdict …`",
         "analysed": (f"{sid} analysed → {level} review (reviewer), then "
                      f"`demon study reviewed {sid}`"),
         "reviewed": f"{sid} reviewed → `demon study close {sid}`",
