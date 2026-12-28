@@ -33,7 +33,7 @@ def register(app: typer.Typer) -> None:
                                                           "the claim `measured`."),
               value: list[str] = typer.Option([], "--value", metavar="NAME=FILE#KEY+-ERR_KEY[:UNIT]",
                                               help="A value read from the run's JSON output "
-                                                   "(or typed: name=1.2+-0.1); repeat.")) -> None:
+                                                   "(typed, name=1.2+-0.1, only without --run); repeat.")) -> None:
         proj = Project.find(Path.cwd())
         _out(proj, lambda: creators.new_claim(proj, statement, run, value))
 

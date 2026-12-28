@@ -19,4 +19,4 @@ Judge only what is committed. Never edit the target. Assume it is wrong until th
    - Does any sentence claim more than its claim does? Is anything exploratory presented as a result? Are other analyses that were tried left unmentioned?
    - Draft study: is each prediction a number with units, tolerance and basis? Can the criterion fail at the planned N? Is the stopping rule fixed?
 4. Write each finding with file, line and fix. FATAL: the conclusion could be wrong. MAJOR: not supported as stated. MINOR: unclear or incomplete. Leave style out. No findings is a valid review: do not invent any.
-5. Fill the counts of open findings and `result` (`blocked` if any FATAL or MAJOR is open). Commit only the review file.
+5. Fill the counts of open findings and `result` (`blocked` if any FATAL or MAJOR is open). Commit only the review file (under `policy: each`, with `--trailer "Demon-Role: reviewer"`).

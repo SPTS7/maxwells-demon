@@ -339,6 +339,7 @@ def _approve_paper(project: Project, slug: str, input_fn) -> str:
     lines = [f"Paper {slug}: {rec.model.title}",
              f"Review: {qualifying_review(project, slug)}"]
     problems: list[str] = []
+    runs = load_runs(project)
     for r in committed_review_records(project, slug):
         rv = r.model
         lines.append(f"  {rv.id} {rv.level} {rv.result} by {rv.by} ({rv.reviewer}): "
@@ -353,7 +354,12 @@ def _approve_paper(project: Project, slug: str, input_fn) -> str:
         problems += verdict_problems(project, s)
         problems += _study_problems(project, sdir, s, True)
         lines += ["", f"Study {sid} ({s.status}): {s.verdict}",
-                  *_prereg_lines(project, sdir, sid), *_amendment_lines(project, sdir, s)]
+                  *_prereg_lines(project, sdir, sid), *_amendment_lines(project, sdir, s),
+                  *_verdict_lines(project, sdir),
+                  "Results (successful confirmatory runs under the current lock):"]
+        for r in runs:
+            if r.study_id == s.id and _counts(r, s.lock_hash):
+                lines += _output_lines(project, r)
     lines.append("")
     for cid in rec.model.claims:
         path = project.claims_dir / f"{cid}.md"

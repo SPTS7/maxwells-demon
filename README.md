@@ -110,7 +110,7 @@ uv tool install git+https://github.com/SPTS7/maxwells-demon
 ```
 
 Nothing is pinned by default. To pin a release, add its tag:
-`uv tool install git+https://github.com/SPTS7/maxwells-demon@v0.3.1`.
+`uv tool install git+https://github.com/SPTS7/maxwells-demon@v0.6.0`.
 
 Check it:
 
@@ -144,7 +144,8 @@ cd my-project && claude          # 2. the agent interviews you and writes PLAN.m
 demon new study first --question Q-01    # 3. creates studies/S-001-first/
 $EDITOR studies/S-001-first/prereg.md    # 4. hypothesis, predictions, falsification criterion
 git add -A && git commit -m "prereg"     # 5. a locked study needs a clean tree
-demon lock S-001                         # 6. commits the lock; the prereg hash is now the proof
+#                                        # 6. ask the agent to have `reviewer` read S-001
+demon lock S-001                         # 7. commits the lock; the prereg hash is now the proof
 ```
 
 `--author` is optional; without it the first commit uses your global git identity. Step 2 is an
@@ -235,7 +236,8 @@ runs for you.
 2. `demon new study <slug> --question Q-01` (commits the generated folder), then fill in
    `prereg.md` (hypothesis, predictions, falsification). Lock refuses a Predictions or
    Falsification criterion section that contains no number.
-3. `demon lock S-001` commits `prereg.md` and `study.yaml`. The prereg hash is now the proof of
+3. An independent reviewer reads the draft (`demon new review S-001`); `demon lock` asks for a passed
+   review. `demon lock S-001` then commits `prereg.md` and `study.yaml`. The prereg hash is now the proof of
    precedence; later changes go in amendments locked with `demon lock S-001 --amendment <file>`.
 4. `demon run S-001 -- <cmd>` makes a confirmatory run (clean tree, cached, provenance recorded,
    locked amendments noted). Use `--exploratory` to look around; it never confirms anything.
@@ -244,7 +246,8 @@ runs for you.
 5. Write `verdict.md`, commit it, and `demon study close S-001 --verdict supported` (or `refuted`,
    `inconclusive`).
 6. `demon new claim "<statement>" --run <run_id> --value "x=result.json#fit.x+-fit.x_err"` reads the
-   values from the run's JSON output and records where each came from; commit it.
+   values from the run's JSON output and records where each came from; commit it. A claim holds exactly
+   the run's number, and a measured value typed by hand fails the check.
 7. Quote numbers in papers as `1.23 [C-0001]` (see [Papers](#papers)). A draft may quote a claim
    before it is approved; `demon check` warns.
    Before drafting, fill `papers/<slug>/story.md`: the question, the answer in one sentence, why it
@@ -255,7 +258,8 @@ runs for you.
 8. `demon new review <paper>`: an independent reviewer reads the paper, its claims and its studies.
    After fixes, the next review lists only what changed and the earlier findings.
 9. `demon approve <paper>` (a person, in a terminal) signs off the paper and every claim and study
-   it lists. Any later edit to them needs a fresh review and approval.
+   it lists. The screen shows each study's prediction, verdict and outputs. Any later edit needs a
+   fresh review and approval.
 10. `demon check` verifies it all. Editing a locked prediction is reported as `prereg-integrity`.
 
 To look around before any of this, `demon run --explore -- <cmd>` records a run in `explore/` with
@@ -265,8 +269,8 @@ Two settings under `review` in `.demon/config.yaml` make this stricter:
 
 | Setting | Values |
 |---|---|
-| `policy` | `paper` (new projects): one review and one approval per paper. `each`: every study and claim is reviewed and approved on its own, through `demon study analysed`, `reviewed` and `close`. Projects made before 0.6 have no such key and stay on `each`. |
-| `prereg` | `optional` (default), or `required`: `demon lock` refuses a preregistration that has no passed review of its present text. |
+| `policy` | `paper` (new projects): one review and one approval per paper. `each`: every study and claim is reviewed and approved on its own, through `demon study analysed`, `reviewed` and `close`. `demon migrate` writes `each` into projects made before 0.6, so their rules do not change until you change the key. |
+| `prereg` | `required` (new projects): `demon lock` refuses a preregistration that has no passed review of its present text. `optional` (projects without the key): the review is up to you. |
 
 Each review records whether a person or a model wrote it (`by`, `reviewer`).
 

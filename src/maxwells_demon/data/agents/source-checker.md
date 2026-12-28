@@ -15,4 +15,6 @@ Write one table row per citation: line, key, verdict, the passage quoted with it
 - **not there**: you read the source and it does not say this.
 - **not checked**: you could not read the full text. An abstract supports only what the abstract says. Never fill this gap from memory.
 
+Do the same for each claim in `paper.yaml` with `status: literature`: does `source.ref` give that value, with its units, conventions and regime? You check it because whoever recorded it should not.
+
 Then list what the text attributes to others with no citation ("it is known that", "the published value", a borrowed method), and any source whose title, authors or year differ from its record. List everything that is not **supported** first.

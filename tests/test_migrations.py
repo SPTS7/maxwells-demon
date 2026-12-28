@@ -4,7 +4,8 @@ import pytest
 
 import maxwells_demon
 from maxwells_demon import migrate, migrations
-from maxwells_demon.frontmatter import read_yaml
+from maxwells_demon.checks import run_checks
+from maxwells_demon.frontmatter import read_yaml, write_yaml
 from maxwells_demon.managed import END, START, replace_block
 from maxwells_demon.migrations import Delete, Migration, Move, Write
 from maxwells_demon.migrations import m0001_agents_md_markers as m0001
@@ -85,7 +86,7 @@ def test_shipped_migrations_numbered_from_one():
 
 # Release rule: every new migration bumps __version__. Add the new number here with the
 # version that first ships it.
-INTRODUCED_IN = {1: "0.1.0"}
+INTRODUCED_IN = {1: "0.1.0", 2: "0.6.0"}
 
 
 def test_each_migration_ships_with_a_version():
@@ -180,12 +181,12 @@ def test_missing_source_and_existing_destination_stop_cleanly(old, monkeypatch, 
         _commit_all(old.root, "test: destination exists")
         fn = _move_note
         path = "log/a.md"
-    _fake(monkeypatch, fn)
+    n = _fake(monkeypatch, fn)
     head, cfg = _head(old.root), (old.root / ".demon/config.yaml").read_bytes()
     before = agents.read_bytes()
     with pytest.raises(migrate.MigrateError) as e:
         migrate.run(old, confirm=_yes)
-    assert "migration 0002" in str(e.value) and path in str(e.value)
+    assert f"migration {n:04d}" in str(e.value) and path in str(e.value)
     assert _head(old.root) == head and _status(old.root) == ""
     assert (old.root / ".demon/config.yaml").read_bytes() == cfg
     assert agents.read_bytes() == before
@@ -232,11 +233,11 @@ def test_second_run_is_noop(old, monkeypatch):
 @pytest.mark.parametrize("op", [Write("../x", "x"), Write("/abs/x", "x"),
                                 Move("notes/a.md", "../y.md"), Delete("notes/../../z")])
 def test_escape_path_refused(old, monkeypatch, op):
-    _fake(monkeypatch, lambda p: [op])
+    n = _fake(monkeypatch, lambda p: [op])
     head = _head(old.root)
     with pytest.raises(migrate.MigrateError) as e:
         migrate.run(old, confirm=_yes)
-    assert "migration 0002" in str(e.value)
+    assert f"migration {n:04d}" in str(e.value)
     assert _head(old.root) == head and _status(old.root) == ""
     assert not (old.root.parent / "x").exists()
 
@@ -398,3 +399,43 @@ def test_m0001_end_to_end_then_sync_fills_block(old):
     assert "Placeholder." in text
     assert (old.root / "CLAUDE.md").read_text(encoding="utf-8") == "@AGENTS.md\n"
     assert _status(old.root) == ""
+
+
+def _as_0_5(project):
+    """Rewind to what demon 0.5.0 left: layout 1, no review key, no explore entries."""
+    root = project.root
+    cfg = root / ".demon/config.yaml"
+    data = read_yaml(cfg)
+    del data["review"]
+    data["layout"] = 1
+    data["toolkit_version"] = "0.5.0"
+    data["cache_exclude"] = [p for p in data["cache_exclude"] if p != "explore/**"]
+    write_yaml(cfg, data)
+    (root / ".gitattributes").write_text("* text=auto eol=lf\nstudies/*/runs/** -text\n",
+                                         encoding="utf-8", newline="\n")
+    _commit_all(root, "test: as 0.5.0")
+    return _reload(project)
+
+
+def test_a_0_5_project_is_brought_up_and_keeps_its_review_rules(project):
+    old = _as_0_5(project)
+    assert migrate.run(old, confirm=_yes) is not None
+    cfg = _reload(old).config
+    assert cfg.layout == migrations.latest() == 2
+    assert cfg.toolkit_version == maxwells_demon.__version__
+    assert cfg.review.policy == "each" and "explore/**" in cfg.cache_exclude
+    assert "policy: each" in (old.root / ".demon/config.yaml").read_text(encoding="utf-8")
+    assert "explore/** -text\n" in (old.root / ".gitattributes").read_text(encoding="utf-8")
+    assert _status(old.root) == ""
+    assert [f for f in run_checks(_reload(old)) if f.level == "error"] == []
+
+
+def test_the_review_migration_keeps_a_policy_already_chosen(project):
+    old = _set_layout(project, 1)
+    cfg = old.root / ".demon/config.yaml"
+    data = read_yaml(cfg)
+    data["review"]["policy"] = "paper"
+    write_yaml(cfg, data)
+    _commit_all(old.root, "test: paper policy")
+    migrate.run(_reload(old), confirm=_yes)
+    assert _reload(old).config.review.policy == "paper"

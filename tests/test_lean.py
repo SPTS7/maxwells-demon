@@ -62,6 +62,13 @@ def closed(proj):
     return run
 
 
+def closed_each(proj):
+    """A closed study on the per-record flow."""
+    study(proj)
+    lock.lock_study(proj, "S-001")
+    return runs.run_study(proj, "S-001", [sys.executable, "library/x.py"])
+
+
 def paper(proj):
     run = closed(proj)
     new.new_claim(proj, "x is one", run.run_id, ["x=o.json#fit.x+-fit.err"])
@@ -231,7 +238,7 @@ def test_a_claim_is_made_from_a_run_in_one_command(lean, monkeypatch):
     assert meta["status"] == "measured" and dict(meta["units"]) == {"x": "m"}
     assert dict(meta["values"]) == {"x": 1.02, "x_err": 0.03, "n": 4.0}
     assert dict(meta["source"]) == {"study": "S-001", "run": run.run_id}
-    assert errors(lean) == []
+    assert any(e.startswith("claim-values") for e in errors(lean))  # typed, not from the run
     for bad in (["--run", "R-none"], ["--run", run.run_id, "--value", "x"]):
         res = CliRunner().invoke(app, ["new", "claim", "y", *bad])
         assert res.exit_code == 1 and "error:" in res.output
@@ -274,11 +281,38 @@ def test_planted_errors_are_caught(lean, edits, rule):
     assert any(e.startswith(rule) for e in errors(lean)), errors(lean)
 
 
-def test_a_value_typed_by_hand_is_reported(lean):
+def test_a_value_typed_by_hand_fails(lean):
     run = closed(lean)
     new.new_claim(lean, "x is one", run.run_id, ["x=1.02"])
     found = [f for f in run_checks(lean) if f.rule == "claim-values"]
-    assert [f.level for f in found] == ["warning"] and "nothing ties x" in found[0].message
+    assert [f.level for f in found] == ["error"] and "nothing ties x" in found[0].message
+
+
+def test_a_typed_value_stays_allowed_where_claims_are_approved_one_by_one(project):
+    run = closed_each(project)
+    new.new_claim(project, "x is one", run.run_id, ["x=1.02"])
+    assert [f for f in run_checks(project) if f.rule == "claim-values"] == []
+
+
+def test_a_rounded_claim_value_fails(lean):
+    """The paper may round; the claim holds the run's number."""
+    paper(lean)
+    replace(lean, CLAIM, "1.0203", "1.02")
+    commit(lean)
+    assert any(e.startswith("claim-values") for e in errors(lean)), errors(lean)
+
+
+def test_the_paper_approval_shows_each_verdict_and_output(lean, capsys):
+    paper(lean)
+    review(lean)
+    approve.approve(lean, "p", stdin=Tty(), input_fn=lambda prompt: "yes")
+    shown = capsys.readouterr().out
+    assert "Within tolerance." in shown
+    assert "o.json" in shown and "1.0203" in shown.split("Results")[1]
+
+
+def test_new_projects_require_a_prereg_review(tmp_path):
+    assert new_config().review.prereg == "required"
 
 
 @pytest.mark.parametrize("value", ["x=o.json#gone", "x=no.json#fit.x", "x=o.json#all.1", "x=y"])

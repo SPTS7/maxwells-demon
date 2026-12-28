@@ -14,11 +14,11 @@ description: Use when writing up results, making a paper's figures, finding or c
 
 **Figures.** One script each, `papers/<slug>/figures/<name>.py`, declared in `paper.yaml` with `output`, `script` and `runs` (`<sid>/<run id>`). It reads the JSON named by `DEMON_FIGURE_INPUTS` and saves to `DEMON_FIGURE_OUT`; no hard-coded numbers. `scripts/paper.mplstyle` is the house style (copy it beside the script). Label axes with units; the caption says what the error bars are. Make them with `demon figure <slug>`.
 
-**Sources.** `demon refs add --title … --author "Family, Given" --year …`, with details copied from the record you found, never from memory. The user drops PDFs in `literature/refs/`; do not download them. Read the page you cite: `demon new summary <key> --type <type>` records what the source says, with page numbers. A literature value is a claim with `status: literature`, `source: {ref: <key>}`; set `checks.citation: verified` only after reading it in the full text.
+**Sources.** `demon refs add --title … --author "Family, Given" --year …`, with details copied from the record you found, never from memory. The user drops PDFs in `literature/refs/`; do not download them. Read the page you cite: `demon new summary <key> --type <type>` records what the source says, with page numbers. A literature value is a claim with `status: literature`, `source: {ref: <key>}`; leave `checks.citation` unverified. Someone other than you checks it: `source-checker` reads the source, and you set `verified` only for a claim it reports **supported**.
 
 **Send.**
 1. `demon check` until clean, commit.
-2. Delegate to `outsider` with only the slug. Compare the message it understood with `story.md`; where they differ, the article is wrong, not the reader. Revise, then delegate to `source-checker` and fix what is not supported.
+2. Delegate to `outsider` with only the slug. Compare the message it understood with `story.md`; where they differ, the article is wrong, not the reader. Revise, then delegate to `source-checker`, fix what is not supported and record its verdicts on literature claims.
 3. Delegate to `reviewer` with only the slug. Fix FATAL and MAJOR findings, commit, and ask again; it then reads only what changed.
 4. Give the user `demon approve <slug>`: one approval covers the paper and its claims.
 5. `demon export <slug> --out <dir outside the project>`. Tell them nothing was sent.

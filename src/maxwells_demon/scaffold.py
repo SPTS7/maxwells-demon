@@ -187,7 +187,7 @@ def template_files(name: str) -> dict[str, str]:
 def new_config() -> DemonConfig:
     """The config a new project gets."""
     return DemonConfig(toolkit_version=__version__, layout=migrations.latest(),
-                       review=ReviewPolicy(policy="paper"))
+                       review=ReviewPolicy(policy="paper", prereg="required"))
 
 
 def _scaffold(root: Path, name: str, identity: tuple[str, str] | None = None) -> Project:

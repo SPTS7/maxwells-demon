@@ -79,3 +79,14 @@ def test_skills_name_only_scripts_that_ship():
 def test_the_borrowed_summary_template_keeps_its_licence():
     text = SKILLS["paper"].files["LICENSE-academic-article-summarizer.txt"]
     assert "Permission is hereby granted" in text and "furansa" in text
+
+
+def test_the_prompts_cover_both_review_policies_and_the_kept_rules():
+    demon = SKILLS["demon"].files["SKILL.md"]
+    for needed in ("policy: each", "demon study analysed", "demon study reviewed",
+                   "Demon-Role: researcher", "known answer", "tests/", "demon lock"):
+        assert needed in demon, needed
+    assert "Demon-Role: reviewer" in AGENTS["reviewer"].body
+    assert "status: literature" in AGENTS["source-checker"].body
+    assert "source-checker" in SKILLS["paper"].files["SKILL.md"].split("**Sources.**")[1].split(
+        "**Send.**")[0]

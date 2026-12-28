@@ -41,8 +41,10 @@ def project(tmp_path, monkeypatch) -> Project:
     cfg = proj.root / ".demon" / "config.yaml"
     data = read_yaml(cfg)
     data["review"]["policy"] = "each"
+    data["review"]["prereg"] = "optional"
     write_yaml(cfg, data)
     proj.config.review.policy = "each"
+    proj.config.review.prereg = "optional"
     plan = proj.root / "PLAN.md"
     with plan.open("a", encoding="utf-8", newline="\n") as f:
         f.write("| Q-01 | test question | active | |\n")

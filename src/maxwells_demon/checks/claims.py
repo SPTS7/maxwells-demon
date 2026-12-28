@@ -401,9 +401,9 @@ def backing(project) -> list[Finding]:
 @register("claim-values")
 def claim_values(project) -> list[Finding]:
     """A claim's values are the ones its run produced: each address in `source.values`
-    must hold the claim's number, to the digits the claim gives. A measured value with no
-    address is reported, since nothing ties it to the run."""
-    from maxwells_demon.checks.numbers import quoted_matches  # late: it is a check module too
+    must hold exactly the claim's number (a paper may round it; the claim may not). Under
+    `policy: paper` nobody signs a claim on its own, so a measured value with no address
+    fails: nothing else ties it to the run."""
     from maxwells_demon.outputs import OutputError, read_value
     out = []
     runs = {(r.study_id, r.model.run_id): r for r in load_runs(project) if not r.error}
@@ -427,13 +427,14 @@ def claim_values(project) -> list[Finding]:
                 out.append(Finding("error", "claim-values", r.rel, f"{name}: {e}"))
                 continue
             said = c.values[name]
-            if isinstance(said, list) or not quoted_matches(repr(said), [got]):
+            if isinstance(said, list) or said != got:
                 out.append(Finding("error", "claim-values", r.rel,
                                    f"{c.id} says {name} = {said}, but {address} of "
                                    f"{run.model.run_id} is {got!r}"))
         loose = [n for n in c.values if n not in addresses]
-        if loose and c.status == "measured" and per_paper(project):
-            out.append(Finding("warning", "claim-values", r.rel,
+        if (loose and c.status == "measured" and per_paper(project)
+                and not _imported_with_commit(src)):
+            out.append(Finding("error", "claim-values", r.rel,
                                f"{c.id}: nothing ties {', '.join(loose)} to an output of "
                                f"{run.model.run_id}; add source.values "
                                "(name: <file>.json#<key>)"))

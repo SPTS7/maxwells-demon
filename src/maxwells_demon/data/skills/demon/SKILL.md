@@ -12,7 +12,9 @@ Run the commands yourself. The user never types them, except `demon approve`.
 - Analysis plan: one primary analysis: estimator, resampling unit, burn-in, cuts. Seeds and data not used in exploration.
 - Stopping rule: a fixed N, from the pilot's variance, precise enough to resolve the tolerance.
 
-Commit, then `demon lock <sid>`. For an expensive or irreversible run, have `reviewer` read the study first.
+Commit, have `reviewer` read the study (`<sid>`), fix its findings, then `demon lock <sid>`; new projects (`prereg: required`) refuse the lock without a passed review.
+
+**Validate the code** before its first confirmatory run: it must reproduce a known answer (exact solution, limiting case, published value) within the error bar. Keep that check as a test under `tests/`. Never tune a parameter to make it pass.
 
 **Run.** `demon run <sid> -- <cmd>` needs a clean tree. A reported cache hit is the result. A crash is not a result: fix it and rerun the same seeds. Never drop a seed because of its value.
 
@@ -21,5 +23,7 @@ Commit, then `demon lock <sid>`. For an expensive or irreversible run, have `rev
 **Judge.** Write `verdict.md`: each prediction against its tolerance, then the criterion, then every deviation and every other analysis you ran. If the interval reaches the criterion, the verdict is `inconclusive`. Commit, then `demon study close <sid> --verdict supported|refuted|inconclusive`. A refuted hypothesis gets a new study, never an amendment. Before explaining a surprise as physics, rule out units, code, convergence and error bars, in writing.
 
 **Claim.** `demon new claim "<statement>" --run <run_id> --value "alpha=result.json#fit.alpha+-fit.err"`, one `--value` per number (`:unit` at the end if it has one), then commit. The numbers are read from the run's output, so have the script write every number you will quote to a JSON file. It is `measured` even if the study refuted its hypothesis: the status is about the statement. For a derivation, edit the file: `status: exact`, `source: {derivation: <file>}`. In text write `1.004 ± 0.011 [C-nnnn]`. A changed result is a new claim that `supersedes` the old one.
+
+**`policy: each`** (or no `review.policy` in `.demon/config.yaml`): older projects review and approve every study and claim on its own. After `verdict.md`: `demon study analysed <sid> --verdict <v>`, `reviewer` on `<sid>`, `demon study reviewed <sid>`, `demon study close <sid>`, then the user runs `demon approve <sid>`; the same review and approval for each claim. End your commits to records with the trailer `Demon-Role: researcher`.
 
 Numbers with error bars, fits or limits: `statistics`. Writing up, figures, sources, export: `paper`.
