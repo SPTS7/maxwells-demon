@@ -146,19 +146,19 @@ def test_no_file_lost(adopted):
 def test_upgrade_after_adoption(adopted, monkeypatch):
     root = adopted.root
     real = migrations.all_migrations()
-    assert len(real) == 1
+    n = len(real) + 1
 
     def plan(project):
         note = project.root / "log" / "LAYOUT.md"
-        return [] if note.exists() else [Write("log/LAYOUT.md", "# Layout\n\nLayout 2.\n")]
+        return [] if note.exists() else [Write("log/LAYOUT.md", "# Layout\n\nA later layout.\n")]
 
     monkeypatch.setattr(migrations, "all_migrations",
-                        lambda: [*real, Migration(2, "fake layout 2", plan)])
+                        lambda: [*real, Migration(n, "fake layout", plan)])
     head = gitutil.head(root)
     r = demon("migrate", "--yes")
     assert r.exit_code == 0, r.output
     assert gitutil.head(root) != head
-    assert "Demon-Migrate: 2" in _git(root, "log", "-1", "--format=%B")
+    assert f"Demon-Migrate: {n}" in _git(root, "log", "-1", "--format=%B")
     assert (root / "log" / "LAYOUT.md").is_file()
     assert _git(root, "status", "--porcelain") == ""
     r = demon("check")
