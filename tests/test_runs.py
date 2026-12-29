@@ -10,7 +10,7 @@ from maxwells_demon.cli import app
 from maxwells_demon.frontmatter import read_yaml
 from maxwells_demon.lock import lock_study
 from maxwells_demon.new import PREREG_HEADINGS, new_study
-from maxwells_demon.runs import RunError, run_study
+from maxwells_demon.runs import RunError, explore, run_study
 
 SCRIPT = (
     "import os, pathlib\n"
@@ -283,16 +283,19 @@ def test_failed_command_keeps_outputs(project, locked, counter):
 def test_interrupted_command_parks_outputs(project, locked, counter, monkeypatch, capsys):
     from maxwells_demon import runs as runs_mod
 
-    def interrupted(cmd, cwd, env):
+    def interrupted(cmd, cwd, env, **streams):
+        streams["stdout"].write(b"last words\n")
         Path(env["DEMON_RUN_DIR"], "partial.txt").write_text("half")
         raise KeyboardInterrupt
 
     from types import SimpleNamespace
-    monkeypatch.setattr(runs_mod, "subprocess", SimpleNamespace(run=interrupted))
+    monkeypatch.setattr(runs_mod, "subprocess",
+                        SimpleNamespace(run=interrupted, STDOUT=-2))
     with pytest.raises(KeyboardInterrupt):
         run_study(project, "S-001", CMD)
     kept = [p for p in project.store_dir.iterdir() if p.name.startswith("interrupted-")]
     assert len(kept) == 1 and (kept[0] / "partial.txt").read_text() == "half"
+    assert (kept[0] / "console.log").read_bytes() == b"last words\n"
     assert str(kept[0]) in capsys.readouterr().err
     assert not [p for p in project.store_dir.iterdir() if ".tmp-" in p.name]
 
@@ -488,3 +491,61 @@ def test_f11_verify_missing_commit_refused(project, locked, counter):
 def test_f07_verify_argument_combinations(project, locked, extra):
     res = _verify(project, "--verify", "R-x", *extra)
     assert res.exit_code == 1 and "--verify takes only a run ID" in res.output
+
+
+# --- console.log: what the command printed -------------------------------------
+
+PRINTS = [sys.executable, "-c",
+          "import sys\nfor i in range(60): print(f'line {i:02d}')\n"
+          "print('\u03c3 on stderr', file=sys.stderr)"]
+
+
+def _printed(rdir):
+    return (rdir / "console.log").read_bytes().decode("utf-8").splitlines()
+
+
+def test_run_saves_console_log_and_shows_the_tail(project, locked, capsys):
+    meta = run_study(project, "S-001", PRINTS)
+    rdir = locked / "runs" / meta.run_id
+    assert _printed(rdir) == [f"line {i:02d}" for i in range(60)] + ["\u03c3 on stderr"]
+    assert meta.outputs == {} and gitutil.is_clean(project.root)
+    shown = capsys.readouterr().out.splitlines()
+    assert "line 21" in shown and "line 20" not in shown  # the last 40 lines
+    assert str(rdir / "console.log") in shown[-1]
+
+
+def test_terminal_run_shows_all_output(project, locked, capsys, monkeypatch):
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    run_study(project, "S-001", PRINTS)
+    shown = capsys.readouterr().out.splitlines()
+    assert shown.count("line 00") == 1 and shown.count("line 59") == 1
+
+
+def test_failed_run_keeps_its_console_log(project, locked, capsys):
+    bad = [sys.executable, "-c", "print('why it failed'); raise SystemExit(3)"]
+    with pytest.raises(RunError, match="status 3"):
+        run_study(project, "S-001", bad)
+    (rdir,) = [p for p in (locked / "runs").iterdir() if p.name.startswith("R-")]
+    assert _printed(rdir) == ["why it failed"]
+    assert "why it failed" in capsys.readouterr().out
+
+
+def test_large_console_log_is_not_committed(project, locked, capsys):
+    project.config.large_file_bytes = 10
+    meta = run_study(project, "S-001", PRINTS)
+    assert not (locked / "runs" / meta.run_id / "console.log").exists()
+    kept = project.store_dir / f"console-{meta.run_id}.log"
+    assert b"line 00" in kept.read_bytes() and str(kept) in capsys.readouterr().out
+    assert gitutil.is_clean(project.root)
+
+
+@pytest.mark.parametrize("large", [False, True])
+def test_explore_saves_console_log(project, capsys, large):
+    if large:
+        project.config.large_file_bytes = 10
+    meta = explore(project, PRINTS)
+    log = (project.store_dir / f"console-{meta.run_id}.log" if large
+           else project.root / "explore" / meta.run_id / "console.log")
+    assert b"line 59" in log.read_bytes() and str(log) in capsys.readouterr().out
+    tracked = gitutil.git(project.root, "ls-files", "explore")
+    assert ("console.log" in tracked) is not large

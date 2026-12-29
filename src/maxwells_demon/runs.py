@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -21,6 +22,9 @@ from maxwells_demon.model.study import StudyMeta
 from maxwells_demon.project import Project
 
 TRAILER = "Demon-Run"
+CONSOLE_LOG = "console.log"
+TAIL_LINES = 40
+TAIL_BYTES = 16384  # bounds a tail made of very long lines
 
 
 class RunError(RuntimeError):
@@ -42,11 +46,73 @@ def _hash_outputs(out_dir: Path) -> dict[str, str]:
     return result
 
 
-def _park_interrupted(project: Project, tmp: Path, key: str) -> None:
+def _emit(data: bytes) -> None:
+    """Pass the command's bytes on unchanged; the console encoding never matters."""
+    sys.stdout.flush()
+    sys.stdout.buffer.write(data)
+    sys.stdout.buffer.flush()
+
+
+def _execute(command: list[str], cwd: Path, env: dict[str, str], log: Path) -> int:
+    """Run `command` with stdout and stderr together in `log`; on a terminal also show
+    them as they arrive. A file, not a pipe: a child left running cannot hang the run."""
+    env.setdefault("PYTHONIOENCODING", "utf-8")
+    env.setdefault("PYTHONUNBUFFERED", "1")
+    done = threading.Event()
+    with log.open("wb") as out, log.open("rb") as back:
+        def echo() -> None:
+            while True:
+                last = done.is_set()
+                if data := back.read():
+                    _emit(data)
+                if last:
+                    return
+                done.wait(0.1)
+
+        live = threading.Thread(target=echo, daemon=True) if sys.stdout.isatty() else None
+        if live is not None:
+            live.start()
+        try:
+            return subprocess.run(command, cwd=cwd, env=env, stdout=out,
+                                  stderr=subprocess.STDOUT).returncode
+        finally:
+            done.set()
+            if live is not None:
+                live.join()
+
+
+def _file_log(project: Project, log: Path, rdir: Path, run_id: str) -> Path:
+    """The log goes into the run folder, or into the store when too large for git."""
+    big = log.stat().st_size > project.config.large_file_bytes
+    dest = project.store_dir / f"console-{run_id}.log" if big else rdir / CONSOLE_LOG
+    if dest != log:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(log, dest)
+    return dest
+
+
+def _report_log(project: Project, log: Path) -> None:
+    """Off a terminal (an agent), show the last lines and where the whole log is."""
+    size = log.stat().st_size
+    big = size > project.config.large_file_bytes
+    note = " (over large_file_bytes, not committed)" if big else ""
+    if not sys.stdout.isatty():
+        with log.open("rb") as f:
+            f.seek(max(0, size - TAIL_BYTES))
+            tail = b"".join(f.read().splitlines(keepends=True)[-TAIL_LINES:])
+        if tail and not tail.endswith(b"\n"):
+            tail += b"\n"
+        _emit(tail)
+    elif not big:
+        return  # already shown live, and the log sits in the run folder
+    print(f"console output: {log}{note}")
+
+
+def _park_interrupted(project: Project, tmp: Path, key: str) -> Path | None:
     """The command was interrupted: drop an empty output dir, else keep it and say where."""
     if not any(tmp.iterdir()):
         shutil.rmtree(tmp, ignore_errors=True)
-        return
+        return None
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     dest = project.store_dir / f"interrupted-{stamp}-{key[:6]}"
     n = 1
@@ -55,6 +121,7 @@ def _park_interrupted(project: Project, tmp: Path, key: str) -> None:
         n += 1
     tmp.rename(dest)
     print(f"run interrupted; partial outputs kept in {dest}", file=sys.stderr)
+    return dest
 
 
 def _new_run_id(sdir: Path, key: str) -> str:
@@ -138,6 +205,7 @@ def run_study(project: Project, study_id: str, command: list[str],
 
     exit_code = 0
     tmp: Path | None = None
+    log: Path | None = None  # what the command printed; None on a cache hit
     if hit is not None:
         print(f"cache hit: reusing {hit.run_id}")
         outputs = dict(hit.outputs)
@@ -147,13 +215,25 @@ def run_study(project: Project, study_id: str, command: list[str],
         tmp = Path(tempfile.mkdtemp(prefix=f"{key}.tmp-", dir=project.store_dir))
         env = dict(os.environ, DEMON_PARAMS=str(params_path.resolve()),
                    DEMON_RUN_DIR=str(tmp.resolve()), DEMON_STUDY=study_id)
+        fd, name = tempfile.mkstemp(prefix=f"{key}.log-", suffix=".log", dir=project.store_dir)
+        os.close(fd)
+        log = Path(name)
         try:
-            exit_code = subprocess.run(command, cwd=root, env=env).returncode
+            exit_code = _execute(command, root, env, log)
         except OSError as e:  # missing or non-executable program: nothing ran
             shutil.rmtree(tmp, ignore_errors=True)
+            log.unlink(missing_ok=True)
             raise RunError(f"cannot execute {command[0]!r}: {e.strerror or e}") from e
         except BaseException:  # Ctrl-C or another interruption: keep what was written
-            _park_interrupted(project, tmp, key)
+            printed = None
+            if log.stat().st_size:  # moved in first, so it is parked with the outputs
+                own = tmp / CONSOLE_LOG  # never overwrite an output of the same name
+                printed = tmp / ("demon-console.log" if own.exists() else CONSOLE_LOG)
+                shutil.move(log, printed)
+            log.unlink(missing_ok=True)
+            parked = _park_interrupted(project, tmp, key)
+            if printed is not None and parked is not None:
+                _report_log(project, parked / printed.name)
             raise
         outputs = _hash_outputs(tmp)
         sources = {rel: tmp / rel for rel in outputs}
@@ -185,6 +265,8 @@ def run_study(project: Project, study_id: str, command: list[str],
         json.dumps(meta.model_dump(mode="json"), indent=2) + "\n",
         encoding="utf-8", newline="\n")
 
+    if log is not None:
+        log = _file_log(project, log, rdir, run_id)
     paths = [rdir]
     original_study_yaml: bytes | None = None
     if not exploratory and study.status == "preregistered":
@@ -204,15 +286,23 @@ def run_study(project: Project, study_id: str, command: list[str],
             gitutil.git(root, "reset", "-q", "--", *[str(p) for p in paths])
         except gitutil.GitError:
             pass
-        shutil.rmtree(rdir, ignore_errors=True)
         kept = ""
         if tmp is not None:
             # Never throw away a finished run's results: park them outside the cache.
             failed = project.store_dir / f"failed-{run_id}"
             tmp.rename(failed)
             kept = f"; outputs kept in {failed}"
+        if log is not None:
+            if log.parent == rdir:  # the run folder is about to go: keep it with the outputs
+                own = failed / CONSOLE_LOG  # never overwrite an output of the same name
+                dest = failed / ("demon-console.log" if own.exists() else CONSOLE_LOG)
+                log = Path(shutil.move(log, dest))
+            _report_log(project, log)
+        shutil.rmtree(rdir, ignore_errors=True)
         raise RunError(f"could not commit run {run_id}: {e}{kept}") from e
 
+    if log is not None:
+        _report_log(project, log)
     if tmp is not None:
         if exit_code != 0:
             failed = project.store_dir / f"failed-{run_id}"
@@ -247,11 +337,15 @@ def explore(project: Project, command: list[str]) -> RunMetadata:
     out = rdir / "outputs"
     out.mkdir(parents=True)
     env = dict(os.environ, DEMON_RUN_DIR=str(out.resolve()))
+    log = rdir / CONSOLE_LOG
     try:
-        code = subprocess.run(command, cwd=root, env=env).returncode
+        code = _execute(command, root, env, log)
     except OSError as e:
         shutil.rmtree(rdir, ignore_errors=True)
         raise RunError(f"cannot execute {command[0]!r}: {e.strerror or e}") from e
+    except BaseException:
+        _report_log(project, log)
+        raise
     outputs = _hash_outputs(out)
     big = sorted(r for r in outputs if (out / r).stat().st_size > project.config.large_file_bytes)
     for r in big:  # too large for git: kept in the store, named in the record
@@ -265,7 +359,9 @@ def explore(project: Project, command: list[str]) -> RunMetadata:
     data = {**meta.model_dump(mode="json"), "uncommitted_files": status}
     (rdir / "metadata.json").write_text(json.dumps(data, indent=2) + "\n",
                                         encoding="utf-8", newline="\n")
+    log = _file_log(project, log, rdir, run_id)
     gitutil.commit(root, [rdir], f"explore: {run_id}", {TRAILER: run_id}, verify=False)
+    _report_log(project, log)
     if code != 0:
         raise RunError(f"command exited with status {code} (recorded in explore/{run_id})")
     return meta
