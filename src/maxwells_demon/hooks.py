@@ -7,6 +7,8 @@ hook that misfires blocks every tool call. `dispatch` enforces that.
 import json
 import os
 import re
+import traceback
+from datetime import datetime, timezone
 from pathlib import Path
 
 from maxwells_demon.checks import run_checks
@@ -15,7 +17,7 @@ from maxwells_demon.frontmatter import read_yaml
 from maxwells_demon.lock import _AMENDMENT_NAME
 from maxwells_demon.model.study import StudyMeta
 from maxwells_demon.adopt import STATE_FILE as ADOPT_STATE
-from maxwells_demon.project import Project
+from maxwells_demon.project import NotAProject, Project
 from maxwells_demon.state import check_counts, checks_line, status_text
 
 SETUP_PENDING = ("Setup pending: before any other work, follow setup.md of the demon skill "
@@ -152,11 +154,32 @@ def stop(payload: dict, project: Project | None = None) -> tuple[int, str, str]:
 
 
 HANDLERS = {"session-start": session_start, "pre-tool-use": pre_tool_use, "stop": stop}
+ERROR_LOG = "hook-errors.log"
+
+
+def _log_error(event: str, project: Project | None, cwd: Path | None) -> None:
+    """Append the exception being handled to the store's hook log. Silent on any failure,
+    and writes nothing outside a demon project."""
+    try:
+        if project is not None:
+            store = project.store_dir
+        else:  # the project did not load (broken config): the default store
+            start = (cwd or Path.cwd()).resolve()
+            root = next(d for d in [start, *start.parents]
+                        if (d / ".demon" / "config.yaml").is_file())
+            store = root / ".demon" / "store"
+        store.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        with (store / ERROR_LOG).open("a", encoding="utf-8", errors="replace") as f:
+            f.write(f"{stamp} {event}\n{traceback.format_exc()}\n")
+    except BaseException:  # noqa: BLE001 - logging must never break a hook
+        pass
 
 
 def dispatch(event: str, raw_stdin: str) -> tuple[int, str, str]:
     """Run one hook. Never raises: any failure (not a project, broken config, git, a bug)
-    is (0, "", "") so a broken hook cannot block the session."""
+    is (0, "", "") so a broken hook cannot block the session. Failures are logged."""
+    project = cwd = None
     try:
         handler = HANDLERS.get(event)
         if handler is None:
@@ -174,7 +197,11 @@ def dispatch(event: str, raw_stdin: str) -> tuple[int, str, str]:
             payload = {}
         if "cwd" in payload and not isinstance(payload["cwd"], str):
             payload.pop("cwd")
-        project = Project.find(_cwd(payload))
+        cwd = _cwd(payload)
+        project = Project.find(cwd)
         return handler(payload, project)
+    except NotAProject:
+        return 0, "", ""
     except BaseException:  # noqa: BLE001 - deliberately everything, SystemExit included
+        _log_error(event, project, cwd)
         return 0, "", ""

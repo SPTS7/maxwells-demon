@@ -243,6 +243,9 @@ runs for you.
    locked amendments noted). Use `--exploratory` to look around; it never confirms anything.
    The script reads its parameters from the JSON file named by `DEMON_PARAMS` and must write its
    outputs into the directory `DEMON_RUN_DIR`; files written anywhere else are not recorded.
+   What the command prints (stdout and stderr) is committed as `console.log` in the run folder; off a
+   terminal, as with an agent, only the last 40 lines are shown. A log over `large_file_bytes` stays
+   in `.demon/store/`. `--explore` runs keep one too.
 5. Write `verdict.md`, commit it, and `demon study close S-001 --verdict supported` (or `refuted`,
    `inconclusive`).
 6. `demon new claim "<statement>" --run <run_id> --value "x=result.json#fit.x+-fit.x_err"` reads the
@@ -389,6 +392,7 @@ Gemini CLI, Antigravity, OpenCode and pi support was written from their official
 the tools; the sources, and what is unverified, are in [docs/harnesses.md](docs/harnesses.md).
 Only Claude Code gets hooks; for the other harnesses what binds is the CLI, the git hook and CI,
 as it does for Claude Code too.
+A hook that fails lets the action through and appends the error to `.demon/store/hook-errors.log`.
 
 Approvals are only as strong as their signatures. By default a `Demon-Approved` commit is
 unsigned, so anything that can run git (an agent with a shell, for instance) can forge one. The

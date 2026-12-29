@@ -4,7 +4,7 @@ import json
 import pytest
 from typer.testing import CliRunner
 
-from maxwells_demon import hooks
+from maxwells_demon import gitutil, hooks
 from maxwells_demon.cli import app
 from maxwells_demon.frontmatter import read_yaml, write_yaml
 from maxwells_demon.lock import lock_amendment, lock_study
@@ -308,6 +308,39 @@ def test_dispatch_swallows_any_exception(project, monkeypatch):
     monkeypatch.setattr(hooks, "checks_line", boom)
     for event in EVENTS:
         assert hooks.dispatch(event, json.dumps({"cwd": str(project.root)})) == (0, "", "")
+
+
+def test_swallowed_errors_are_logged(project, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("bug in a check")
+    monkeypatch.setattr(hooks, "run_checks", boom)
+    payload = json.dumps({"cwd": str(project.root)})
+    assert hooks.dispatch("stop", payload) == (0, "", "")
+    assert hooks.dispatch("stop", payload) == (0, "", "")
+    log = (project.store_dir / "hook-errors.log").read_text(encoding="utf-8")
+    assert log.count("RuntimeError: bug in a check") == 2
+    assert " stop\n" in log and "Traceback" in log
+    assert gitutil.git(project.root, "check-ignore", ".demon/store/hook-errors.log")
+
+
+def test_broken_config_is_logged(project):
+    (project.root / ".demon" / "config.yaml").write_text(": [", encoding="utf-8")
+    assert hooks.dispatch("stop", json.dumps({"cwd": str(project.root)})) == (0, "", "")
+    log = project.root / ".demon" / "store" / "hook-errors.log"
+    assert "ConfigError" in log.read_text(encoding="utf-8")
+
+
+def test_outside_a_project_logs_nothing(tmp_path):
+    assert hooks.dispatch("stop", json.dumps({"cwd": str(tmp_path)})) == (0, "", "")
+    assert not (tmp_path / ".demon").exists()
+
+
+def test_unwritable_hook_log_is_silent(project, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("bug")
+    monkeypatch.setattr(hooks, "run_checks", boom)
+    (project.store_dir / "hook-errors.log").mkdir(parents=True)
+    assert hooks.dispatch("stop", json.dumps({"cwd": str(project.root)})) == (0, "", "")
 
 
 def test_hook_hidden_from_help():
